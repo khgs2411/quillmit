@@ -707,7 +707,12 @@ Land checks the base worktree and any registered branch worktree for pending
 changes and Git operations, and refuses a branch still at its recorded start.
 
 Land makes a local `--no-ff` merge commit named
-`Merge branch '<branch>' into <base>`. Pass `--verify './scripts/check'` to run
+`Merge branch '<branch>' into <base>`. Before merging, it previews the result
+with `git merge-tree`, which needs Git 2.38 or later. Git's
+`--no-overwrite-ignore` does not protect ignored files during a real merge.
+So land blocks when the merge would write over or remove a file in the base
+worktree that the base doesn't track, such as an ignored `.env`. It lists each
+such path as `In the way: <path>`. Pass `--verify './scripts/check'` to run
 one quoted zsh command in the base worktree after applying the merge and
 before committing. The verify command must not commit, switch branches, or
 change the merge in progress.
@@ -715,7 +720,11 @@ If it does, land stops without restoring the worktree. A conflict runs
 `git merge --abort`. A failed verify or an interrupt while the merge is
 open restores the base's original HEAD, index, and tracked files when
 the original commit, branch, and merge state are still in place.
-Land keeps untracked files and reports them on stdout.
+An interrupt or failure while Git is still applying the merge, before the merge
+is recorded, restores the same way when the base's branch and original commit
+are unchanged. Land also removes the files that merge had added, since the
+preview proved nothing was there before.
+Land keeps other untracked files and reports them on stdout.
 If an untracked file is in the way of a tracked file that must be restored,
 land moves it into a `quill-verify-untracked.*` directory in the base worktree
 and reports its saved path. Land runs without AI, fzf or a terminal.
@@ -771,6 +780,9 @@ Land blocked: gh pr list exited <status>. Verify GitHub CLI access.
 Land blocked: Git could not list remotes. Check the repository Git config.
 Land blocked: commit ancestry could not be verified. Check the repository history.
 Land blocked: merge parents could not be verified. Check the repository history.
+In the way: <path>
+Land blocked: merging <branch> would overwrite ignored files in <base>'s worktree.
+Land blocked: Git could not preview the merge of <branch> into <base>. Git 2.38 or later is required.
 Land blocked: <branch> conflicts with <base>.
 Land blocked: Git could not merge <branch> into <base>. Check the base worktree.
 Land blocked: verify failed (exit <status>).

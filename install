@@ -62,7 +62,7 @@ if [[ -z "$VERSION" || "$VERSION" == *[!0-9A-Za-z._-]* ]]; then
   exit 1
 fi
 
-for source_file in quill quill.config QUILLMIT.md VERSION scripts/setup-deps scripts/worktree scripts/filter-diff.py scripts/run-provider.py scripts/parse-pr-draft.py third-party/fzf.lock third-party/fzf.LICENSE; do
+for source_file in scripts/worktree/{main,policy,create,proof,remove,land,sweep} quill quill.config QUILLMIT.md VERSION scripts/setup-deps scripts/filter-diff.py scripts/run-provider.py scripts/parse-pr-draft.py third-party/fzf.lock third-party/fzf.LICENSE; do
   if [[ ! -f "$SCRIPT_DIR/$source_file" ]]; then
     print -u2 -- "Missing install source: $SCRIPT_DIR/$source_file"
     exit 1
@@ -101,7 +101,7 @@ mkdir -p "$BIN_DIR" "$INSTALL_ROOT/versions"
 
 mkdir "$STAGING_DIR"
 mkdir "$STAGING_DIR/scripts"
-cp "$SCRIPT_DIR/scripts/worktree" "$STAGING_DIR/scripts/worktree"
+cp -R "$SCRIPT_DIR/scripts/worktree" "$STAGING_DIR/scripts/worktree"
 cp "$SCRIPT_DIR/scripts/filter-diff.py" "$SCRIPT_DIR/scripts/run-provider.py" "$SCRIPT_DIR/scripts/parse-pr-draft.py" "$STAGING_DIR/scripts/"
 cp "$SCRIPT_DIR/quill" "$STAGING_DIR/quill"
 cp "$SCRIPT_DIR/quill.config" "$STAGING_DIR/quill.config"
@@ -121,7 +121,7 @@ if [[ -e "$VERSION_DIR" ]]; then
      ! cmp -s "$SCRIPT_DIR/quill.config" "$VERSION_DIR/quill.config" || \
      ! cmp -s "$SCRIPT_DIR/QUILLMIT.md" "$VERSION_DIR/QUILLMIT.md" || \
      ! cmp -s "$SCRIPT_DIR/VERSION" "$VERSION_DIR/VERSION" || \
-     ! cmp -s "$SCRIPT_DIR/scripts/worktree" "$VERSION_DIR/scripts/worktree" || \
+     ! diff -rq "$STAGING_DIR/scripts/worktree" "$VERSION_DIR/scripts/worktree" >/dev/null 2>&1 || \
      ! cmp -s "$SCRIPT_DIR/scripts/filter-diff.py" "$VERSION_DIR/scripts/filter-diff.py" || \
      ! cmp -s "$SCRIPT_DIR/scripts/run-provider.py" "$VERSION_DIR/scripts/run-provider.py" || \
      ! cmp -s "$SCRIPT_DIR/scripts/parse-pr-draft.py" "$VERSION_DIR/scripts/parse-pr-draft.py" || \

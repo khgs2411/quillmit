@@ -1332,7 +1332,8 @@ make_install_source() {
   local source="$1"
   mkdir -p "$source/scripts" "$source/third-party" "$source/fake-bin" "$source/archive"
   cp "$ROOT/quill" "$ROOT/quill.config" "$ROOT/QUILLMIT.md" "$ROOT/VERSION" "$ROOT/install" "$source/"
-  cp "$ROOT/scripts/setup-deps" "$ROOT/scripts/worktree" "$ROOT/scripts/filter-diff.py" "$ROOT/scripts/run-provider.py" "$ROOT/scripts/parse-pr-draft.py" "$source/scripts/"
+  cp -R "$ROOT/scripts/worktree" "$source/scripts/"
+  cp "$ROOT/scripts/setup-deps" "$ROOT/scripts/filter-diff.py" "$ROOT/scripts/run-provider.py" "$ROOT/scripts/parse-pr-draft.py" "$source/scripts/"
   cp "$ROOT/third-party/fzf.LICENSE" "$source/third-party/"
   print -rl -- '#!/bin/sh' 'echo fixture-fzf' > "$source/archive/fzf"
   chmod +x "$source/archive/fzf"
@@ -1603,6 +1604,8 @@ test_install_copies_versioned_quill_package() {
   cmp -s "$ROOT/quill.config" "$version_dir/quill.config" || fail "installed config differs from release source"
   cmp -s "$ROOT/VERSION" "$version_dir/VERSION" || fail "installed version differs from release source"
   cmp -s "$ROOT/scripts/parse-pr-draft.py" "$version_dir/scripts/parse-pr-draft.py" || fail "installed draft parser differs from release source"
+  [[ -d "$version_dir/scripts/worktree" ]] || fail "installed worktree modules are missing"
+  diff -rq "$ROOT/scripts/worktree" "$version_dir/scripts/worktree" || fail "installed worktree modules differ from release source"
   local installed_repo="$TMP_ROOT/installed-worktree-repo"
   make_dirty_repo "$installed_repo"
   git -C "$installed_repo" config user.email test@example.com
@@ -1619,8 +1622,14 @@ test_install_copies_versioned_quill_package() {
   [[ -L "$install_bin/old-quill" ]] || fail "unrelated legacy-looking symlink should remain when not named quill"
 
   "$ROOT/install" --bin-dir "$install_bin" --install-root "$install_root" >/dev/null 2>&1
-  print -r -- "changed" >> "$version_dir/quill"
   local failure="$TMP_ROOT/install-version-mismatch.txt"
+  print -r -- "changed" >> "$version_dir/scripts/worktree/proof"
+  if "$ROOT/install" --bin-dir "$install_bin" --install-root "$install_root" > "$failure" 2>&1; then
+    fail "expected changed worktree module bytes for an installed version to be refused"
+  fi
+  assert_contains "$(<"$failure")" "Bump VERSION before installing changed release bytes"
+  cp "$ROOT/scripts/worktree/proof" "$version_dir/scripts/worktree/proof"
+  print -r -- "changed" >> "$version_dir/quill"
   if "$ROOT/install" --bin-dir "$install_bin" --install-root "$install_root" > "$failure" 2>&1; then
     fail "expected changed bytes for an installed version to be refused"
   fi

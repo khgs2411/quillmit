@@ -133,7 +133,7 @@ Keep the downloaded binary out of Git. Commit the lock file and license.
 | Path | Responsibility |
 | --- | --- |
 | `quill` | CLI parsing, provider calls, commit and PR workflows |
-| `scripts/worktree` | Worktree creation and base recording, listing, landing, sweeping, and guarded removal |
+| `scripts/worktree/` | Worktree commands: `main` (entry, flags, inventory, list, dispatch), `policy` (plain, strict and sweep failure policies), `create`, `proof`, `remove`, `land`, `sweep` |
 | `test_worktree.py` | Scripted worktree command contracts with disposable Git repositories |
 | `quill.config` | Packaged provider defaults |
 | `QUILLMIT.md` | Packaged Agent Guide, refreshed beside existing Global Instructions Files |

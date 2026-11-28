@@ -26,7 +26,7 @@ class PullRequestFlow(unittest.TestCase):
         (self.package / ".deps/fzf").mkdir(parents=True)
         shutil.copy2(ROOT / "quill", self.package / "quill")
         (self.package / "scripts").mkdir()
-        shutil.copy2(ROOT / "scripts/worktree", self.package / "scripts/worktree")
+        shutil.copytree(ROOT / "scripts/worktree", self.package / "scripts/worktree")
         shutil.copy2(ROOT / "scripts/filter-diff.py", self.package / "scripts/filter-diff.py")
         shutil.copy2(ROOT / "scripts/run-provider.py", self.package / "scripts/run-provider.py")
         shutil.copy2(ROOT / "scripts/parse-pr-draft.py", self.package / "scripts/parse-pr-draft.py")

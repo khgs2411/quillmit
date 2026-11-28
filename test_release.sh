@@ -11,7 +11,8 @@ fixture() {
   cp "$ROOT/deploy" "$CASE/repo/deploy"
   cp "$ROOT/scripts/version" "$CASE/repo/scripts/version"
   print -- '1.2.3' > "$CASE/repo/VERSION"
-  for file in test_quill.sh test_release.sh scripts/setup-deps scripts/worktree; do
+  cp -R "$ROOT/scripts/worktree" "$CASE/repo/scripts/"
+  for file in test_quill.sh test_release.sh scripts/setup-deps; do
     print -r -- '#!/bin/zsh' > "$CASE/repo/$file"
   done
   : > "$CASE/repo/test_tui.py"

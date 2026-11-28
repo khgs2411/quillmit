@@ -35,6 +35,7 @@ The project is Quillmit. The executable is `quill`.
 | Create a worktree from a task description | `quill worktree create "fix parser retries"` |
 | Show registered worktrees and their status | `quill worktree list` |
 | Remove a safe worktree and keep its branch | `quill worktree remove [branch-or-path]` |
+| Merge a reviewed worktree and retire its branch | `quill worktree land <branch> --verify './scripts/check'` |
 
 `quill -f` commits and pushes without an approval prompt. Review your changes
 before running it. PR creation and AI-named worktree creation show an approval
@@ -666,8 +667,9 @@ The removal flags can add these diagnostics on stderr:
 
 ```text
 Worktree command blocked: <flag> applies only to remove. Use quill worktree remove.
+Worktree command blocked: <flag> applies only to remove and land. Use quill worktree remove or land.
 Land blocked: no base recorded for <branch>. Pass --into <branch>.
-Land blocked: base <base> not found. Pass --into <branch>.
+Removal blocked: base <base> not found.
 Removal blocked: <branch> is not merged into <base>.
 Removal blocked: the remote base could not be verified. Check the remote.
 Removal blocked: commit ancestry could not be verified. Check the repository history.
@@ -683,6 +685,92 @@ Removal blocked: Git could not remove the worktree. Check its state.
 Removal blocked: the branch changed before deletion. Check its state.
 Removal blocked: Git could not delete the local branch. Check its state.
 Removal blocked: Git could not delete <remote>/<branch>. Check the remote branch.
+```
+
+### Land a reviewed worktree
+
+```sh
+quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote] [--repo path]
+```
+
+Land reads the branch's `quill-base` or legacy `drive-base`. Use `--into BASE`
+to select a different local base or supply a missing one. The base must be
+checked out in an available worktree. The branch can be any local branch.
+Land checks the base worktree and any registered branch worktree for pending
+changes and Git operations, and refuses a branch still at its recorded start.
+
+Land makes a local `--no-ff` merge commit named
+`Merge branch '<branch>' into <base>`. Pass `--verify './scripts/check'` to run
+one quoted zsh command in the base worktree after applying the merge and
+before committing. The verify command must not commit, switch branches, or
+change the merge in progress.
+If it does, land stops without restoring the worktree. A conflict runs
+`git merge --abort`. A failed verify or an interrupt while the merge is
+open restores the base's original HEAD, index, and tracked files when
+the original commit, branch, and merge state are still in place.
+Land keeps untracked files and reports them on stdout.
+If an untracked file is in the way of a tracked file that must be restored,
+land moves it into a `quill-verify-untracked.*` directory in the base worktree
+and reports its saved path. Land runs without AI, fzf or a terminal.
+
+Land accepts a merged PR that matches the branch's current tip. For a branch
+without `quill-start`, land also accepts a merge in the base's history whose
+second parent is its current tip. If such a tip is already an ancestor of
+the base and Quill lacks either proof, land blocks. If `gh` is unavailable
+when checking for a merged PR, land prints the removal note above.
+
+Land runs the removal checks and retires the branch by default. A branch
+without a worktree produces `Deleted branch: <branch>` with no worktree lines.
+`--keep` skips cleanup. `--discard-ignored` lists and discards
+ignored paths in the branch worktree during cleanup. If cleanup is blocked,
+the merge stays committed. Fix the block and re-run land with the same base
+to finish cleanup without making another merge commit or running verify
+again, including when Git already removed the worktree.
+
+Pass `--delete-remote` to also delete the branch's proven merged remote
+counterpart through the removal checks. A successful remote deletion prints
+`Deleted remote branch: <remote>/<branch>`, including when the branch has no
+worktree. `--keep` skips both local and remote cleanup. Land never pushes the base.
+
+Land exits 0 on success and 1 when blocked or when a step fails. If interrupted,
+it exits 130 for INT, 143 for TERM, or 129 for HUP. It prints one
+of these progress lines on stdout, followed by the applicable removal output.
+Verify command output also goes to stdout.
+
+```text
+Merged: <branch> into <base> (<short-commit>)
+Already merged: <branch>
+Left untracked: <path>
+```
+
+Landing diagnostics on stderr:
+
+```text
+Use quill worktree create, list, remove, or land.
+Worktree command blocked: <flag> applies only to land. Use quill worktree land.
+Land blocked: <flag> requires a value. Pass a value after <flag>.
+Land blocked: creation flags cannot be used with land. Use quill worktree create.
+Land blocked: a branch is required. Pass a local branch name.
+Land blocked: no base recorded for <branch>. Pass --into <branch>.
+Land blocked: base <base> not found. Pass --into <branch>.
+Land blocked: <name> is not checked out in any worktree.
+Land blocked: <base>'s worktree has pending changes.
+Land blocked: <branch> has uncommitted changes.
+Land blocked: branch <branch> not found. Pass a local branch name.
+Land blocked: <branch> has no commits.
+Land blocked: <branch> is not proven merged into <base>.
+Land blocked: gh pr list exited <status>. Verify GitHub CLI access.
+Land blocked: commit ancestry could not be verified. Check the repository history.
+Land blocked: merge parents could not be verified. Check the repository history.
+Land blocked: <branch> conflicts with <base>.
+Land blocked: Git could not merge <branch> into <base>. Check the base worktree.
+Land blocked: verify failed (exit <status>).
+Land blocked: the base worktree changed during verification. Check its state.
+Land blocked: could not preserve untracked files before restoring the base. Check the worktree.
+Land blocked: could not restore the base after verification. Check its state.
+Land blocked: could not list untracked files after verification. Check the worktree.
+Land blocked: could not commit the merge into <base>. Check Git's commit settings.
+Land blocked: could not abort the merge in <base>'s worktree. Check its state.
 ```
 
 If you remove the worktree you are currently in, change your shell directory to

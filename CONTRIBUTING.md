@@ -132,7 +132,7 @@ Keep the downloaded binary out of Git. Commit the lock file and license.
 | Path | Responsibility |
 | --- | --- |
 | `quill` | CLI parsing, provider calls, commit and PR workflows |
-| `scripts/worktree` | Worktree creation, inspection, and removal checks |
+| `scripts/worktree` | Worktree creation, inspection, landing, and removal checks |
 | `quill.config` | Packaged provider defaults |
 | `QUILLMIT.md` | Packaged Agent Guide, refreshed beside existing Global Instructions Files |
 | `scripts/setup-deps`, `third-party/` | Pinned TUI binary and license |

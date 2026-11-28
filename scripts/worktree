@@ -21,7 +21,7 @@ wt_validate_flags() {
         wt_fail 'Creation blocked: --branch cannot be combined with --kind, --prefix or --topic. Choose one naming method.'
       [[ -z "$WT_KIND" || -z "$WT_PREFIX" ]] ||
         wt_fail 'Creation blocked: --kind cannot be combined with --prefix. Choose one.'
-      [[ -z "$WT_KIND" || ${WT_KINDS[(Ie)$WT_KIND]} -gt 0 ]] ||
+      [[ -z "$WT_KIND" || ${WT_KINDS[(I)${(b)WT_KIND}]} -gt 0 ]] ||
         wt_fail "Creation blocked: unknown --kind. Choose ${(j:, :)WT_KINDS}."
       WT_NAMESPACE="${WT_KIND:-$WT_PREFIX}"
       if [[ -n "$WT_TOPIC" ]]; then
@@ -44,7 +44,11 @@ wt_validate_flags() {
       [[ "$WT_DELETE_REMOTE" -eq 0 || "$WT_DELETE_BRANCH" -eq 1 ]] ||
         wt_fail 'Removal blocked: --delete-remote requires --delete-branch. Pass both flags.'
       [[ "$WT_ACTION" != list || -z "$WT_INPUT" ]] || wt_fail 'worktree list does not accept a name.' ;;
-    *) wt_fail 'Use quill worktree create, list, or remove.' ;;
+    land)
+      [[ -z "$WT_FROM$WT_BRANCH$WT_REMOTE$WT_KIND$WT_PREFIX$WT_TOPIC" && "$PR_NO_PREVIEW" -eq 0 ]] ||
+        wt_fail 'Land blocked: creation flags cannot be used with land. Use quill worktree create.'
+      [[ -n "$WT_INPUT" ]] || wt_fail 'Land blocked: a branch is required. Pass a local branch name.' ;;
+    *) wt_fail 'Use quill worktree create, list, remove, or land.' ;;
   esac
 }
 
@@ -66,6 +70,13 @@ wt_inventory() {
   [[ ${#WT_PATHS} -gt 0 ]] || wt_fail 'Git did not report a main worktree.'
   WT_MAIN="${WT_PATHS[1]:A}"
   [[ -d "$WT_MAIN" ]] || wt_fail 'The main worktree is unavailable.'
+}
+
+wt_registered_worktree() {
+  local branch="$1" index
+  index=${WT_BRANCHES[(i)${(b)branch}]}
+  (( index <= ${#WT_BRANCHES} )) || return 1
+  REPLY="${WT_PATHS[$index]}"
 }
 
 wt_terminal() {
@@ -105,7 +116,7 @@ wt_base() {
     if [[ -z "$WT_REMOTE" ]]; then
       WT_REMOTE="$(wt_default_remote "${remotes[@]}")" || wt_fail 'Multiple remotes exist. Select one with --remote.'
     fi
-    [[ ${remotes[(Ie)$WT_REMOTE]} -gt 0 ]] || wt_fail "Unknown remote: $WT_REMOTE"
+    [[ ${remotes[(I)${(b)WT_REMOTE}]} -gt 0 ]] || wt_fail "Unknown remote: $WT_REMOTE"
     local refs default_branch
     refs="$(git -C "$REPO" ls-remote --symref "$WT_REMOTE" HEAD)" || wt_fail "Cannot read the default branch from $WT_REMOTE."
     default_branch="$(print -r -- "$refs" | awk '$1 == "ref:" && $3 == "HEAD" {sub(/^refs\/heads\//,"",$2); print $2}')"
@@ -168,7 +179,7 @@ wt_proposal() {
     WT_BRANCH="$(sed -n 's/^Branch: //p' "$MESSAGE_FILE")"
     kind="${WT_BRANCH%%/*}"
     topic="${WT_BRANCH#*/}"
-    [[ "$WT_BRANCH" == */* && ${WT_KINDS[(Ie)$kind]} -gt 0 ]] ||
+    [[ "$WT_BRANCH" == */* && ${WT_KINDS[(I)${(b)kind}]} -gt 0 ]] ||
       wt_fail 'Creation blocked: the provider did not return a supported branch kind. Retry or supply --branch.'
   fi
   wt_topic_valid "$topic" ||
@@ -311,7 +322,7 @@ wt_branch_remote() {
   [[ -n "${remotes[1]:-}" ]] || return 0
   configured="$(git -C "$WT_MAIN" config --get "branch.$1.remote")" || configured=''
   if [[ -n "$configured" && "$configured" != . ]]; then
-    [[ ${remotes[(Ie)$configured]} -gt 0 ]] || return 1
+    [[ ${remotes[(I)${(b)configured}]} -gt 0 ]] || return 1
     print -r -- "$configured"
   else
     wt_default_remote "${remotes[@]}"
@@ -329,20 +340,41 @@ wt_fetch_ref() {
 }
 
 wt_ancestor() {
-  local result
+  local action="${3:-Removal}" result
   [[ -n "$2" ]] || return 1
   if git -C "$WT_MAIN" merge-base --is-ancestor "$1" "$2" 2>/dev/null; then
     return 0
   else
     result=$?
-    [[ "$result" -eq 1 ]] || wt_fail 'Removal blocked: commit ancestry could not be verified. Check the repository history.'
+    [[ "$result" -eq 1 ]] || wt_fail "$action blocked: commit ancestry could not be verified. Check the repository history."
     return 1
+  fi
+}
+
+wt_merged_pr_has_tip() {
+  local branch="$1" base="$2" head="$3" action="$4" mode="${5:-}" pr_tips
+  if ! command -v gh >/dev/null 2>&1; then
+    if [[ "$WT_GH_NOTED" -eq 0 ]]; then
+      print -r -- 'Note: gh not found; squash merges are not detected.'
+      WT_GH_NOTED=1
+    fi
+    return 1
+  fi
+  # A merged PR for an earlier use of this branch name cannot prove this tip.
+  if pr_tips="$(cd "$WT_MAIN" && GH_PROMPT_DISABLED=1 gh pr list --head "$branch" --base "$base" --state merged \
+      --json headRefOid --jq '.[].headRefOid' 2>/dev/null)"; then
+    local -a tips=("${(@f)pr_tips}")
+    [[ ${tips[(I)${(b)head}]} -gt 0 ]]
+  else
+    local result=$?
+    [[ "$mode" != optional ]] || return 1
+    wt_fail "$action blocked: gh pr list exited $result. Verify GitHub CLI access."
   fi
 }
 
 # 0: merged, 1: unmerged, 2: no commits of its own, 3: base not found.
 wt_merged() {
-  local branch="$1" base="$2" head="$3" start local_tip remote remote_tip='' pr_tips
+  local branch="$1" base="$2" head="$3" start local_tip remote remote_tip=''
   local base_ref="refs/heads/$base"
   [[ "$branch" != "$base" ]] || return 1
   start="$(git -C "$WT_MAIN" config --get "branch.$branch.quill-start")" || start=''
@@ -365,31 +397,27 @@ wt_merged() {
     if wt_ancestor "$head" "$remote_tip"; then return 0; fi
   fi
 
-  if ! command -v gh >/dev/null 2>&1; then
-    if [[ "$WT_GH_NOTED" -eq 0 ]]; then
-      print -r -- 'Note: gh not found; squash merges are not detected.'
-      WT_GH_NOTED=1
-    fi
-    return 1
-  fi
-  # A merged PR for an earlier use of this branch name cannot prove this tip.
-  if pr_tips="$(cd "$WT_MAIN" && GH_PROMPT_DISABLED=1 gh pr list --head "$branch" --base "$base" --state merged \
-      --json headRefOid --jq '.[].headRefOid' 2>/dev/null)"; then
-    local -a tips=("${(@f)pr_tips}")
-    [[ ${tips[(Ie)$head]} -gt 0 ]]
-  else
-    local result=$?
-    wt_fail "Removal blocked: gh pr list exited $result. Verify GitHub CLI access."
-  fi
+  wt_merged_pr_has_tip "$branch" "$base" "$head" Removal
+}
+
+wt_worktree_changes() {
+  git -C "$1" status --porcelain=v1 --untracked-files=all --ignore-submodules=none
+}
+
+wt_operation_in_progress() {
+  local target="$1" state
+  for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+    [[ ! -e "$(git -C "$target" rev-parse --path-format=absolute --git-path "$state")" ]] || return 0
+  done
+  return 1
 }
 
 wt_clean() {
-  local target="$1" state changes
-  local -a status_command=(git -C "$target" status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
+  local target="$1" changes
   if [[ "$WT_DELETE_BRANCH$WT_DISCARD_IGNORED" == 00 ]]; then
-    changes="$("${status_command[@]}")" || true
+    changes="$(wt_worktree_changes "$target")" || true
   else
-    changes="$("${status_command[@]}" 2>/dev/null)" ||
+    changes="$(wt_worktree_changes "$target" 2>/dev/null)" ||
       wt_fail 'Removal blocked: the worktree status could not be verified. Check the worktree.'
   fi
   [[ -z "$changes" ]] || wt_fail 'Removal blocked: staged, unstaged, or untracked changes exist. Commit or preserve them first.'
@@ -400,9 +428,7 @@ wt_clean() {
     while IFS= read -r -d '' file; do print -u2 -r -- "  $file"; done < "$TMP_DIR/ignored"
     exit 1
   fi
-  for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
-    [[ ! -e "$(git -C "$target" rev-parse --path-format=absolute --git-path "$state")" ]] || wt_fail 'Removal blocked: a Git operation is in progress.'
-  done
+  if wt_operation_in_progress "$target"; then wt_fail 'Removal blocked: a Git operation is in progress.'; fi
 }
 
 wt_discard_ignored() {
@@ -440,8 +466,14 @@ wt_remote_deletion_tip() {
 }
 
 wt_recheck_removal() {
-  local target="$1" branch="$2" head="$3" index
+  local target="$1" branch="$2" head="$3" index REPLY
   wt_inventory
+  if [[ -z "$target" ]]; then
+    if wt_registered_worktree "$branch"; then wt_fail 'The worktree changed during verification. Retry.'; fi
+    [[ "$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$branch" 2>/dev/null)" == "$head" ]] ||
+      wt_fail 'The worktree changed during verification. Retry.'
+    return 0
+  fi
   for ((index=1; index<=${#WT_PATHS}; index++)); do
     [[ "${WT_PATHS[$index]:A}" != "$target" || "${WT_LOCKED[$index]}" -eq 0 ]] || wt_fail 'Removal blocked: the worktree was locked.'
   done
@@ -451,16 +483,18 @@ wt_recheck_removal() {
 
 wt_remove_local() {
   local target="$1" branch="$2" head="$3" suffix="$4"
-  if [[ "$WT_DISCARD_IGNORED" -eq 1 && -s "$TMP_DIR/ignored" ]]; then
-    wt_discard_ignored "$target"
+  if [[ -n "$target" ]]; then
+    if [[ "$WT_DISCARD_IGNORED" -eq 1 && -s "$TMP_DIR/ignored" ]]; then
+      wt_discard_ignored "$target"
+    fi
+    if [[ "$WT_DELETE_BRANCH$WT_DISCARD_IGNORED" == 00 ]]; then
+      git -C "$WT_MAIN" worktree remove -- "$target"
+    else
+      git -C "$WT_MAIN" worktree remove -- "$target" 2>/dev/null ||
+        wt_fail 'Removal blocked: Git could not remove the worktree. Check its state.'
+    fi
+    print -r -- "Removed worktree: $target"
   fi
-  if [[ "$WT_DELETE_BRANCH$WT_DISCARD_IGNORED" == 00 ]]; then
-    git -C "$WT_MAIN" worktree remove -- "$target"
-  else
-    git -C "$WT_MAIN" worktree remove -- "$target" 2>/dev/null ||
-      wt_fail 'Removal blocked: Git could not remove the worktree. Check its state.'
-  fi
-  print -r -- "Removed worktree: $target"
   if [[ "$WT_DELETE_BRANCH" -eq 1 ]]; then
     [[ "$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$branch" 2>/dev/null)" == "$head" ]] ||
       wt_fail 'Removal blocked: the branch changed before deletion. Check its state.'
@@ -486,33 +520,54 @@ wt_remove_with_remote() (
 )
 
 wt_remove() {
-  [[ -n "$WT_INPUT" ]] || WT_INPUT="$REPO"
   local target='' branch='' index match=0
-  for ((index=1; index<=${#WT_PATHS}; index++)); do
-    if [[ "${WT_PATHS[$index]:A}" == "${WT_INPUT:A}" || "${WT_BRANCHES[$index]}" == "$WT_INPUT" || "${WT_PATHS[$index]:t}" == "$WT_INPUT" ]]; then
-      target="${WT_PATHS[$index]:A}"
-      branch="${WT_BRANCHES[$index]}"
-      match=$((match + 1))
-      [[ "$index" -ne 1 ]] || wt_fail 'The main worktree cannot be removed.'
-      [[ "${WT_LOCKED[$index]}" -eq 0 ]] || wt_fail 'Removal blocked: the worktree is locked.'
-    fi
-  done
-  [[ "$match" -eq 1 ]] || wt_fail 'Specify the exact path of one registered linked worktree.'
-  [[ -d "$target" && -n "$branch" ]] || wt_fail 'Removal requires an available worktree attached to a local branch. Detached worktrees are not removed.'
   local head upstream remote merge base proof='' result suffix=''
-  head="$(git -C "$target" rev-parse HEAD)"
-  [[ "$(git -C "$target" symbolic-ref --quiet HEAD)" == "refs/heads/$branch" ]] || wt_fail 'The worktree branch changed. Retry after checking its state.'
-  wt_clean "$target"
+  local landed_base="${1:-}" landed_tip="${2:-}" landed_branch="${3:-}" landed_proof="${4:-}" REPLY
+  local input="${WT_INPUT:-$REPO}"
+  if [[ -n "$landed_base" ]] && ! wt_registered_worktree "$landed_branch"; then
+    branch="$landed_branch"
+    head="$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$branch" 2>/dev/null)" || head=''
+  else
+    if [[ -n "$landed_base" ]]; then input="$REPLY"; fi
+    for ((index=1; index<=${#WT_PATHS}; index++)); do
+      if [[ "${WT_PATHS[$index]:A}" == "${input:A}" || "${WT_BRANCHES[$index]}" == "$input" || "${WT_PATHS[$index]:t}" == "$input" ]]; then
+        target="${WT_PATHS[$index]:A}"
+        branch="${WT_BRANCHES[$index]}"
+        match=$((match + 1))
+        [[ "$index" -ne 1 ]] || wt_fail 'The main worktree cannot be removed.'
+        [[ "${WT_LOCKED[$index]}" -eq 0 ]] || wt_fail 'Removal blocked: the worktree is locked.'
+      fi
+    done
+    [[ "$match" -eq 1 ]] || wt_fail 'Specify the exact path of one registered linked worktree.'
+    [[ -d "$target" && -n "$branch" ]] || wt_fail 'Removal requires an available worktree attached to a local branch. Detached worktrees are not removed.'
+    head="$(git -C "$target" rev-parse HEAD)"
+    [[ "$(git -C "$target" symbolic-ref --quiet HEAD)" == "refs/heads/$branch" ]] || wt_fail 'The worktree branch changed. Retry after checking its state.'
+    wt_clean "$target"
+  fi
   if [[ "$WT_DELETE_BRANCH" -eq 1 ]]; then
-    base="$(wt_base_of "$branch")" || wt_fail "Land blocked: no base recorded for $branch. Pass --into <branch>."
-    if wt_merged "$branch" "$base" "$head"; then
+    if [[ -n "$landed_base" ]]; then
+      base="$landed_base"
+      [[ "$branch" == "$landed_branch" && "$head" == "$landed_tip" ]] ||
+        wt_fail 'The worktree changed during verification. Retry.'
+      if [[ "$landed_proof" == pr ]]; then
+        git -C "$WT_MAIN" show-ref --verify --quiet "refs/heads/$base" ||
+          wt_fail 'The worktree changed during verification. Retry.'
+      else
+        wt_ancestor "$head" "refs/heads/$base" ||
+          wt_fail 'The worktree changed during verification. Retry.'
+      fi
       proof=merged
     else
-      result=$?
-      [[ "$result" -ne 3 ]] || wt_fail "Land blocked: base $base not found. Pass --into <branch>."
-      [[ "$result" -eq 2 ]] || wt_fail "Removal blocked: $branch is not merged into $base."
-      proof=no-commits
-      suffix=' (no commits)'
+      base="$(wt_base_of "$branch")" || wt_fail "Land blocked: no base recorded for $branch. Pass --into <branch>."
+      if wt_merged "$branch" "$base" "$head"; then
+        proof=merged
+      else
+        result=$?
+        [[ "$result" -ne 3 ]] || wt_fail "Removal blocked: base $base not found."
+        [[ "$result" -eq 2 ]] || wt_fail "Removal blocked: $branch is not merged into $base."
+        proof=no-commits
+        suffix=' (no commits)'
+      fi
     fi
     if [[ "$WT_DELETE_REMOTE" -eq 1 ]]; then
       remote="$(wt_branch_remote "$branch")" ||
@@ -535,7 +590,180 @@ wt_remove() {
   else
     wt_remove_local "$target" "$branch" "$head" "$suffix"
   fi
-  print -r -- "Main worktree: $WT_MAIN"
+  [[ -z "$target" ]] || print -r -- "Main worktree: $WT_MAIN"
+}
+
+wt_land_check_worktree() {
+  [[ -d "$2" && "$(git -C "$2" symbolic-ref --quiet HEAD 2>/dev/null)" == "refs/heads/$1" ]] ||
+    wt_fail "Land blocked: $1 is not checked out in any worktree."
+}
+
+wt_land_has_merge_parent() {
+  local tip="$1" base_head="$2" parents
+  parents="$(git -C "$WT_MAIN" rev-list --merges --parents "$tip..$base_head" -- 2>/dev/null)" ||
+    wt_fail 'Land blocked: merge parents could not be verified. Check the repository history.'
+  awk -v tip="$tip" '$3 == tip { found = 1 } END { exit !found }' <<< "$parents"
+}
+
+wt_land_already_merged() {
+  local branch="$1" base="$2" tip="$3" base_head="$4" start="$5"
+  if wt_ancestor "$tip" "$base_head" Land; then
+    if [[ -n "$start" ]] || wt_land_has_merge_parent "$tip" "$base_head"; then
+      REPLY=local
+      return 0
+    fi
+    wt_merged_pr_has_tip "$branch" "$base" "$tip" Land ||
+      wt_fail "Land blocked: $branch is not proven merged into $base."
+  else
+    # A divergent tip may have reached the base through a squash or rebase.
+    # Without PR evidence, it can still be merged locally.
+    wt_merged_pr_has_tip "$branch" "$base" "$tip" Land optional || return 1
+  fi
+  REPLY=pr
+}
+
+wt_land_merge_open() {
+  git -C "$1" rev-parse --verify -q MERGE_HEAD >/dev/null 2>&1
+}
+
+wt_land_abort() {
+  local base_path="$1" base="$2" failure="$3"
+  if wt_land_merge_open "$base_path"; then
+    git -C "$base_path" merge --abort >/dev/null 2>&1 ||
+      wt_fail "Land blocked: could not abort the merge in $base's worktree. Check its state."
+  fi
+  install_cleanup_signal_traps
+  wt_fail "$failure"
+}
+
+wt_land_save_reset_obstructions() {
+  local base_path="$1" base_head="$2" file recovery='' rollback_index="$TMP_DIR/land-rollback-index"
+  local failure='Land blocked: could not preserve untracked files before restoring the base. Check the worktree.'
+  local -A untracked
+  # Git's hard reset can overwrite untracked files that obstruct the old tree.
+  GIT_INDEX_FILE="$rollback_index" git -C "$base_path" read-tree "$base_head" 2>/dev/null &&
+    GIT_INDEX_FILE="$rollback_index" git -C "$base_path" ls-files --killed -z > "$TMP_DIR/land-obstructions" 2>/dev/null &&
+    git -C "$base_path" diff --cached --name-only --diff-filter=D --no-renames -z "$base_head" -- >> "$TMP_DIR/land-obstructions" 2>/dev/null ||
+    wt_fail "$failure"
+  [[ -s "$TMP_DIR/land-obstructions" ]] || return 0
+  git -C "$base_path" ls-files --others -z > "$TMP_DIR/land-before-reset" 2>/dev/null || wt_fail "$failure"
+  while IFS= read -r -d '' file; do untracked[$file]=1; done < "$TMP_DIR/land-before-reset"
+  while IFS= read -r -d '' file; do
+    [[ -n "${untracked[$file]:-}" ]] || continue
+    if [[ -z "$recovery" ]]; then
+      recovery="$(mktemp -d "$base_path/quill-verify-untracked.XXXXXX" 2>/dev/null)" || wt_fail "$failure"
+    fi
+    mkdir -p -- "$recovery/${file:h}" 2>/dev/null &&
+      mv -- "$base_path/$file" "$recovery/$file" 2>/dev/null || wt_fail "$failure"
+    unset "untracked[$file]"
+    print -r -- "Left untracked: ${recovery:t}/$file"
+  done < "$TMP_DIR/land-obstructions"
+  if [[ -n "$recovery" ]]; then recovery_exclude=(--exclude="/${recovery:t}/"); fi
+}
+
+wt_land_check_verify_state() {
+  local base_path="$1" base="$2" base_head="$3" tip="$4"
+  [[ "$(git -C "$base_path" symbolic-ref --quiet HEAD 2>/dev/null)" == "refs/heads/$base" &&
+     "$(git -C "$base_path" rev-parse --verify HEAD 2>/dev/null)" == "$base_head" &&
+     "$(git -C "$base_path" rev-parse --verify -q MERGE_HEAD 2>/dev/null)" == "$tip" ]] ||
+    wt_fail 'Land blocked: the base worktree changed during verification. Check its state.'
+}
+
+wt_land_rollback() {
+  local base_path="$1" base_head="$2" file
+  local -a recovery_exclude=()
+  wt_land_save_reset_obstructions "$base_path" "$base_head"
+  git -C "$base_path" reset --hard --no-recurse-submodules "$base_head" >/dev/null 2>&1 ||
+    wt_fail 'Land blocked: could not restore the base after verification. Check its state.'
+  git -C "$base_path" ls-files --others --exclude-standard "${recovery_exclude[@]}" -z > "$TMP_DIR/land-untracked" 2>/dev/null ||
+    wt_fail 'Land blocked: could not list untracked files after verification. Check the worktree.'
+  while IFS= read -r -d '' file; do print -r -- "Left untracked: $file"; done < "$TMP_DIR/land-untracked"
+}
+
+wt_land_interrupt() {
+  local exit_code="$1" base_path="$2" base="$3" base_head="$4" tip="$5"
+  trap '' INT TERM HUP
+  stop_supervised_command
+  if wt_land_merge_open "$base_path"; then
+    # Keep the signal exit status even when the worktree cannot be restored safely.
+    (wt_land_check_verify_state "$base_path" "$base" "$base_head" "$tip"
+     wt_land_rollback "$base_path" "$base_head") || true
+  fi
+  cleanup
+  exit "$exit_code"
+}
+
+wt_land_merge() {
+  local branch="$1" base="$2" base_path="$3" tip="$4" base_head="$5" short verify_status=0
+  trap 'wt_land_interrupt 130 "$base_path" "$base" "$base_head" "$tip"' INT
+  trap 'wt_land_interrupt 143 "$base_path" "$base" "$base_head" "$tip"' TERM
+  trap 'wt_land_interrupt 129 "$base_path" "$base" "$base_head" "$tip"' HUP
+  if ! git -C "$base_path" merge --no-ff --no-commit --no-overwrite-ignore -- "$tip" >/dev/null 2>&1; then
+    if wt_land_merge_open "$base_path"; then
+      wt_land_abort "$base_path" "$base" "Land blocked: $branch conflicts with $base."
+    fi
+    install_cleanup_signal_traps
+    wt_fail "Land blocked: Git could not merge $branch into $base. Check the base worktree."
+  fi
+  if [[ -n "$WT_VERIFY" ]]; then
+    setopt localoptions nobgnice
+    pushd -q -- "$base_path"
+    run_supervised_command zsh -c -- "$WT_VERIFY" 2>&1 || verify_status=$?
+    popd -q
+    wt_land_check_verify_state "$base_path" "$base" "$base_head" "$tip"
+    if (( verify_status != 0 )); then
+      wt_land_rollback "$base_path" "$base_head"
+      install_cleanup_signal_traps
+      wt_fail "Land blocked: verify failed (exit $verify_status)."
+    fi
+  fi
+  git -C "$base_path" commit -m "Merge branch '$branch' into $base" >/dev/null 2>&1 ||
+    wt_land_abort "$base_path" "$base" "Land blocked: could not commit the merge into $base. Check Git's commit settings."
+  install_cleanup_signal_traps
+  short="$(git -C "$base_path" rev-parse --short HEAD)"
+  print -r -- "Merged: $branch into $base ($short)"
+}
+
+wt_land() {
+  local branch="$WT_INPUT" base="$WT_INTO" base_path base_head branch_path tip start changes REPLY proof=local
+  if [[ -z "$base" ]]; then
+    base="$(wt_base_of "$branch")" ||
+      wt_fail "Land blocked: no base recorded for $branch. Pass --into <branch>."
+  fi
+  base_head="$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$base" 2>/dev/null)" ||
+    wt_fail "Land blocked: base $base not found. Pass --into <branch>."
+  wt_registered_worktree "$base" ||
+    wt_fail "Land blocked: $base is not checked out in any worktree."
+  base_path="$REPLY"
+  wt_land_check_worktree "$base" "$base_path"
+  if ! changes="$(wt_worktree_changes "$base_path" 2>/dev/null)" ||
+     [[ -n "$changes" ]] || wt_operation_in_progress "$base_path"; then
+    wt_fail "Land blocked: $base's worktree has pending changes."
+  fi
+  if wt_registered_worktree "$branch"; then
+    branch_path="$REPLY"
+    wt_land_check_worktree "$branch" "$branch_path"
+    if ! changes="$(wt_worktree_changes "$branch_path" 2>/dev/null)" ||
+       [[ -n "$changes" ]] || wt_operation_in_progress "$branch_path"; then
+      wt_fail "Land blocked: $branch has uncommitted changes."
+    fi
+  fi
+  tip="$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$branch" 2>/dev/null)" ||
+    wt_fail "Land blocked: branch $branch not found. Pass a local branch name."
+  start="$(git -C "$WT_MAIN" config --get "branch.$branch.quill-start")" || start=''
+  [[ "$tip" != "$start" && "$branch" != "$base" ]] ||
+    wt_fail "Land blocked: $branch has no commits."
+  if wt_land_already_merged "$branch" "$base" "$tip" "$base_head" "$start"; then
+    proof="$REPLY"
+    print -r -- "Already merged: $branch"
+  else
+    wt_land_merge "$branch" "$base" "$base_path" "$tip" "$base_head"
+  fi
+  if [[ "$WT_KEEP" -eq 0 ]]; then
+    local WT_DELETE_BRANCH=1
+    wt_inventory
+    wt_remove "$base" "$tip" "$branch" "$proof"
+  fi
 }
 
 wt_list() {
@@ -573,5 +801,6 @@ worktree_main() {
     create) wt_create ;;
     list) wt_list ;;
     remove) wt_remove ;;
+    land) wt_land ;;
   esac
 }

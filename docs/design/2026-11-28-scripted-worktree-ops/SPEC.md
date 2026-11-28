@@ -178,12 +178,22 @@ Actors: Caller, Land (wt_land), Git, VerifyCommand, Remove (wt_remove)
    4a. already merged: prints "Already merged: feature/parser-retries" and skips to 8.
        A branch with no quill-start counts as merged here when the base holds a merge
        commit whose second parent is the branch tip, or gh finds a merged PR at its tip (D9).
+       A branch whose tip isn't an ancestor but has a merged PR at its tip (a squash merge)
+       is also already merged.
 5. Land -> Git merge --no-ff --no-commit feature/parser-retries (in /repo): merged, uncommitted
    5a. conflict: git merge --abort; fails "Land blocked: feature/parser-retries conflicts with master." master unchanged
+   5b. git refuses before a merge starts: fails "Land blocked: Git could not merge feature/parser-retries into master. Check the base worktree."
 6. Land -> VerifyCommand zsh -c "./scripts/check" (in /repo): exit 0                            => process
    6a. non-zero: git reset --hard to master's pre-merge HEAD (3b proved its worktree clean);
        prints "Left untracked: <path>" on stdout for each untracked file the verify left,
-       never deleting them; fails "Land blocked: verify failed (exit 1)." master's HEAD and tracked files unchanged
+       never deleting them (one that blocks the reset is moved into a quill-verify-untracked.*
+       directory in the base worktree first); fails "Land blocked: verify failed (exit 1)."
+       master's HEAD and tracked files unchanged
+   6b. INT, TERM or HUP while the merge is open: stops the verify, rolls back as 6a, and
+       exits 130, 143 or 129
+   6c. the verify committed, switched branches or changed the pending merge: fails
+       "Land blocked: the base worktree changed during verification. Check its state."
+       without restoring. A verify command must not do these.
 7. Land -> Git commit -m "Merge branch 'feature/parser-retries' into master": prints "Merged: feature/parser-retries into master (3f9c2a1)"
 8. unless --keep: Land -> Remove.run(feature/parser-retries, delete_branch): worktree removed, branch deleted
    8a. blocked (e.g. ignored files without --discard-ignored): prints the block and exits 1; the merge stays committed

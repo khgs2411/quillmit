@@ -1,4 +1,4 @@
-"""Own one provider process group until it has completed or been cancelled."""
+"""Own a command's process group until it has completed or been cancelled."""
 
 import os
 import signal
@@ -37,7 +37,7 @@ try:
     else:
         result = 128 + cancelled
 finally:
-    # Also remove descendants left behind by a provider that has already exited.
+    # Also remove descendants left behind by a command that has already exited.
     terminate_group()
     if child is not None:
         child.wait()

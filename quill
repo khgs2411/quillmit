@@ -17,6 +17,7 @@ Usage:
   quill worktree create [intent] [--kind K | --prefix P] [--topic TOPIC] [--branch name] [--from ref] [--remote name] [--no-preview] [--repo path]
   quill worktree list [--repo path]
   quill worktree remove [name|path] [--delete-branch [--delete-remote]] [--discard-ignored] [--repo path]
+  quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote] [--repo path]
   quill [--model name|default] [--reasoning effort] [--fast true|false] [provider options] [--config file]
   quill --which [provider options] [--config file]
   quill --help | --version
@@ -47,6 +48,8 @@ Pull request and worktree examples:
                                 Create issue/retries without AI or a preview.
   quill worktree list           Show linked worktrees.
   quill worktree remove name    Safely remove a linked worktree, keeping its branch.
+  quill worktree land feature/retries --verify './scripts/check'
+                                Merge locally, verify, and remove the worktree and branch.
 
 Worktree naming:
   --kind accepts feature, issue, change-request or release.
@@ -96,8 +99,9 @@ Worktree removal:
     Main worktree: <path>
   Additional diagnostics on stderr:
     Worktree command blocked: <flag> applies only to remove. Use quill worktree remove.
+    Worktree command blocked: <flag> applies only to remove and land. Use quill worktree remove or land.
     Land blocked: no base recorded for <branch>. Pass --into <branch>.
-    Land blocked: base <base> not found. Pass --into <branch>.
+    Removal blocked: base <base> not found.
     Removal blocked: <branch> is not merged into <base>.
     Removal blocked: the remote base could not be verified. Check the remote.
     Removal blocked: commit ancestry could not be verified. Check the repository history.
@@ -113,6 +117,63 @@ Worktree removal:
     Removal blocked: the branch changed before deletion. Check its state.
     Removal blocked: Git could not delete the local branch. Check its state.
     Removal blocked: Git could not delete <remote>/<branch>. Check the remote branch.
+
+Worktree landing:
+  Land accepts any local branch and merges into the base's checked-out worktree. --into
+  overrides quill-base or the legacy drive-base. --verify runs one quoted
+  zsh command in the base worktree before committing. The command must not
+  commit, switch branches, or change the pending merge. If it does, land stops
+  without restoring the worktree. A conflict aborts the merge. A failed verify or an interrupt
+  while the merge is open restores the base's HEAD, index and tracked files
+  when the original commit, branch and merge state are still in place. Land keeps
+  untracked files. If an untracked file obstructs restoration,
+  it is moved to a quill-verify-untracked.* directory in the base worktree.
+  Land needs no AI, fzf or terminal.
+  Land uses the removal checks to retire the branch unless you pass --keep.
+  Without a branch worktree, cleanup prints Deleted branch: <branch> with
+  no worktree lines.
+  Use --discard-ignored to list and discard ignored files during cleanup.
+  Use --delete-remote to also delete a proven merged remote branch through
+  removal. --keep skips both local and remote cleanup. Land never pushes the base.
+  If cleanup is blocked, the merge stays committed. Fix the block and re-run
+  land with the same base to finish cleanup, including when Git already
+  removed the worktree.
+  Land exits 0 on success and 1 when blocked or when a step fails. Interrupts
+  exit 130 for INT, 143 for TERM, and 129 for HUP. On stdout:
+    Merged: <branch> into <base> (<short-commit>)
+    Already merged: <branch>
+    Left untracked: <path>
+  Land accepts an exact-tip merged PR. For a branch without quill-start,
+  it also accepts a merge in the base's history whose second parent is the
+  branch tip. With no start, an ancestral tip without either proof blocks.
+  If gh is unavailable when checking PRs, land prints the note above.
+  Verify command output goes to stdout.
+  Cleanup produces the removal output above. Landing diagnostics on stderr:
+    Use quill worktree create, list, remove, or land.
+    Worktree command blocked: <flag> applies only to land. Use quill worktree land.
+    Land blocked: <flag> requires a value. Pass a value after <flag>.
+    Land blocked: creation flags cannot be used with land. Use quill worktree create.
+    Land blocked: a branch is required. Pass a local branch name.
+    Land blocked: no base recorded for <branch>. Pass --into <branch>.
+    Land blocked: base <base> not found. Pass --into <branch>.
+    Land blocked: <name> is not checked out in any worktree.
+    Land blocked: <base>'s worktree has pending changes.
+    Land blocked: <branch> has uncommitted changes.
+    Land blocked: branch <branch> not found. Pass a local branch name.
+    Land blocked: <branch> has no commits.
+    Land blocked: <branch> is not proven merged into <base>.
+    Land blocked: gh pr list exited <status>. Verify GitHub CLI access.
+    Land blocked: commit ancestry could not be verified. Check the repository history.
+    Land blocked: merge parents could not be verified. Check the repository history.
+    Land blocked: <branch> conflicts with <base>.
+    Land blocked: Git could not merge <branch> into <base>. Check the base worktree.
+    Land blocked: verify failed (exit <status>).
+    Land blocked: the base worktree changed during verification. Check its state.
+    Land blocked: could not preserve untracked files before restoring the base. Check the worktree.
+    Land blocked: could not restore the base after verification. Check its state.
+    Land blocked: could not list untracked files after verification. Check the worktree.
+    Land blocked: could not commit the merge into <base>. Check Git's commit settings.
+    Land blocked: could not abort the merge in <base>'s worktree. Check its state.
 
 Non-interactive use:
   Plain quill requires a terminal on stdin and stdout for its prompt.
@@ -203,6 +264,9 @@ WT_REMOTE=""
 WT_KIND=""
 WT_PREFIX=""
 WT_TOPIC=""
+WT_INTO=""
+WT_VERIFY=""
+WT_KEEP=0
 WT_SCRIPTED=0
 WT_DISCARD_IGNORED=0
 WT_DELETE_BRANCH=0
@@ -280,16 +344,39 @@ while [[ $# -gt 0 ]]; do
         --repo) REPO_INPUT="$2" ;;
       esac
       shift 2 ;;
-    --discard-ignored|--delete-branch|--delete-remote)
-      [[ "$WORKFLOW" == worktree && "$WT_ACTION" == remove ]] || {
-        print -u2 -r -- "Worktree command blocked: $1 applies only to remove. Use quill worktree remove."
+    --into|--verify|--keep)
+      [[ "$WORKFLOW" == worktree && "$WT_ACTION" == land ]] || {
+        print -u2 -r -- "Worktree command blocked: $1 applies only to land. Use quill worktree land."
+        exit 1
+      }
+      if [[ "$1" == --keep ]]; then
+        WT_KEEP=1
+        shift
+      else
+        [[ $# -ge 2 && -n "$2" && ( "$1" == --verify || "$2" != -* ) ]] ||
+          wt_fail "Land blocked: $1 requires a value. Pass a value after $1."
+        case "$1" in
+          --into) WT_INTO="$2" ;;
+          --verify) WT_VERIFY="$2" ;;
+        esac
+        shift 2
+      fi ;;
+    --discard-ignored|--delete-remote)
+      [[ "$WORKFLOW" == worktree && ( "$WT_ACTION" == remove || "$WT_ACTION" == land ) ]] || {
+        print -u2 -r -- "Worktree command blocked: $1 applies only to remove and land. Use quill worktree remove or land."
         exit 1
       }
       case "$1" in
         --discard-ignored) WT_DISCARD_IGNORED=1 ;;
-        --delete-branch) WT_DELETE_BRANCH=1 ;;
         --delete-remote) WT_DELETE_REMOTE=1 ;;
       esac
+      shift ;;
+    --delete-branch)
+      [[ "$WORKFLOW" == worktree && "$WT_ACTION" == remove ]] || {
+        print -u2 -r -- 'Worktree command blocked: --delete-branch applies only to remove. Use quill worktree remove.'
+        exit 1
+      }
+      WT_DELETE_BRANCH=1
       shift ;;
     --remote|--base)
       if [[ "$WORKFLOW" == worktree && "$1" == --remote ]]; then
@@ -827,15 +914,18 @@ if [[ -z "$PR_CREATE_FROM" && "$WT_SCRIPTED" -eq 0 ]]; then
 fi
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/quill.XXXXXX")"
-ACTIVE_PROVIDER_PID=""
+ACTIVE_COMMAND_PID=""
 PROGRESS_PID=""
+stop_supervised_command() {
+  if [[ -n "$ACTIVE_COMMAND_PID" ]]; then
+    kill -TERM "$ACTIVE_COMMAND_PID" 2>/dev/null || true
+    wait "$ACTIVE_COMMAND_PID" 2>/dev/null || true
+    ACTIVE_COMMAND_PID=""
+  fi
+}
 cleanup() {
   trap '' INT TERM HUP
-  if [[ -n "$ACTIVE_PROVIDER_PID" ]]; then
-    kill -TERM "$ACTIVE_PROVIDER_PID" 2>/dev/null || true
-    wait "$ACTIVE_PROVIDER_PID" 2>/dev/null || true
-    ACTIVE_PROVIDER_PID=""
-  fi
+  stop_supervised_command
   if [[ -n "$PROGRESS_PID" ]]; then
     kill -TERM "$PROGRESS_PID" 2>/dev/null || true
     wait "$PROGRESS_PID" 2>/dev/null || true
@@ -844,11 +934,14 @@ cleanup() {
   fi
   rm -rf "$TMP_DIR"
 }
+install_cleanup_signal_traps() {
+  trap 'cleanup; exit 130' INT
+  trap 'cleanup; exit 143' TERM
+  trap 'cleanup; exit 129' HUP
+}
 # zsh can skip EXIT when exiting inside a function, including on errexit.
 trap cleanup EXIT ZERR
-trap 'cleanup; exit 130' INT
-trap 'cleanup; exit 143' TERM
-trap 'cleanup; exit 129' HUP
+install_cleanup_signal_traps
 MESSAGE_FILE="$TMP_DIR/message.txt"
 PROMPT_FILE="$TMP_DIR/prompt.txt"
 LOG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/quill"
@@ -1329,13 +1422,13 @@ stop_progress() {
   fi
 }
 
-run_provider_command() {
+run_supervised_command() {
   # Wait explicitly so shell signal traps can cancel the supervised process group.
   python3 "$SCRIPT_DIR/scripts/run-provider.py" "$@" <&0 &
-  ACTIVE_PROVIDER_PID="$!"
+  ACTIVE_COMMAND_PID="$!"
   local result=0
-  wait "$ACTIVE_PROVIDER_PID" || result=$?
-  ACTIVE_PROVIDER_PID=""
+  wait "$ACTIVE_COMMAND_PID" || result=$?
+  ACTIVE_COMMAND_PID=""
   return "$result"
 }
 
@@ -1361,14 +1454,14 @@ run_provider_once() {
       if [[ -n "$CODEX_SERVICE_TIER" ]]; then
         args+=(-c "service_tier=$CODEX_SERVICE_TIER")
       fi
-      run_provider_command codex "${args[@]}" -o "$message_file" - < "$prompt_file"
+      run_supervised_command codex "${args[@]}" -o "$message_file" - < "$prompt_file"
       ;;
     claude)
       local -a args=()
       if [[ "$CLAUDE_FAST" == true ]]; then
         args+=(--settings '{"fastMode":true}')
       fi
-      run_provider_command claude \
+      run_supervised_command claude \
         --safe-mode \
         --setting-sources "" \
         --tools "" \
@@ -1382,7 +1475,7 @@ run_provider_once() {
         < "$prompt_file" > "$message_file"
       ;;
     gemini)
-      run_provider_command gemini \
+      run_supervised_command gemini \
         -p "Use stdin as the full task. Follow its output instructions exactly." \
         --model "$model" \
         < "$prompt_file" > "$message_file"

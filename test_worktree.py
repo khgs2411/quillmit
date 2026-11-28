@@ -347,6 +347,240 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual(self.git("rev-parse", "feature"), head)
         self.assertNotIn(str(target), self.git("worktree", "list", "--porcelain"))
 
+    def test_plain_removal_keeps_exact_output_and_branch(self):
+        target = self.create()
+        head = self.git("rev-parse", "feature")
+        self.assertEqual(self.run_quill("remove", "feature"),
+                         f"Removed worktree: {target}\nPreserved local branch: feature\nMain worktree: {self.repo}\n")
+        self.assertFalse(target.exists())
+        self.assertEqual(self.git("rev-parse", "feature"), head)
+
+    def commit_worktree_change(self, target):
+        (target / "file").write_text("branch work\n")
+        self.git("commit", "-qam", "Branch work", cwd=target)
+        return self.git("rev-parse", "HEAD", cwd=target)
+
+    def fake_merged_prs(self, *tips, base="main", branch="feature"):
+        response = "\n".join(tips)
+        self.script(self.bin / "gh", f'''
+assert sys.argv[1:3] == ["pr", "list"]
+for flag, value in {{"--head": {branch!r}, "--base": {base!r}, "--state": "merged"}}.items():
+    assert sys.argv[sys.argv.index(flag) + 1] == value
+(root / "gh-called").touch()
+print({response!r})
+''')
+
+    def assert_branch_removed(self, target, branch="feature"):
+        self.assertFalse(target.exists())
+        self.assertNotIn(f"refs/heads/{branch}", self.git("for-each-ref", "--format=%(refname)", "refs/heads").splitlines())
+
+    def test_delete_merged_branch_even_when_its_remote_branch_is_gone(self):
+        self.remote()
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "-qu", "origin", "feature", cwd=target)
+        self.git("merge", "--ff-only", "feature")
+        self.git("push", "-q", "origin", "--delete", "feature")
+        self.fake_merged_prs()
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch"),
+                         f"Removed worktree: {target}\nDeleted branch: feature\nMain worktree: {self.repo}\n")
+        self.assert_branch_removed(target)
+        self.assertEqual(self.git("rev-parse", "main"), tip)
+        self.assertFalse((self.root / "gh-called").exists())
+
+    def test_delete_branch_merged_into_fetched_base(self):
+        remote = self.remote()
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "-q", "origin", "feature:main")
+        self.git("update-ref", "refs/remotes/origin/main", self.git("rev-parse", "main"))
+        self.fake_merged_prs()
+        self.run_quill("remove", "feature", "--delete-branch")
+        self.assert_branch_removed(target)
+        self.assertNotEqual(self.git("rev-parse", "main"), tip)
+        self.assertEqual(self.git("rev-parse", "main", cwd=remote), tip)
+        self.assertFalse((self.root / "gh-called").exists())
+
+    def test_delete_squash_merged_branch_requires_a_pr_for_its_current_tip(self):
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("merge", "--squash", "feature")
+        self.git("commit", "-qm", "Squashed branch")
+        self.fake_merged_prs(self.git("rev-parse", "main^"))
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),
+                         "Removal blocked: feature is not merged into main.\n")
+        self.assertTrue(target.exists())
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+        self.fake_merged_prs(tip)
+        self.run_quill("remove", "feature", "--delete-branch")
+        self.assert_branch_removed(target)
+
+    def test_delete_legacy_branch_requires_merged_pr_even_with_ancestry(self):
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("merge", "--ff-only", "feature")
+        self.git("config", "--remove-section", "branch.feature")
+        self.git("config", "branch.feature.drive-base", "main")
+        self.fake_merged_prs()
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),
+                         "Removal blocked: feature is not merged into main.\n")
+        self.assertTrue(target.exists())
+        self.fake_merged_prs(tip)
+        self.run_quill("remove", "feature", "--delete-branch")
+        self.assert_branch_removed(target)
+
+    def test_delete_branch_does_not_guess_a_missing_base(self):
+        target = self.create()
+        self.git("config", "branch.feature.quill-base", "gone")
+        self.git("config", "branch.feature.drive-base", "main")
+        self.fake_merged_prs(self.commit_worktree_change(target), base="gone")
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),
+                         "Land blocked: base gone not found. Pass --into <branch>.\n")
+        self.assertFalse((self.root / "gh-called").exists())
+        self.assertTrue(target.exists())
+
+    def test_delete_branch_without_gh_keeps_unmerged_work(self):
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.env["PATH"] = os.defpath
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),
+                         "Note: gh not found; squash merges are not detected.\n"
+                         "Removal blocked: feature is not merged into main.\n")
+        self.assertTrue(target.exists())
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+
+    def test_delete_branch_with_no_commits_reports_that_exception(self):
+        target = self.create()
+        self.fake_merged_prs()
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch"),
+                         f"Removed worktree: {target}\nDeleted branch: feature (no commits)\nMain worktree: {self.repo}\n")
+        self.assert_branch_removed(target)
+        self.assertFalse((self.root / "gh-called").exists())
+
+    def test_delete_remote_requires_delete_branch(self):
+        target = self.create()
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-remote", ok=False),
+                         "Removal blocked: --delete-remote requires --delete-branch. Pass both flags.\n")
+        self.assertTrue(target.exists())
+
+    def test_delete_remote_removes_the_proven_branch(self):
+        remote = self.remote()
+        target = self.create()
+        self.commit_worktree_change(target)
+        self.git("push", "-qu", "origin", "feature", cwd=target)
+        self.git("merge", "--ff-only", "feature")
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", "--delete-remote"),
+                         f"Removed worktree: {target}\nDeleted branch: feature\n"
+                         f"Deleted remote branch: origin/feature\nMain worktree: {self.repo}\n")
+        self.assert_branch_removed(target)
+        self.assertEqual(self.git("for-each-ref", "refs/heads/feature", cwd=remote), "")
+
+    def test_delete_remote_can_retry_after_the_server_rejects_deletion(self):
+        remote = self.remote()
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "-qu", "origin", "feature", cwd=target)
+        self.git("merge", "--ff-only", "feature")
+        self.git("config", "receive.denyDeletes", "true", cwd=remote)
+
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", "--delete-remote", ok=False),
+                         "Removal blocked: Git could not delete origin/feature. Check the remote branch.\n")
+        self.assertEqual(self.git("rev-parse", "refs/heads/feature"), tip)
+        self.assertEqual(self.git("rev-parse", "refs/heads/feature", cwd=remote), tip)
+        self.assertIn(str(target), self.git("worktree", "list", "--porcelain"))
+
+        self.git("config", "receive.denyDeletes", "false", cwd=remote)
+        self.run_quill("remove", "feature", "--delete-branch", "--delete-remote")
+        self.assert_branch_removed(target)
+        self.assertEqual(self.git("for-each-ref", "refs/heads/feature", cwd=remote), "")
+
+    def test_delete_remote_rechecks_the_worktree_after_the_push(self):
+        remote = self.remote()
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "-qu", "origin", "feature", cwd=target)
+        self.git("merge", "--ff-only", "feature")
+        self.script(self.repo / ".git/hooks/pre-push",
+                    f"(Path({str(target)!r}) / 'file').write_text('concurrent edit')\n")
+
+        output = self.run_quill("remove", "feature", "--delete-branch", "--delete-remote", ok=False)
+        self.assertIn("Removal blocked: staged, unstaged, or untracked changes exist.", output)
+        self.assertIn("Deleted remote branch: origin/feature\n", output)
+        self.assertEqual(self.git("for-each-ref", "refs/heads/feature", cwd=remote), "")
+        self.assertEqual(self.git("rev-parse", "refs/heads/feature"), tip)
+        self.assertEqual((target / "file").read_text(), "concurrent edit")
+
+    def test_delete_remote_does_nothing_when_the_remote_branch_is_already_gone(self):
+        self.remote()
+        target = self.create()
+        self.commit_worktree_change(target)
+        self.git("merge", "--ff-only", "feature")
+        self.assertEqual(self.run_quill("remove", "--delete-branch", "--delete-remote", cwd=target),
+                         f"Removed worktree: {target}\nDeleted branch: feature\nMain worktree: {self.repo}\n")
+        self.assert_branch_removed(target)
+
+    def test_delete_remote_uses_the_same_push_destination_from_a_linked_worktree(self):
+        remote = self.remote()
+        target = self.create()
+        self.commit_worktree_change(target)
+        self.git("push", "-qu", "origin", "feature", cwd=target)
+        self.git("merge", "--ff-only", "feature")
+        self.git("remote", "set-url", "--push", "origin", "../remote.git")
+        self.assertIn("Deleted remote branch: origin/feature\n",
+                      self.run_quill("remove", "--delete-branch", "--delete-remote", cwd=target))
+        self.assert_branch_removed(target)
+        self.assertEqual(self.git("for-each-ref", "refs/heads/feature", cwd=remote), "")
+
+    def test_delete_remote_preserves_a_remote_tip_with_extra_work(self):
+        remote = self.remote()
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("merge", "--ff-only", "feature")
+        (target / "file").write_text("additional remote work\n")
+        self.git("commit", "-qam", "Additional remote work", cwd=target)
+        self.git("push", "-qu", "origin", "feature", cwd=target)
+        remote_tip = self.git("rev-parse", "feature", cwd=remote)
+        self.git("reset", "--hard", tip, cwd=target)
+        self.fake_merged_prs(tip)
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", "--delete-remote", ok=False),
+                         "Removal blocked: origin/feature is not merged into main.\n")
+        self.assertEqual(self.git("rev-parse", "feature", cwd=remote), remote_tip)
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+        self.assertTrue(target.exists())
+
+    def test_discard_ignored_lists_paths_and_preserves_the_branch(self):
+        target = self.create()
+        (self.repo / ".git/info/exclude").write_text("*.cache\n")
+        (target / "-first.cache").touch()
+        (target / "second file.cache").touch()
+        self.assertEqual(self.run_quill("remove", "feature", "--discard-ignored"),
+                         "Discarding ignored: -first.cache\nDiscarding ignored: second file.cache\n"
+                         f"Removed worktree: {target}\nPreserved local branch: feature\nMain worktree: {self.repo}\n")
+        self.assertFalse(target.exists())
+        self.assertTrue(self.git("rev-parse", "feature"))
+
+    def test_discard_ignored_still_blocks_other_work_and_git_operations(self):
+        target = self.create()
+        ignored = target / "private.cache"
+        ignored.write_text("keep")
+        (self.repo / ".git/info/exclude").write_text("*.cache\n")
+        for mode in ("unstaged", "staged", "untracked", "operation"):
+            with self.subTest(mode=mode):
+                if mode in ("unstaged", "staged"):
+                    (target / "file").write_text("pending")
+                    if mode == "staged":
+                        self.git("add", "file", cwd=target)
+                elif mode == "untracked":
+                    (target / "untracked").touch()
+                else:
+                    marker = Path(self.git("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD", cwd=target))
+                    marker.write_text(self.git("rev-parse", "HEAD", cwd=target) + "\n")
+                output = self.run_quill("remove", "feature", "--discard-ignored", ok=False)
+                self.assertIn("Git operation is in progress" if mode == "operation" else "changes exist", output)
+                self.assertEqual(ignored.read_text(), "keep")
+                self.git("restore", "--staged", "--worktree", "file", cwd=target)
+                (target / "untracked").unlink(missing_ok=True)
+
     def test_main_unknown_and_detached_removal_are_refused(self):
         self.run_quill("remove", str(self.repo), ok=False)
         self.run_quill("remove", str(self.root), ok=False)

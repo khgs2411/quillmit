@@ -16,7 +16,7 @@ Usage:
   quill pr --create-from file [--no-assignment] [repo]
   quill worktree create [intent] [--kind K | --prefix P] [--topic TOPIC] [--branch name] [--from ref] [--remote name] [--no-preview] [--repo path]
   quill worktree list [--repo path]
-  quill worktree remove [name|path] [--repo path]
+  quill worktree remove [name|path] [--delete-branch [--delete-remote]] [--discard-ignored] [--repo path]
   quill [--model name|default] [--reasoning effort] [--fast true|false] [provider options] [--config file]
   quill --which [provider options] [--config file]
   quill --help | --version
@@ -76,6 +76,43 @@ Worktree base:
     Base: <base>
     No base recorded: <ref> is not a branch.
   The second line applies to a commit, detached HEAD or other non-branch ref.
+
+Worktree removal:
+  --delete-branch deletes the local branch after removing the worktree if the
+  branch is merged into its recorded base or has no commits of its own.
+  It skips the feature branch's upstream and unpushed-commit checks.
+  --delete-remote requires --delete-branch. It also deletes a proven merged
+  remote branch, if present. It uses the branch remote, origin or the sole
+  remote. --discard-ignored lists each ignored path before deleting it.
+  All other removal checks apply. Removal exits 0 on success and 1 when blocked
+  or when a step fails. Progress and notes on stdout:
+    Note: gh not found; squash merges are not detected.
+    Discarding ignored: <path>
+    Removed worktree: <path>
+    Preserved local branch: <branch>
+    Deleted branch: <branch>
+    Deleted branch: <branch> (no commits)
+    Deleted remote branch: <remote>/<branch>
+    Main worktree: <path>
+  Additional diagnostics on stderr:
+    Worktree command blocked: <flag> applies only to remove. Use quill worktree remove.
+    Land blocked: no base recorded for <branch>. Pass --into <branch>.
+    Land blocked: base <base> not found. Pass --into <branch>.
+    Removal blocked: <branch> is not merged into <base>.
+    Removal blocked: the remote base could not be verified. Check the remote.
+    Removal blocked: commit ancestry could not be verified. Check the repository history.
+    Removal blocked: gh pr list exited <status>. Verify GitHub CLI access.
+    Removal blocked: --delete-remote requires --delete-branch. Pass both flags.
+    Removal blocked: no unambiguous remote for branch deletion. Configure a branch remote.
+    Removal blocked: the remote push destination could not be verified. Check the remote.
+    Removal blocked: the remote branch could not be verified.
+    Removal blocked: <remote>/<branch> is not merged into <base>.
+    Removal blocked: the worktree status could not be verified. Check the worktree.
+    Removal blocked: ignored files could not be discarded. Preserve or remove them explicitly.
+    Removal blocked: Git could not remove the worktree. Check its state.
+    Removal blocked: the branch changed before deletion. Check its state.
+    Removal blocked: Git could not delete the local branch. Check its state.
+    Removal blocked: Git could not delete <remote>/<branch>. Check the remote branch.
 
 Non-interactive use:
   Plain quill requires a terminal on stdin and stdout for its prompt.
@@ -167,6 +204,11 @@ WT_KIND=""
 WT_PREFIX=""
 WT_TOPIC=""
 WT_SCRIPTED=0
+WT_DISCARD_IGNORED=0
+WT_DELETE_BRANCH=0
+WT_DELETE_REMOTE=0
+WT_GH_NOTED=0
+WT_REMOTE_DELETE_TIP=""
 
 DEFAULT_PROVIDER=codex
 CODEX_MODEL=gpt-6-luna
@@ -238,6 +280,17 @@ while [[ $# -gt 0 ]]; do
         --repo) REPO_INPUT="$2" ;;
       esac
       shift 2 ;;
+    --discard-ignored|--delete-branch|--delete-remote)
+      [[ "$WORKFLOW" == worktree && "$WT_ACTION" == remove ]] || {
+        print -u2 -r -- "Worktree command blocked: $1 applies only to remove. Use quill worktree remove."
+        exit 1
+      }
+      case "$1" in
+        --discard-ignored) WT_DISCARD_IGNORED=1 ;;
+        --delete-branch) WT_DELETE_BRANCH=1 ;;
+        --delete-remote) WT_DELETE_REMOTE=1 ;;
+      esac
+      shift ;;
     --remote|--base)
       if [[ "$WORKFLOW" == worktree && "$1" == --remote ]]; then
         [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { print -u2 -- "--remote requires a name."; exit 1; }

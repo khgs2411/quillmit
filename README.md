@@ -612,15 +612,79 @@ directory. With `--repo`, it selects the linked worktree that contains that path
 The main checkout remains protected. Removal:
 
 - Refuses the main worktree, foreign worktrees, locked worktrees, and detached HEAD.
-- Refuses staged, unstaged, untracked, and ignored files, and active Git operations.
+- Refuses staged, unstaged and untracked changes, and active Git operations.
+- Refuses ignored files by default.
 - Fetches and verifies the branch's remote upstream when any remote is configured.
   A missing upstream, missing remote branch, failed fetch, or unpushed commit blocks removal.
 - Allows removal without a remote when the worktree is clean and attached to a local branch.
-- Uses `git worktree remove` and preserves the local branch and its commits.
+- Uses `git worktree remove` and preserves the local branch and its commits by default.
+
+```sh
+quill worktree remove [name|path] [--delete-branch [--delete-remote]] [--discard-ignored]
+```
+
+With `--delete-branch`, Quillmit verifies the branch against its recorded
+`quill-base` (or legacy `drive-base`). It checks whether the branch tip is an
+ancestor of the local or freshly fetched base and then looks for a merged PR
+for the exact tip with `gh`. A branch without `quill-start` requires the PR
+proof. Quillmit blocks if it cannot find the recorded base. A branch whose
+tip equals `quill-start` can be deleted locally because it has no commits of
+its own. Both cases skip the feature branch's upstream and unpushed-commit
+checks, so a merged branch can be removed even if its remote branch is gone.
+If `gh` is installed but `gh pr list` fails, for example because the remote
+isn't on GitHub or authentication is missing, removal reports that exit status.
+
+`--delete-remote` requires `--delete-branch`. It targets the same branch name
+on its configured remote, or uses `origin` or the sole remote. A missing
+remote branch needs no action. If the remote branch exists, its tip must also
+be proven merged. A remote branch at the same no-commits tip blocks removal.
+Quillmit verifies the push destination and guards the deletion against changes
+to the remote tip. It deletes the remote branch first, so a rejected push
+leaves the local worktree and branch available for retry.
 
 Ignored files can include `.env` and build directories. Quillmit lists blocking
-paths without reading their contents. Preserve or remove those files explicitly
-before retrying. AI does not override these checks. There is no force-removal flag.
+paths without reading their contents. Preserve or remove them explicitly, or
+pass `--discard-ignored` to list each `Discarding ignored: <path>` line on stdout
+before deleting those paths. This happens before Git removes the worktree, so
+the ignored files are already gone if that step later fails. All other
+removal checks apply. Remove runs
+without AI, fzf or a terminal. It exits 0 on success and 1 when blocked or
+when a step fails. The progress lines and note go to stdout:
+
+```text
+Note: gh not found; squash merges are not detected.
+Discarding ignored: <path>
+Removed worktree: <path>
+Preserved local branch: <branch>
+Deleted branch: <branch>
+Deleted branch: <branch> (no commits)
+Deleted remote branch: <remote>/<branch>
+Main worktree: <path>
+```
+
+The removal flags can add these diagnostics on stderr:
+
+```text
+Worktree command blocked: <flag> applies only to remove. Use quill worktree remove.
+Land blocked: no base recorded for <branch>. Pass --into <branch>.
+Land blocked: base <base> not found. Pass --into <branch>.
+Removal blocked: <branch> is not merged into <base>.
+Removal blocked: the remote base could not be verified. Check the remote.
+Removal blocked: commit ancestry could not be verified. Check the repository history.
+Removal blocked: gh pr list exited <status>. Verify GitHub CLI access.
+Removal blocked: --delete-remote requires --delete-branch. Pass both flags.
+Removal blocked: no unambiguous remote for branch deletion. Configure a branch remote.
+Removal blocked: the remote push destination could not be verified. Check the remote.
+Removal blocked: the remote branch could not be verified.
+Removal blocked: <remote>/<branch> is not merged into <base>.
+Removal blocked: the worktree status could not be verified. Check the worktree.
+Removal blocked: ignored files could not be discarded. Preserve or remove them explicitly.
+Removal blocked: Git could not remove the worktree. Check its state.
+Removal blocked: the branch changed before deletion. Check its state.
+Removal blocked: Git could not delete the local branch. Check its state.
+Removal blocked: Git could not delete <remote>/<branch>. Check the remote branch.
+```
+
 If you remove the worktree you are currently in, change your shell directory to
 the main checkout afterward; Quillmit cannot change its parent shell's directory.
 

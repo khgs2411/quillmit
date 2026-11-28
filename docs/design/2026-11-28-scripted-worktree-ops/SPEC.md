@@ -125,7 +125,9 @@ head is the branch's current tip, which covers squash merges. A branch that
 gained commits after its PR merged is not merged: those commits are unproven. Without `gh`, only the ancestry check runs, and the
 command prints `Note: gh not found; squash merges are not detected.` once.
 A repository with no GitHub remote is treated the same way, with a note that
-says so. A `gh` failure (auth, network) on a GitHub remote stays fatal, the
+says so. A remote counts as GitHub when its host is github.com, a `*.ghe.com`
+host or `GH_HOST`, or when `gh repo set-default --view` recognizes it locally
+(configured Enterprise hosts and SSH aliases; settled in #14). A `gh` failure (auth, network) on a GitHub remote stays fatal, the
 same in `land`, `sweep` and `remove` (amended after the effort review).
 
 ### I3 `remove` extensions

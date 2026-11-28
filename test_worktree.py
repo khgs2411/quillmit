@@ -1183,6 +1183,155 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual((self.repo / "node/child").read_text(), "local child\n")
         self.assertTrue(target.is_dir())
 
+    def test_land_rechecks_base_after_preview(self):
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if 'merge-tree' in sys.argv[1:]:
+    import subprocess
+    result = subprocess.run([{real_git!r}, *sys.argv[1:]], capture_output=True)
+    Path(sys.argv[2], 'file').write_text('concurrent edit\\n')
+    sys.stdout.buffer.write(result.stdout)
+    sys.exit(result.returncode)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+        result = self.run_land("feature", status=1)
+        self.assertEqual(result.stderr, "Land blocked: main's worktree has pending changes.\n")
+        self.assertEqual((self.repo / "file").read_text(), "concurrent edit\n")
+
+    def test_land_signal_before_recheck_cannot_rollback_an_open_merge(self):
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if 'merge-tree' in sys.argv[1:]:
+    import subprocess
+    result = subprocess.run([{real_git!r}, *sys.argv[1:]], capture_output=True)
+    (root / 'previewed').touch()
+    sys.stdout.buffer.write(result.stdout)
+    sys.exit(result.returncode)
+if 'status' in sys.argv[1:] and (root / 'previewed').exists():
+    import time
+    base = Path(sys.argv[2])
+    (base / 'file').write_text('external edit\\n')
+    (base / '.git/MERGE_HEAD').write_text({tip!r} + '\\n')
+    (root / 'ready').touch()
+    time.sleep(1)
+    sys.exit(1)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+        self.fake_merged_prs()
+        with subprocess.Popen([str(self.package / "quill"), "worktree", "land", "feature"], cwd=self.repo,
+                              env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            deadline = time.monotonic() + 20
+            while not (self.root / "ready").exists():
+                self.assertIsNone(process.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            process.send_signal(signal.SIGTERM)
+            stdout, stderr = process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 143)
+        self.assertEqual(stdout, "")
+        self.assertEqual(stderr, "Land blocked: Git could not merge feature into main. Check the base worktree.\n")
+        self.assertEqual((self.repo / "file").read_text(), "external edit\n")
+        self.assertTrue((self.repo / ".git/MERGE_HEAD").exists())
+
+    def test_land_preserves_staged_edit_outside_preview_when_merge_refuses(self):
+        (self.repo / "other").write_text("original\n")
+        self.git("add", "other")
+        self.git("commit", "-qm", "Add other")
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if len(sys.argv) > 3 and sys.argv[1] == '-C' and sys.argv[3] == 'merge':
+    import subprocess
+    Path(sys.argv[2], 'other').write_text('concurrent edit\\n')
+    subprocess.run([{real_git!r}, '-C', sys.argv[2], 'add', 'other'], check=True)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+        result = self.run_land("feature", status=1)
+        self.assertEqual(result.stderr, "Land blocked: Git could not merge feature into main. Check the base worktree.\n")
+        self.assertEqual((self.repo / "other").read_text(), "concurrent edit\n")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "other")
+
+    def test_land_preserves_outside_edit_after_partial_merge_signal(self):
+        (self.repo / "other").write_text("original\n")
+        self.git("add", "other")
+        self.git("commit", "-qm", "Add other")
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if len(sys.argv) > 3 and sys.argv[1] == '-C' and sys.argv[3] == 'merge':
+    import signal
+    Path(sys.argv[2], 'file').write_text('partial merge\\n')
+    Path(sys.argv[2], 'other').write_text('concurrent edit\\n')
+    os.kill(os.getppid(), signal.SIGTERM)
+    sys.exit(1)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+        result = self.run_land("feature", status=143)
+        self.assertEqual(result.stderr, "Land blocked: Git could not merge feature into main. Check the base worktree.\n")
+        self.assertEqual((self.repo / "file").read_text(), "partial merge\n")
+        self.assertEqual((self.repo / "other").read_text(), "concurrent edit\n")
+
+    def test_land_preserves_cancelled_index_and_worktree_changes(self):
+        (self.repo / "other").write_text("original\n")
+        self.git("add", "other")
+        self.git("commit", "-qm", "Add other")
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if len(sys.argv) > 3 and sys.argv[1] == '-C' and sys.argv[3] == 'merge':
+    import subprocess
+    other = Path(sys.argv[2], 'other')
+    other.write_text('staged\\n')
+    subprocess.run([{real_git!r}, '-C', sys.argv[2], 'add', 'other'], check=True)
+    other.write_text('original\\n')
+    sys.exit(1)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+        self.run_land("feature", status=1)
+        self.assertEqual((self.repo / "other").read_text(), "original\n")
+        self.assertEqual(self.git("show", ":other"), "staged")
+
+    def test_land_does_not_move_recovery_files_when_index_is_locked(self):
+        (self.repo / "foo").write_text("base\n")
+        self.git("add", "foo")
+        self.git("commit", "-qm", "Add file")
+        target = self.create_land_worktree()
+        (target / "foo").unlink()
+        (target / "foo").mkdir()
+        (target / "foo/bar").write_text("branch\n")
+        self.git("add", "-A", cwd=target)
+        self.git("commit", "-qm", "Replace file", cwd=target)
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if len(sys.argv) > 3 and sys.argv[1] == '-C' and sys.argv[3] == 'merge':
+    base = Path(sys.argv[2])
+    (base / 'foo').unlink()
+    (base / 'foo').mkdir()
+    (base / 'foo/local').write_text('keep\\n')
+    (base / '.git/index.lock').touch()
+    sys.exit(1)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+        self.run_land("feature", status=1)
+        self.assertEqual((self.repo / "foo/local").read_text(), "keep\n")
+        self.assertEqual(list(self.repo.glob("quill-verify-untracked.*")), [])
+
+    def test_land_blocks_held_index_lock(self):
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        lock = self.repo / ".git/index.lock"
+        lock.touch()
+        result = self.run_land("feature", status=1)
+        self.assertEqual(result.stderr, "Land blocked: main's worktree has pending changes.\n")
+        self.assertTrue(lock.exists())
+
     def assert_land_restores_incomplete_merge(self, interrupted):
         (self.repo / ".gitignore").write_text("ignored\n")
         target = self.create_land_worktree()

@@ -263,11 +263,15 @@ if [[ "${QUILLMIT_SKIP_AGENT_GUIDE:-}" != 1 ]]; then
   esac
 fi
 # The preflight install must not change any agent files or preferences.
-if [[ -n "$AUTO_MODE_CLEANUP" || ( "${QUILLMIT_SKIP_AGENT_GUIDE:-}" != 1 && -t 0 && -t 1 ) ]]; then
-  if ! command -v python3 >/dev/null 2>&1; then
+if [[ "${QUILLMIT_SKIP_AGENT_GUIDE:-}" != 1 && ( -n "$AUTO_MODE_CLEANUP" || ( -t 0 && -t 1 ) ) ]]; then
+  if [[ ! -e "$HOME/.claude" && ! -L "$HOME/.claude" ]]; then
+    if [[ "$AUTO_MODE_CLEANUP" == --auto-mode-cleanup ]]; then
+      print -u2 -- "Claude Code was not found; auto mode guidance skipped."
+    fi
+  elif ! command -v python3 >/dev/null 2>&1; then
     print -u2 -- "Claude Code auto mode guidance skipped: python3 is unavailable."
   else
-    python3 -c "$(cat <<'PYTHON'
+    if ! python3 -I -c "$(cat <<'PYTHON'
 from decimal import Decimal
 import json
 import os
@@ -279,6 +283,8 @@ import tempfile
 settings = Path.home() / '.claude' / 'settings.json'
 opt_out = Path(sys.argv[1]) / 'auto-mode-cleanup-disabled'
 choice = sys.argv[2]
+explicit_choice = choice
+warning = os.fdopen(3, 'w')
 prefix = 'Quillmit worktree cleanup is allowed:'
 entry = (prefix + ' run quill worktree remove <branch> --delete-branch --delete-remote --discard-ignored'
          ' only when the branch is proven merged into its base, there are no pending tracked or untracked changes,'
@@ -317,7 +323,7 @@ def remember_opt_out():
     try:
         opt_out.touch()
     except OSError:
-        print('Could not update Claude Code auto mode preference.', file=sys.stderr)
+        print('Could not update Claude Code auto mode preference.', file=warning)
 
 if not choice and opt_out.exists():
     sys.exit(0)
@@ -341,12 +347,13 @@ try:
     allow = auto.get('allow', [])
     if not isinstance(allow, list) or not all(isinstance(item, str) for item in allow):
         raise ValueError()
+    # This prefix is a permanent ownership contract for Quillmit entries.
     owned = [item for item in allow if item.startswith(prefix)]
     if not choice:
         if owned:
             choice = '--auto-mode-cleanup'
         else:
-            print('Allow Claude Code auto mode worktree cleanup guidance? [y/N] ', end='', flush=True)
+            print('Update ~/.claude/settings.json so auto mode may allow quill worktree remove --delete-branch --delete-remote --discard-ignored without asking? [y/N] ', end='', flush=True)
             reply = sys.stdin.readline()
             if not reply:
                 sys.exit(0)
@@ -367,12 +374,11 @@ try:
                 updated.append(item)
         if not inserted:
             updated.append(entry)
-        if updated != allow and '$defaults' not in updated:
+        if not allow:
             updated.insert(0, '$defaults')
     if updated != allow:
         auto['allow'] = updated
         data['autoMode'] = auto
-        settings.parent.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(prefix='.quillmit-', dir=settings.parent)
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
@@ -391,15 +397,18 @@ try:
             if os.path.exists(name):
                 os.unlink(name)
 except (OSError, ValueError, UnicodeError):
-    print('Could not update Claude Code auto mode settings; existing settings were preserved.', file=sys.stderr)
+    if explicit_choice:
+        print('Could not update Claude Code auto mode settings; existing settings were preserved.', file=warning)
 else:
     if choice == '--auto-mode-cleanup':
         try:
             opt_out.unlink(missing_ok=True)
         except OSError:
-            print('Could not update Claude Code auto mode preference.', file=sys.stderr)
+            print('Could not update Claude Code auto mode preference.', file=warning)
 PYTHON
-    )" "$INSTALL_ROOT" "$AUTO_MODE_CLEANUP"
+    )" "$INSTALL_ROOT" "$AUTO_MODE_CLEANUP" 3>&2 2>/dev/null; then
+      print -u2 -- "Claude Code auto mode guidance skipped: an unexpected error occurred."
+    fi
   fi
 fi
 case ":$PATH:" in

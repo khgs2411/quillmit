@@ -1408,6 +1408,19 @@ def ok(*args, **kwargs):
     code, output = run(*args, **kwargs)
     assert code == 0, output
     return output
+# Flags conflict before any writes, in either order, and are documented.
+for flags in [('--auto-mode-cleanup', '--no-auto-mode-cleanup'), ('--no-auto-mode-cleanup', '--auto-mode-cleanup')]:
+    code, _ = run(*flags)
+    assert code != 0 and not target.joinpath('packages').exists()
+help_text = subprocess.check_output([str(source / 'install'), '--help'], text=True, env=env)
+assert '--auto-mode-cleanup' in help_text and '--no-auto-mode-cleanup' in help_text
+# Missing Claude Code never prompts or changes settings or preferences.
+for flags, reply in [((), 'y'), (('--auto-mode-cleanup',), None), (('--no-auto-mode-cleanup',), None)]:
+    out = ok(*flags, reply=reply)
+    assert '[y/N]' not in out and not settings.parent.exists() and not preference.exists()
+    assert out.count('Claude Code was not found') == (1 if flags == ('--auto-mode-cleanup',) else 0)
+# Start the remaining cases with an existing Claude directory.
+settings.parent.mkdir()
 # Ordinary unattended installation does not depend on Python; an explicit request warns and succeeds.
 no_python_bin = target / 'no-python-bin'
 no_python_bin.mkdir()
@@ -1423,12 +1436,6 @@ p = subprocess.run(no_python_base, input='', text=True, capture_output=True, env
 assert p.returncode == 0 and 'python3 is unavailable' not in p.stderr, p.stdout + p.stderr
 p = subprocess.run(no_python_base + ['--auto-mode-cleanup'], input='', text=True, capture_output=True, env=no_python_env)
 assert p.returncode == 0 and 'python3 is unavailable' in p.stderr, p.stdout + p.stderr
-# Flags conflict before any writes, in either order, and are documented.
-for flags in [('--auto-mode-cleanup', '--no-auto-mode-cleanup'), ('--no-auto-mode-cleanup', '--auto-mode-cleanup')]:
-    code, _ = run(*flags)
-    assert code != 0 and not target.joinpath('packages').exists()
-help_text = subprocess.check_output([str(source / 'install'), '--help'], text=True, env=env)
-assert '--auto-mode-cleanup' in help_text and '--no-auto-mode-cleanup' in help_text
 # Non-terminal installs never change settings, even for older entries.
 old = prefix + ' old wording'
 write({'other': 'sentinel-private-value', 'autoMode': {'allow': ['first', old, '$defaults', 'last']}})
@@ -1457,11 +1464,15 @@ assert '[y/N]' not in out and read()['autoMode']['allow'] == ['first', '$default
 (source / 'VERSION').write_text('99.0.1\n')
 out = ok(reply='y')
 assert '[y/N]' not in out and preference.exists()
-# Explicit approval works unattended, adds defaults where absent, and clears the preference.
+# Explicit approval preserves a nonempty custom list and clears the preference.
 write({'other': 7, 'autoMode': {'allow': ['first']}})
 ok('--auto-mode-cleanup')
-assert not preference.exists() and read()['autoMode']['allow'][0:2] == ['$defaults', 'first']
-assert read()['autoMode']['allow'][2].startswith(prefix)
+allow = read()['autoMode']['allow']
+assert not preference.exists() and len(allow) == 2 and allow[0] == 'first'
+assert allow[1].startswith(prefix)
+write({'autoMode': {'allow': []}})
+ok('--auto-mode-cleanup')
+assert read()['autoMode']['allow'][0] == '$defaults' and read()['autoMode']['allow'][1].startswith(prefix)
 # Updating settings preserves unrelated JSON numbers without floating-point rounding.
 settings.write_text('{"precise": 0.1234567890123456789, "negativeZero": -0, "exponent": 1.234567890123456789e+30}')
 ok('--auto-mode-cleanup')
@@ -1485,6 +1496,12 @@ for bad in ['{"secret":"sentinel-private-value","secret":"second"}', '{"autoMode
     out = ok('--auto-mode-cleanup')
     assert settings.read_text() == bad and settings.stat().st_ino == inode and preference.exists()
     assert 'sentinel-private-value' not in out and 'Could not update Claude Code auto mode settings' in out
+# Malformed settings encountered interactively remain quiet and unchanged.
+preference.unlink(missing_ok=True)
+settings.write_text('{sentinel-private-value')
+out = ok(reply='y')
+assert 'Could not update Claude Code auto mode settings' not in out and 'sentinel-private-value' not in out
+assert settings.read_text() == '{sentinel-private-value' and not preference.exists()
 # A symlinked settings file and its target remain untouched.
 settings.unlink()
 target_settings = target / 'linked-settings.json'
@@ -1504,8 +1521,18 @@ out = ok('--auto-mode-cleanup')
 assert settings.parent.is_symlink() and (linked_dir / 'settings.json').read_text() == '{"sentinel-private-value": true}'
 assert 'sentinel-private-value' not in out and 'Could not update Claude Code auto mode settings' in out
 settings.parent.unlink(); settings.parent.mkdir()
+# Unexpected helper failures are quiet, isolated, and do not interrupt installation.
+fake_python = source / 'fake-bin' / 'python3'
+fake_python.write_text('#!/bin/sh\nprintf "%s\\n" "$1" > "$PYTHON_FLAG_CAPTURE"\necho sentinel-private-diagnostic >&2\nexit 7\n')
+fake_python.chmod(0o755)
+flag_capture = target / 'python-flag'
+out = ok('--auto-mode-cleanup', extra={'PYTHON_FLAG_CAPTURE': str(flag_capture)})
+assert flag_capture.read_text().strip() == '-I'
+assert out.count('Claude Code auto mode guidance skipped') == 1 and 'sentinel-private-diagnostic' not in out
+assert 'is not on PATH' in out and 'Installed Quillmit ' in out and 'Installed quill launcher' in out
+fake_python.unlink()
 # A preference failure after successful settings processing is reported separately.
-preference.unlink(); preference.mkdir()
+preference.unlink(missing_ok=True); preference.mkdir()
 out = ok('--auto-mode-cleanup')
 assert read()['autoMode']['allow'][1].startswith(prefix)
 assert 'Could not update Claude Code auto mode preference' in out
@@ -1515,8 +1542,10 @@ preference.rmdir()
 settings.unlink(); preference.unlink(missing_ok=True)
 out = ok(reply='', extra={'QUILLMIT_SKIP_AGENT_GUIDE': '1'})
 assert '[y/N]' not in out and not settings.exists() and not preference.exists()
+out = ok('--auto-mode-cleanup', reply='', extra={'QUILLMIT_SKIP_AGENT_GUIDE': '1'})
+assert '[y/N]' not in out and not settings.exists() and not preference.exists()
 out = ok(reply='EOF')
-assert '[y/N]' in out and not preference.exists() and not settings.exists()
+assert '[y/N]' in out and '~/.claude/settings.json' in out and 'quill worktree remove --delete-branch --delete-remote --discard-ignored' in out and 'without asking' in out and not preference.exists() and not settings.exists()
 out = ok(reply='')
 assert '[y/N]' in out and preference.exists() and not settings.exists()
 preference.unlink()
@@ -1525,7 +1554,7 @@ assert '[y/N]' in out and read()['autoMode']['allow'][0] == '$defaults'
 current = read()['autoMode']['allow'][1]
 write({'autoMode': {'allow': ['before', current, 'middle', old, 'after']}})
 ok('--auto-mode-cleanup')
-assert read()['autoMode']['allow'] == ['$defaults', 'before', current, 'middle', 'after']
+assert read()['autoMode']['allow'] == ['before', current, 'middle', 'after']
 write({'autoMode': {'allow': [current]}})
 before = settings.read_bytes(); inode = settings.stat().st_ino
 out = ok(reply='n')

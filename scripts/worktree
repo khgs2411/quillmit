@@ -48,14 +48,23 @@ wt_validate_flags() {
       [[ -z "$WT_FROM$WT_BRANCH$WT_REMOTE$WT_KIND$WT_PREFIX$WT_TOPIC" && "$PR_NO_PREVIEW" -eq 0 ]] ||
         wt_fail 'Land blocked: creation flags cannot be used with land. Use quill worktree create.'
       [[ -n "$WT_INPUT" ]] || wt_fail 'Land blocked: a branch is required. Pass a local branch name.' ;;
-    *) wt_fail 'Use quill worktree create, list, remove, or land.' ;;
+    sweep)
+      [[ -z "$WT_FROM$WT_BRANCH$WT_REMOTE$WT_KIND$WT_PREFIX$WT_TOPIC" && "$PR_NO_PREVIEW" -eq 0 ]] ||
+        wt_fail 'Sweep blocked: creation flags cannot be used with sweep. Use quill worktree create.'
+      [[ -z "$WT_INPUT" ]] || wt_fail 'Sweep blocked: sweep does not accept a name. Omit the name.' ;;
+    *) wt_fail 'Use quill worktree create, list, remove, land, or sweep.' ;;
   esac
 }
 
 wt_inventory() {
   WT_PATHS=() WT_BRANCHES=() WT_LOCKED=()
   local field index=0
-  git -C "$REPO" worktree list --porcelain -z > "$TMP_DIR/worktrees"
+  if [[ "$WT_ACTION" == sweep ]]; then
+    git -C "$REPO" worktree list --porcelain -z > "$TMP_DIR/worktrees" 2>/dev/null ||
+      wt_fail 'Sweep blocked: Git could not list worktrees. Check the repository.'
+  else
+    git -C "$REPO" worktree list --porcelain -z > "$TMP_DIR/worktrees"
+  fi
   while IFS= read -r -d '' field; do
     case "$field" in
       'worktree '*)
@@ -310,22 +319,52 @@ wt_create() {
   print -r -- "$base_line"
 }
 
+wt_branch_config() {
+  local result
+  if [[ "$WT_ACTION" != sweep ]]; then
+    git -C "$WT_MAIN" config --get "branch.$1.$2"
+    return
+  fi
+  git -C "$WT_MAIN" config --get "branch.$1.$2" 2>/dev/null || {
+    result=$?
+    # The sweep loop distinguishes an absent key from a failed read.
+    [[ "$result" -eq 1 ]] ||
+      wt_fail 'Sweep blocked: Git could not read branch configuration. Check the repository Git config.'
+    return 3
+  }
+}
+
 wt_base_of() {
-  git -C "$WT_MAIN" config --get "branch.$1.quill-base" ||
-    git -C "$WT_MAIN" config --get "branch.$1.drive-base"
+  wt_branch_config "$1" quill-base || {
+    [[ "$WT_ACTION" != sweep || "$?" -eq 3 ]] || exit 1
+    wt_branch_config "$1" drive-base
+  }
+}
+
+wt_remotes() {
+  if [[ "$WT_ACTION" != sweep ]]; then
+    git -C "$WT_MAIN" remote
+    return
+  fi
+  git -C "$WT_MAIN" remote 2>/dev/null ||
+    wt_fail 'Sweep blocked: Git could not list remotes. Check the repository Git config.'
 }
 
 wt_branch_remote() {
-  local configured
+  local configured remotes_output
   local -a remotes
-  remotes=("${(@f)$(git -C "$WT_MAIN" remote)}")
+  remotes_output="$(wt_remotes)" || { [[ "$WT_ACTION" != sweep ]] || exit 1; }
+  remotes=("${(@f)remotes_output}")
   [[ -n "${remotes[1]:-}" ]] || return 0
-  configured="$(git -C "$WT_MAIN" config --get "branch.$1.remote")" || configured=''
+  configured="$(wt_branch_config "$1" remote)" || {
+    [[ "$WT_ACTION" != sweep || "$?" -eq 3 ]] || exit 1
+    configured=''
+  }
   if [[ -n "$configured" && "$configured" != . ]]; then
-    [[ ${remotes[(I)${(b)configured}]} -gt 0 ]] || return 1
+    [[ ${remotes[(I)${(b)configured}]} -gt 0 ]] || return 3
     print -r -- "$configured"
   else
-    wt_default_remote "${remotes[@]}"
+    wt_default_remote "${remotes[@]}" || return 3
   fi
 }
 
@@ -339,10 +378,20 @@ wt_fetch_ref() {
   git -C "$WT_MAIN" fetch --no-tags --no-write-fetch-head --refmap= -- "$1" "$2" >/dev/null 2>&1
 }
 
+wt_proof_git() {
+  local action="$1"
+  shift
+  if [[ "$action" == Sweep && -n "$WT_SWEEP_GIT_DIR" ]]; then
+    git -C "$WT_MAIN" --git-dir="$WT_SWEEP_GIT_DIR" "$@"
+  else
+    git -C "$WT_MAIN" "$@"
+  fi
+}
+
 wt_ancestor() {
   local action="${3:-Removal}" result
   [[ -n "$2" ]] || return 1
-  if git -C "$WT_MAIN" merge-base --is-ancestor "$1" "$2" 2>/dev/null; then
+  if wt_proof_git "$action" merge-base --is-ancestor "$1" "$2" 2>/dev/null; then
     return 0
   else
     result=$?
@@ -354,7 +403,9 @@ wt_ancestor() {
 wt_merged_pr_has_tip() {
   local branch="$1" base="$2" head="$3" action="$4" mode="${5:-}" pr_tips
   if ! command -v gh >/dev/null 2>&1; then
-    if [[ "$WT_GH_NOTED" -eq 0 ]]; then
+    if [[ "$WT_GH_NOTED" -eq 0 && ( "$action" != Sweep || ! -e "$TMP_DIR/sweep-gh-noted" ) ]]; then
+      # Removal checks run in a subshell, so share the notice across candidates.
+      [[ "$action" != Sweep ]] || : > "$TMP_DIR/sweep-gh-noted"
       print -r -- 'Note: gh not found; squash merges are not detected.'
       WT_GH_NOTED=1
     fi
@@ -368,6 +419,7 @@ wt_merged_pr_has_tip() {
   else
     local result=$?
     [[ "$mode" != optional ]] || return 1
+    [[ "$action" != Sweep ]] || wt_fail "Sweep failed: gh pr list exited $result."
     wt_fail "$action blocked: gh pr list exited $result. Verify GitHub CLI access."
   fi
 }
@@ -375,39 +427,79 @@ wt_merged_pr_has_tip() {
 # 0: merged, 1: unmerged, 2: no commits of its own, 3: base not found.
 wt_merged() {
   local branch="$1" base="$2" head="$3" start local_tip remote remote_tip=''
+  local action="${4:-Removal}" head_available="${5:-1}"
   local base_ref="refs/heads/$base"
   [[ "$branch" != "$base" ]] || return 1
-  start="$(git -C "$WT_MAIN" config --get "branch.$branch.quill-start")" || start=''
-  local_tip="$(git -C "$WT_MAIN" show-ref --verify --hash "$base_ref" 2>/dev/null)" || local_tip=''
+  start="$(wt_branch_config "$branch" quill-start)" || {
+    [[ "$action" != Sweep || "$?" -eq 3 ]] || exit 1
+    start=''
+  }
+  if [[ "$action" == Sweep ]]; then
+    local_tip="$(wt_sweep_ref "$base_ref")" || exit 1
+    WT_SWEEP_LOCAL_BASE="$local_tip" WT_SWEEP_START="$start"
+  else
+    local_tip="$(git -C "$WT_MAIN" show-ref --verify --hash "$base_ref" 2>/dev/null)" || local_tip=''
+  fi
   if [[ -n "$local_tip" && "$head" == "$start" ]]; then return 2; fi
-  if [[ -n "$start" ]] && wt_ancestor "$head" "$local_tip"; then return 0; fi
+  if [[ -n "$start" && "$head_available" -eq 1 ]] && wt_ancestor "$head" "$local_tip" "$action"; then return 0; fi
 
   if [[ -z "$local_tip" || -n "$start" ]]; then
-    remote="$(wt_branch_remote "$base")" || remote=''
-    if [[ -n "$remote" ]]; then
-      remote_tip="$(wt_remote_tip "$remote" "$base_ref")" ||
-        wt_fail 'Removal blocked: the remote base could not be verified. Check the remote.'
+    if [[ "$action" == Sweep ]]; then
+      if [[ -n "$WT_SWEEP_GIT_DIR" ]]; then
+        remote="$(wt_branch_config "$base" remote)" || {
+          [[ "$?" -eq 3 ]] || exit 1
+          remote=''
+        }
+        if [[ -z "$remote" || "$remote" == . || "$remote" == "$WT_SWEEP_REMOTE" ]]; then
+          remote_tip="$(wt_sweep_ref "$base_ref" --git-dir="$WT_SWEEP_GIT_DIR")" || exit 1
+        fi
+      fi
+    else
+      remote="$(wt_branch_remote "$base")" || remote=''
+      if [[ -n "$remote" ]]; then
+        remote_tip="$(wt_remote_tip "$remote" "$base_ref")" ||
+          wt_fail 'Removal blocked: the remote base could not be verified. Check the remote.'
+      fi
     fi
   fi
   [[ -n "$local_tip$remote_tip" ]] || return 3
   if [[ "$head" == "$start" ]]; then return 2; fi
-  if [[ -n "$start" && -n "$remote_tip" ]]; then
-    wt_fetch_ref "$remote" "$base_ref" ||
+  if [[ -n "$start" && -n "$remote_tip" && "$head_available" -eq 1 ]]; then
+    [[ "$action" == Sweep ]] || wt_fetch_ref "$remote" "$base_ref" ||
       wt_fail 'Removal blocked: the remote base could not be verified. Check the remote.'
-    if wt_ancestor "$head" "$remote_tip"; then return 0; fi
+    if wt_ancestor "$head" "$remote_tip" "$action"; then return 0; fi
   fi
 
-  wt_merged_pr_has_tip "$branch" "$base" "$head" Removal
+  if ! command -v gh >/dev/null 2>&1 && [[ "$action" == Sweep && -z "$start" ]]; then
+    WT_SWEEP_NO_START=1
+  fi
+  wt_merged_pr_has_tip "$branch" "$base" "$head" "$action"
 }
 
 wt_worktree_changes() {
   git -C "$1" status --porcelain=v1 --untracked-files=all --ignore-submodules=none
 }
 
+wt_removal_keep() {
+  local reason="$1"
+  shift
+  if [[ "$WT_ACTION" == sweep ]]; then
+    print -r -- "kept $WT_SWEEP_BRANCH: $reason"
+    exit 2
+  fi
+  wt_fail "$@"
+}
+
 wt_operation_in_progress() {
-  local target="$1" state
+  local target="$1" state state_path
   for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
-    [[ ! -e "$(git -C "$target" rev-parse --path-format=absolute --git-path "$state")" ]] || return 0
+    if [[ "$WT_ACTION" == sweep ]]; then
+      state_path="$(git -C "$target" rev-parse --path-format=absolute --git-path "$state" 2>/dev/null)" ||
+        wt_fail 'Sweep blocked: Git could not check for an operation in progress. Check the worktree.'
+    else
+      state_path="$(git -C "$target" rev-parse --path-format=absolute --git-path "$state")" || true
+    fi
+    [[ ! -e "$state_path" ]] || return 0
   done
   return 1
 }
@@ -420,15 +512,24 @@ wt_clean() {
     changes="$(wt_worktree_changes "$target" 2>/dev/null)" ||
       wt_fail 'Removal blocked: the worktree status could not be verified. Check the worktree.'
   fi
-  [[ -z "$changes" ]] || wt_fail 'Removal blocked: staged, unstaged, or untracked changes exist. Commit or preserve them first.'
-  git -C "$target" ls-files --others --ignored --exclude-standard -z > "$TMP_DIR/ignored"
+  [[ -z "$changes" ]] || wt_removal_keep 'staged, unstaged, or untracked changes exist' \
+    'Removal blocked: staged, unstaged, or untracked changes exist. Commit or preserve them first.'
+  if [[ "$WT_ACTION" == sweep ]]; then
+    git -C "$target" ls-files --others --ignored --exclude-standard -z > "$TMP_DIR/ignored" 2>/dev/null ||
+      wt_fail 'Sweep blocked: Git could not list ignored files. Check the worktree.'
+  else
+    git -C "$target" ls-files --others --ignored --exclude-standard -z > "$TMP_DIR/ignored"
+  fi
   if [[ -s "$TMP_DIR/ignored" && "$WT_DISCARD_IGNORED" -eq 0 ]]; then
+    [[ "$WT_ACTION" != sweep ]] || wt_removal_keep 'ignored files (pass --discard-ignored)'
     print -u2 -- 'Removal blocked: ignored files exist. Preserve or remove them explicitly:'
     local file
     while IFS= read -r -d '' file; do print -u2 -r -- "  $file"; done < "$TMP_DIR/ignored"
     exit 1
   fi
-  if wt_operation_in_progress "$target"; then wt_fail 'Removal blocked: a Git operation is in progress.'; fi
+  if wt_operation_in_progress "$target"; then
+    wt_removal_keep 'a Git operation is in progress' 'Removal blocked: a Git operation is in progress.'
+  fi
 }
 
 wt_discard_ignored() {
@@ -445,39 +546,91 @@ wt_discard_ignored() {
 }
 
 wt_remote_deletion_tip() {
-  local branch="$1" base="$2" head="$3" proof="$4" remote="$5" endpoint remote_tip
-  local ref="refs/heads/$branch"
+  local branch="$1" base="$2" head="$3" proof="$4" remote="$5" endpoint remote_tip object_type
+  local ref="refs/heads/$branch" action=Removal head_available=1 WT_SWEEP_LOCAL_BASE WT_SWEEP_START
+  [[ "$WT_ACTION" != sweep ]] || action=Sweep
   endpoint="$(git -C "$WT_MAIN" remote get-url --push --all "$remote" 2>/dev/null)" ||
     wt_fail 'Removal blocked: the remote push destination could not be verified. Check the remote.'
   [[ -n "$endpoint" && "$endpoint" != *$'\n'* ]] ||
-    wt_fail 'Removal blocked: the remote push destination could not be verified. Check the remote.'
+    wt_removal_keep 'no unambiguous remote for branch deletion' \
+      'Removal blocked: the remote push destination could not be verified. Check the remote.'
   remote_tip="$(wt_remote_tip "$endpoint" "$ref")" ||
     wt_fail 'Removal blocked: the remote branch could not be verified.'
   [[ -n "$remote_tip" ]] || return 0
   if [[ "$remote_tip" != "$head" ]]; then
-    wt_fetch_ref "$endpoint" "$ref" || wt_fail 'Removal blocked: the remote branch could not be verified.'
+    if [[ "$action" == Sweep ]]; then
+      # A distinct push endpoint may have a tip outside the fetch snapshot.
+      # Without its object, only an exact merged PR can prove it.
+      object_type="$(wt_proof_git Sweep cat-file --batch-check='%(objecttype)' <<< "$remote_tip" 2>/dev/null)" ||
+        wt_fail 'Removal blocked: the remote branch could not be verified.'
+      case "$object_type" in
+        commit) ;;
+        "$remote_tip missing") head_available=0 ;;
+        *) wt_fail 'Removal blocked: the remote branch could not be verified.' ;;
+      esac
+    else
+      wt_fetch_ref "$endpoint" "$ref" || wt_fail 'Removal blocked: the remote branch could not be verified.'
+    fi
   fi
   if [[ "$proof" == merged && "$remote_tip" == "$head" ]] ||
-    { [[ "$remote_tip" != "$head" ]] && wt_merged "$branch" "$base" "$remote_tip"; }; then
+    { [[ "$remote_tip" != "$head" ]] && wt_merged "$branch" "$base" "$remote_tip" "$action" "$head_available"; }; then
     WT_REMOTE_DELETE_TIP="$remote_tip"
   else
-    wt_fail "Removal blocked: $remote/$branch is not merged into $base."
+    wt_removal_keep "$remote/$branch is not merged into $base" "Removal blocked: $remote/$branch is not merged into $base."
   fi
 }
 
+wt_removal_branch_matches() {
+  local target="$1" branch="$2" current_branch result
+  if [[ "$WT_ACTION" != sweep ]]; then
+    [[ "$(git -C "$target" symbolic-ref --quiet HEAD)" == "refs/heads/$branch" ]]
+    return
+  fi
+  current_branch="$(git -C "$target" symbolic-ref --quiet HEAD 2>/dev/null)" || {
+    result=$?
+    [[ "$result" -ne 1 ]] || return 1
+    wt_fail 'Sweep blocked: Git could not read the worktree branch. Check the worktree.'
+  }
+  [[ "$current_branch" == "refs/heads/$branch" ]]
+}
+
+wt_removal_head() {
+  if [[ "$WT_ACTION" != sweep ]]; then
+    git -C "$1" rev-parse HEAD
+    return
+  fi
+  git -C "$1" rev-parse HEAD 2>/dev/null ||
+    wt_fail 'Sweep blocked: Git could not read the worktree HEAD. Check the worktree.'
+}
+
 wt_recheck_removal() {
-  local target="$1" branch="$2" head="$3" index REPLY
+  local target="$1" branch="$2" head="$3" index REPLY current_head=''
   wt_inventory
+  if [[ "$WT_ACTION" == sweep ]]; then
+    wt_sweep_recheck "$branch"
+  fi
   if [[ -z "$target" ]]; then
-    if wt_registered_worktree "$branch"; then wt_fail 'The worktree changed during verification. Retry.'; fi
-    [[ "$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$branch" 2>/dev/null)" == "$head" ]] ||
-      wt_fail 'The worktree changed during verification. Retry.'
+    if wt_registered_worktree "$branch"; then
+      wt_removal_keep 'the worktree changed during verification' 'The worktree changed during verification. Retry.'
+    fi
+    if [[ "$WT_ACTION" == sweep ]]; then
+      current_head="$(wt_sweep_ref "refs/heads/$branch")" || exit 1
+    else
+      current_head="$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$branch" 2>/dev/null)" || current_head=''
+    fi
+    [[ "$current_head" == "$head" ]] ||
+      wt_removal_keep 'the branch changed during verification' 'The worktree changed during verification. Retry.'
     return 0
   fi
   for ((index=1; index<=${#WT_PATHS}; index++)); do
-    [[ "${WT_PATHS[$index]:A}" != "$target" || "${WT_LOCKED[$index]}" -eq 0 ]] || wt_fail 'Removal blocked: the worktree was locked.'
+    [[ "${WT_PATHS[$index]:A}" != "$target" || "${WT_LOCKED[$index]}" -eq 0 ]] ||
+      wt_removal_keep 'the worktree is locked' 'Removal blocked: the worktree was locked.'
   done
-  [[ "$(git -C "$target" symbolic-ref --quiet HEAD)" == "refs/heads/$branch" && "$(git -C "$target" rev-parse HEAD)" == "$head" ]] || wt_fail 'The worktree changed during verification. Retry.'
+  if wt_removal_branch_matches "$target" "$branch"; then
+    current_head="$(wt_removal_head "$target")" || { [[ "$WT_ACTION" != sweep ]] || exit 1; }
+  fi
+  [[ "$current_head" == "$head" ]] ||
+    wt_removal_keep 'the worktree changed during verification' 'The worktree changed during verification. Retry.'
   wt_clean "$target"
 }
 
@@ -493,14 +646,14 @@ wt_remove_local() {
       git -C "$WT_MAIN" worktree remove -- "$target" 2>/dev/null ||
         wt_fail 'Removal blocked: Git could not remove the worktree. Check its state.'
     fi
-    print -r -- "Removed worktree: $target"
+    [[ "$WT_ACTION" == sweep ]] || print -r -- "Removed worktree: $target"
   fi
   if [[ "$WT_DELETE_BRANCH" -eq 1 ]]; then
     [[ "$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$branch" 2>/dev/null)" == "$head" ]] ||
       wt_fail 'Removal blocked: the branch changed before deletion. Check its state.'
     git -C "$WT_MAIN" branch -D -- "$branch" >/dev/null 2>&1 ||
       wt_fail 'Removal blocked: Git could not delete the local branch. Check its state.'
-    print -r -- "Deleted branch: $branch$suffix"
+    [[ "$WT_ACTION" == sweep ]] || print -r -- "Deleted branch: $branch$suffix"
   else
     print -r -- "Preserved local branch: $branch"
   fi
@@ -515,44 +668,59 @@ wt_remove_with_remote() (
 
   # Report the completed push after the local steps, even if one of them fails.
   trap 'print -r -- "Deleted remote branch: $remote/$branch"' EXIT
-  wt_recheck_removal "$target" "$branch" "$head"
+  if [[ "$WT_ACTION" == sweep ]]; then
+    # The remote deletion has already happened, so no recheck failure is a keep.
+    (wt_recheck_removal "$target" "$branch" "$head") >/dev/null 2>&1 ||
+      wt_fail "Sweep blocked: local removal checks failed after deleting $remote/$branch. Check the local branch and worktree, then retry."
+  else
+    wt_recheck_removal "$target" "$branch" "$head"
+  fi
   wt_remove_local "$target" "$branch" "$head" "$suffix"
 )
 
 wt_remove() {
   local target='' branch='' index match=0
   local head upstream remote merge base proof='' result suffix=''
-  local landed_base="${1:-}" landed_tip="${2:-}" landed_branch="${3:-}" landed_proof="${4:-}" REPLY
+  local proven_base="${1:-}" proven_tip="${2:-}" proven_branch="${3:-}" proven_by="${4:-}" REPLY
   local input="${WT_INPUT:-$REPO}"
-  if [[ -n "$landed_base" ]] && ! wt_registered_worktree "$landed_branch"; then
-    branch="$landed_branch"
-    head="$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$branch" 2>/dev/null)" || head=''
+  if [[ -n "$proven_base" ]] && ! wt_registered_worktree "$proven_branch"; then
+    branch="$proven_branch"
+    if [[ "$WT_ACTION" == sweep ]]; then
+      head="$(wt_sweep_ref "refs/heads/$branch")" || exit 1
+    else
+      head="$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$branch" 2>/dev/null)" || head=''
+    fi
   else
-    if [[ -n "$landed_base" ]]; then input="$REPLY"; fi
+    if [[ -n "$proven_base" ]]; then input="$REPLY"; fi
     for ((index=1; index<=${#WT_PATHS}; index++)); do
       if [[ "${WT_PATHS[$index]:A}" == "${input:A}" || "${WT_BRANCHES[$index]}" == "$input" || "${WT_PATHS[$index]:t}" == "$input" ]]; then
         target="${WT_PATHS[$index]:A}"
         branch="${WT_BRANCHES[$index]}"
         match=$((match + 1))
-        [[ "$index" -ne 1 ]] || wt_fail 'The main worktree cannot be removed.'
-        [[ "${WT_LOCKED[$index]}" -eq 0 ]] || wt_fail 'Removal blocked: the worktree is locked.'
+        [[ "$index" -ne 1 ]] ||
+          wt_removal_keep 'the main worktree cannot be removed' 'The main worktree cannot be removed.'
+        [[ "${WT_LOCKED[$index]}" -eq 0 ]] ||
+          wt_removal_keep 'the worktree is locked' 'Removal blocked: the worktree is locked.'
       fi
     done
-    [[ "$match" -eq 1 ]] || wt_fail 'Specify the exact path of one registered linked worktree.'
-    [[ -d "$target" && -n "$branch" ]] || wt_fail 'Removal requires an available worktree attached to a local branch. Detached worktrees are not removed.'
-    head="$(git -C "$target" rev-parse HEAD)"
-    [[ "$(git -C "$target" symbolic-ref --quiet HEAD)" == "refs/heads/$branch" ]] || wt_fail 'The worktree branch changed. Retry after checking its state.'
+    [[ "$match" -eq 1 ]] || wt_removal_keep 'the worktree match is ambiguous' 'Specify the exact path of one registered linked worktree.'
+    [[ -d "$target" && -n "$branch" ]] ||
+      wt_removal_keep 'the worktree is unavailable or detached' \
+        'Removal requires an available worktree attached to a local branch. Detached worktrees are not removed.'
+    head="$(wt_removal_head "$target")" || exit $?
+    wt_removal_branch_matches "$target" "$branch" ||
+      wt_removal_keep 'the worktree branch changed' 'The worktree branch changed. Retry after checking its state.'
     wt_clean "$target"
   fi
   if [[ "$WT_DELETE_BRANCH" -eq 1 ]]; then
-    if [[ -n "$landed_base" ]]; then
-      base="$landed_base"
-      [[ "$branch" == "$landed_branch" && "$head" == "$landed_tip" ]] ||
-        wt_fail 'The worktree changed during verification. Retry.'
-      if [[ "$landed_proof" == pr ]]; then
+    if [[ -n "$proven_base" ]]; then
+      base="$proven_base"
+      [[ "$branch" == "$proven_branch" && "$head" == "$proven_tip" ]] ||
+        wt_removal_keep 'the branch changed during verification' 'The worktree changed during verification. Retry.'
+      if [[ "$proven_by" == pr ]]; then
         git -C "$WT_MAIN" show-ref --verify --quiet "refs/heads/$base" ||
           wt_fail 'The worktree changed during verification. Retry.'
-      else
+      elif [[ "$proven_by" != sweep ]]; then
         wt_ancestor "$head" "refs/heads/$base" ||
           wt_fail 'The worktree changed during verification. Retry.'
       fi
@@ -570,8 +738,11 @@ wt_remove() {
       fi
     fi
     if [[ "$WT_DELETE_REMOTE" -eq 1 ]]; then
-      remote="$(wt_branch_remote "$branch")" ||
-        wt_fail 'Removal blocked: no unambiguous remote for branch deletion. Configure a branch remote.'
+      remote="$(wt_branch_remote "$branch")" || {
+        [[ "$WT_ACTION" != sweep || "$?" -eq 3 ]] || exit 1
+        wt_removal_keep 'no unambiguous remote for branch deletion' \
+          'Removal blocked: no unambiguous remote for branch deletion. Configure a branch remote.'
+      }
       if [[ -n "$remote" ]]; then
         wt_remote_deletion_tip "$branch" "$base" "$head" "$proof" "$remote"
       fi
@@ -584,13 +755,18 @@ wt_remove() {
     git -C "$target" fetch --no-tags "$remote" "+${merge}:$upstream" || wt_fail 'Removal blocked: the remote branch could not be verified.'
     [[ "$(git -C "$target" rev-list --count "$upstream..$head")" -eq 0 ]] || wt_fail 'Removal blocked: unpushed commits exist. Push them first.'
   fi
+  # Recheck after remote verification and before either deletion can happen.
   wt_recheck_removal "$target" "$branch" "$head"
+  [[ "$WT_ACTION" != sweep || "$WT_DRY_RUN" -eq 0 ]] || return 0
   if [[ "$WT_DELETE_REMOTE" -eq 1 && -n "$WT_REMOTE_DELETE_TIP" ]]; then
+    # Putting this call in a conditional would suppress errexit in its guards.
     wt_remove_with_remote "$target" "$branch" "$head" "$suffix" "$remote"
+    result=$?
+    [[ "$result" -eq 0 ]] || exit "$result"
   else
     wt_remove_local "$target" "$branch" "$head" "$suffix"
   fi
-  [[ -z "$target" ]] || print -r -- "Main worktree: $WT_MAIN"
+  [[ -z "$target" || "$WT_ACTION" == sweep ]] || print -r -- "Main worktree: $WT_MAIN"
 }
 
 wt_land_check_worktree() {
@@ -766,6 +942,137 @@ wt_land() {
   fi
 }
 
+wt_sweep_ref() {
+  local ref="$1" refs name tip
+  shift
+  refs="$(git -C "$WT_MAIN" "$@" for-each-ref --format='%(refname) %(objectname)' "$ref" 2>/dev/null)" ||
+    wt_fail 'Sweep blocked: Git could not read branch refs. Check the repository.'
+  while IFS=' ' read -r name tip; do
+    if [[ "$name" == "$ref" ]]; then
+      print -r -- "$tip"
+      break
+    fi
+  done <<< "$refs"
+}
+
+wt_sweep_copy_fetch_config() {
+  local scope entry key value
+  local failure='Sweep blocked: Git could not read branch configuration. Check the repository Git config.'
+  # Resolve conditional includes in the original repository before moving the fetch.
+  git -C "$WT_MAIN" config --includes --show-scope --null --list > "$TMP_DIR/sweep-config" 2>/dev/null ||
+    wt_fail "$failure"
+  while IFS= read -r -d '' scope && IFS= read -r -d '' entry; do
+    [[ "$scope" != command ]] || continue
+    key="${entry%%$'\n'*}"
+    case "$key" in
+      include.*|includeif.*|branch.*|core.repositoryformatversion|core.bare|core.worktree|extensions.*) continue ;;
+    esac
+    value=true
+    [[ "$entry" != *$'\n'* ]] || value="${entry#*$'\n'}"
+    git config --file "$WT_SWEEP_GIT_DIR/config" --add "$key" "$value" 2>/dev/null || wt_fail "$failure"
+  done < "$TMP_DIR/sweep-config"
+}
+
+wt_sweep_fetch() {
+  local remotes objects format
+  remotes="$(wt_remotes)" || exit 1
+  [[ -n "$remotes" ]] || return 0
+  WT_SWEEP_REMOTE="$(wt_default_remote "${(@f)remotes}")" || {
+    print -r -- 'Note: several remotes and no origin; merge ancestry is checked against local refs only.'
+    return 0
+  }
+  objects="$(git -C "$WT_MAIN" rev-parse --path-format=absolute --git-path objects 2>/dev/null)" &&
+    format="$(git -C "$WT_MAIN" rev-parse --show-object-format 2>/dev/null)" ||
+    wt_fail 'Sweep blocked: Git could not locate the repository objects. Check the repository.'
+  # Keep the freshly fetched refs and objects out of the caller's repository.
+  WT_SWEEP_GIT_DIR="$TMP_DIR/sweep.git"
+  git init --quiet --bare --template= --object-format="$format" "$WT_SWEEP_GIT_DIR" 2>/dev/null &&
+    print -r -- "$objects" > "$WT_SWEEP_GIT_DIR/objects/info/alternates" ||
+    wt_fail 'Sweep blocked: Git could not prepare the fetch repository. Check the temporary directory.'
+  wt_sweep_copy_fetch_config
+  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+    git -C "$WT_MAIN" --git-dir="$WT_SWEEP_GIT_DIR" -c core.hooksPath=/dev/null \
+    fetch --no-tags --no-recurse-submodules --no-auto-maintenance --refmap= \
+    -- "$WT_SWEEP_REMOTE" 'refs/heads/*:refs/heads/*' >/dev/null 2>&1 ||
+    wt_fail "Sweep blocked: Git could not fetch $WT_SWEEP_REMOTE. Check the remote."
+}
+
+wt_sweep_recheck() {
+  local branch="$1" base tip result start
+  base="$(wt_base_of "$branch")" || {
+    result=$?
+    [[ "$result" -eq 3 ]] || exit 1
+    base=''
+  }
+  [[ "$base" == "$WT_SWEEP_BASE" ]] || wt_removal_keep 'the recorded base changed during verification'
+  start="$(wt_branch_config "$branch" quill-start)" || {
+    [[ "$?" -eq 3 ]] || exit 1
+    start=''
+  }
+  [[ "$start" == "$WT_SWEEP_START" ]] || wt_removal_keep 'the branch changed during verification'
+  tip="$(wt_sweep_ref "refs/heads/$base")" || exit 1
+  [[ "$tip" == "$WT_SWEEP_LOCAL_BASE" ]] || wt_removal_keep 'the base changed during verification'
+}
+
+wt_sweep() {
+  local refs branch head base result reason key config action=swept
+  local WT_SWEEP_BRANCH WT_SWEEP_BASE WT_SWEEP_LOCAL_BASE WT_SWEEP_START WT_SWEEP_NO_START
+  local WT_SWEEP_GIT_DIR='' WT_SWEEP_REMOTE='' WT_DELETE_BRANCH=1 REPO="$WT_MAIN"
+  local -x GIT_OPTIONAL_LOCKS=0
+  local -a candidates=()
+  local -A recorded=()
+  config="$(git -C "$WT_MAIN" config --name-only --get-regexp '^branch\..*\.(quill-base|drive-base)$' 2>/dev/null)" || {
+    result=$?
+    [[ "$result" -eq 1 ]] ||
+      wt_fail 'Sweep blocked: Git could not read branch configuration. Check the repository Git config.'
+  }
+  for key in "${(@f)config}"; do
+    [[ -n "$key" ]] && recorded[${${key#branch.}%.*}]=1
+  done
+  refs="$(git -C "$WT_MAIN" for-each-ref --format='%(refname:strip=2) %(objectname)' refs/heads/ 2>/dev/null)" ||
+    wt_fail 'Sweep blocked: Git could not read branch refs. Check the repository.'
+  while IFS=' ' read -r branch head; do
+    [[ -n "$branch" && -n "${recorded[$branch]:-}" ]] && candidates+=("$branch $head")
+  done <<< "$refs"
+  if [[ ${#candidates} -eq 0 ]]; then
+    print -r -- 'Nothing to sweep.'
+    return 0
+  fi
+  cd -q -- "$WT_MAIN" 2>/dev/null || wt_fail 'Sweep blocked: the main worktree is unavailable. Check the repository.'
+  wt_sweep_fetch
+  [[ "$WT_DRY_RUN" -eq 0 ]] || action='would sweep'
+
+  local candidate
+  for candidate in "${candidates[@]}"; do
+    branch="${candidate% *}" head="${candidate##* }"
+    base="$(wt_base_of "$branch")" || {
+      result=$?
+      [[ "$result" -eq 3 ]] || exit 1
+      continue
+    }
+    WT_SWEEP_BRANCH="$branch" WT_SWEEP_BASE="$base" WT_SWEEP_NO_START=0
+    if wt_merged "$branch" "$base" "$head" Sweep; then
+      # This conditional suppresses errexit inside the subshell. Every step
+      # in the shared removal helpers must guard its own failure.
+      if ( local WT_REMOTE_DELETE_TIP=''; wt_inventory; wt_remove "$base" "$head" "$branch" sweep ); then
+        print -r -- "$action $branch"
+      else
+        result=$?
+        [[ "$result" -eq 2 ]] || exit 1
+      fi
+    else
+      case $? in
+        2) reason='no commits yet' ;;
+        3) reason="base $base not found" ;;
+        *)
+          reason="not merged into $base"
+          [[ "$WT_SWEEP_NO_START" -eq 0 ]] || reason='no start recorded; merge unconfirmed' ;;
+      esac
+      print -r -- "kept $branch: $reason"
+    fi
+  done
+}
+
 wt_list() {
   local index kind changes upstream ahead push_state target
   for ((index=1; index<=${#WT_PATHS}; index++)); do
@@ -802,5 +1109,6 @@ worktree_main() {
     list) wt_list ;;
     remove) wt_remove ;;
     land) wt_land ;;
+    sweep) wt_sweep ;;
   esac
 }

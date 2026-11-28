@@ -18,6 +18,7 @@ Usage:
   quill worktree list [--repo path]
   quill worktree remove [name|path] [--delete-branch [--delete-remote]] [--discard-ignored] [--repo path]
   quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote] [--repo path]
+  quill worktree sweep [--dry-run] [--delete-remote] [--discard-ignored] [--repo path]
   quill [--model name|default] [--reasoning effort] [--fast true|false] [provider options] [--config file]
   quill --which [provider options] [--config file]
   quill --help | --version
@@ -99,7 +100,7 @@ Worktree removal:
     Main worktree: <path>
   Additional diagnostics on stderr:
     Worktree command blocked: <flag> applies only to remove. Use quill worktree remove.
-    Worktree command blocked: <flag> applies only to remove and land. Use quill worktree remove or land.
+    Worktree command blocked: <flag> applies only to remove, land, and sweep. Use the corresponding worktree command.
     Land blocked: no base recorded for <branch>. Pass --into <branch>.
     Removal blocked: base <base> not found.
     Removal blocked: <branch> is not merged into <base>.
@@ -149,7 +150,7 @@ Worktree landing:
   If gh is unavailable when checking PRs, land prints the note above.
   Verify command output goes to stdout.
   Cleanup produces the removal output above. Landing diagnostics on stderr:
-    Use quill worktree create, list, remove, or land.
+    Use quill worktree create, list, remove, land, or sweep.
     Worktree command blocked: <flag> applies only to land. Use quill worktree land.
     Land blocked: <flag> requires a value. Pass a value after <flag>.
     Land blocked: creation flags cannot be used with land. Use quill worktree create.
@@ -174,6 +175,70 @@ Worktree landing:
     Land blocked: could not list untracked files after verification. Check the worktree.
     Land blocked: could not commit the merge into <base>. Check Git's commit settings.
     Land blocked: could not abort the merge in <base>'s worktree. Check its state.
+
+Worktree sweep:
+  Sweep retires local branches with a recorded base, including legacy drive-base
+  records. It fetches once from origin or an available sole remote when there are
+  candidates. It checks the local base and its matching fetched ref for ancestry or requires a
+  merged PR for the exact tip. With no recorded start, only the PR can prove the
+  merge. A branch still at its recorded start is kept.
+  --dry-run uses temporary fetched refs and objects to preview eligible branches
+  without changing the repository, worktrees or remote. --discard-ignored lists
+  and discards ignored paths when applying the sweep. --delete-remote also
+  deletes a proven merged remote counterpart. A branch with no worktree is
+  retired through the same checks. No AI, fzf or terminal is required.
+  When several remotes are configured and none is origin, sweep skips the fetch.
+  Merged PR proof is still available through gh.
+  Sweep exits 0 even when it keeps branches. A Git or gh failure exits 1 and
+  stops further retirement. If the post-push recheck fails after a remote branch
+  was deleted, sweep exits 1 and preserves the local branch and worktree for retry.
+  On stdout:
+    swept <branch>
+    would sweep <branch>
+    kept <branch>: <reason>
+    Nothing to sweep.
+    Note: several remotes and no origin; merge ancestry is checked against local refs only.
+    Note: gh not found; squash merges are not detected.
+    Discarding ignored: <path>
+    Deleted remote branch: <remote>/<branch>
+  Reasons in kept lines:
+    no commits yet
+    no start recorded; merge unconfirmed
+    base <base> not found
+    not merged into <base>
+    ignored files (pass --discard-ignored)
+    staged, unstaged, or untracked changes exist
+    a Git operation is in progress
+    the main worktree cannot be removed
+    the worktree is locked
+    the worktree match is ambiguous
+    the worktree is unavailable or detached
+    the worktree branch changed
+    the worktree changed during verification
+    the branch changed during verification
+    the recorded base changed during verification
+    the base changed during verification
+    no unambiguous remote for branch deletion
+    <remote>/<branch> is not merged into <base>
+  Sweep diagnostics on stderr, plus applicable shared worktree and removal errors above:
+    Worktree command blocked: --dry-run applies only to sweep. Use quill worktree sweep.
+    Sweep blocked: creation flags cannot be used with sweep. Use quill worktree create.
+    Sweep blocked: sweep does not accept a name. Omit the name.
+    Sweep blocked: Git could not list worktrees. Check the repository.
+    Sweep blocked: the main worktree is unavailable. Check the repository.
+    Sweep blocked: Git could not read branch configuration. Check the repository Git config.
+    Sweep blocked: Git could not read branch refs. Check the repository.
+    Sweep blocked: Git could not list remotes. Check the repository Git config.
+    Sweep blocked: Git could not locate the repository objects. Check the repository.
+    Sweep blocked: Git could not prepare the fetch repository. Check the temporary directory.
+    Sweep blocked: Git could not fetch <remote>. Check the remote.
+    Sweep blocked: commit ancestry could not be verified. Check the repository history.
+    Sweep blocked: Git could not list ignored files. Check the worktree.
+    Sweep blocked: Git could not check for an operation in progress. Check the worktree.
+    Sweep blocked: Git could not read the worktree HEAD. Check the worktree.
+    Sweep blocked: Git could not read the worktree branch. Check the worktree.
+    Sweep blocked: local removal checks failed after deleting <remote>/<branch>. Check the local branch and worktree, then retry.
+    Sweep failed: gh pr list exited <status>.
 
 Non-interactive use:
   Plain quill requires a terminal on stdin and stdout for its prompt.
@@ -271,6 +336,7 @@ WT_SCRIPTED=0
 WT_DISCARD_IGNORED=0
 WT_DELETE_BRANCH=0
 WT_DELETE_REMOTE=0
+WT_DRY_RUN=0
 WT_GH_NOTED=0
 WT_REMOTE_DELETE_TIP=""
 
@@ -361,9 +427,17 @@ while [[ $# -gt 0 ]]; do
         esac
         shift 2
       fi ;;
+    --dry-run)
+      [[ "$WORKFLOW" == worktree && "$WT_ACTION" == sweep ]] || {
+        print -u2 -r -- 'Worktree command blocked: --dry-run applies only to sweep. Use quill worktree sweep.'
+        exit 1
+      }
+      WT_DRY_RUN=1
+      shift
+      ;;
     --discard-ignored|--delete-remote)
-      [[ "$WORKFLOW" == worktree && ( "$WT_ACTION" == remove || "$WT_ACTION" == land ) ]] || {
-        print -u2 -r -- "Worktree command blocked: $1 applies only to remove and land. Use quill worktree remove or land."
+      [[ "$WORKFLOW" == worktree && ( "$WT_ACTION" == remove || "$WT_ACTION" == land || "$WT_ACTION" == sweep ) ]] || {
+        print -u2 -r -- "Worktree command blocked: $1 applies only to remove, land, and sweep. Use the corresponding worktree command."
         exit 1
       }
       case "$1" in

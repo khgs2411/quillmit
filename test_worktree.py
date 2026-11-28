@@ -375,6 +375,416 @@ print({response!r})
         self.assertFalse(target.exists())
         self.assertNotIn(f"refs/heads/{branch}", self.git("for-each-ref", "--format=%(refname)", "refs/heads").splitlines())
 
+    def run_sweep(self, *args, status=0, cwd=None):
+        result = subprocess.run([str(self.package / "quill"), "worktree", "sweep", *args],
+                                cwd=cwd or self.repo, env=self.env, stdin=subprocess.DEVNULL,
+                                text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return result
+
+    def test_sweep_retires_merged_worktree_and_branch_only_then_has_nothing_to_sweep(self):
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("branch", "branch.only", "feature")
+        self.git("config", "branch.branch.only.quill-base", "main")
+        self.git("config", "branch.branch.only.quill-start", self.git("rev-parse", "main"))
+        self.git("branch", "unrecorded", "feature")
+        self.git("merge", "--no-ff", "-m", "Merged feature", "feature")
+        self.script(self.bin / "codex", "(root / 'ai-called').touch()\nsys.exit(1)\n")
+        self.script(self.package / ".deps/fzf/fzf", "(root / 'fzf-called').touch()\nsys.exit(1)\n")
+
+        result = self.run_sweep()
+        self.assertEqual(result.stdout, "swept branch.only\nswept feature\n")
+        self.assertEqual(result.stderr, "")
+        self.assert_branch_removed(target)
+        self.assertEqual(self.git("branch", "--list", "branch.only", "unrecorded"), "unrecorded")
+        self.assertEqual(self.run_sweep().stdout, "Nothing to sweep.\n")
+        self.assertFalse((self.root / "ai-called").exists())
+        self.assertFalse((self.root / "fzf-called").exists())
+
+    def test_sweep_keeps_fresh_legacy_and_missing_base_branches(self):
+        fresh = self.create_land_worktree("fresh")
+        legacy = self.create("legacy")
+        tip = self.commit_worktree_change(legacy)
+        self.git("merge", "--no-ff", "-m", "Merged legacy locally", "legacy")
+        self.git("config", "--unset", "branch.legacy.quill-base")
+        self.git("config", "--unset", "branch.legacy.quill-start")
+        self.git("config", "branch.legacy.drive-base", "main")
+        missing = self.create("missing")
+        self.git("commit", "--allow-empty", "-qm", "Missing base work", cwd=missing)
+        self.git("config", "branch.missing.quill-base", "gone")
+        self.fake_merged_prs(self.git("rev-parse", "main^"), branch="legacy")
+
+        result = self.run_sweep()
+        self.assertEqual(result.stdout, "kept fresh: no commits yet\n"
+                         "kept legacy: not merged into main\nkept missing: base gone not found\n")
+        self.assertEqual(result.stderr, "")
+        self.assertTrue(all(path.is_dir() for path in (fresh, legacy, missing)))
+        self.assertEqual(self.git("rev-parse", "refs/heads/legacy"), tip)
+        self.assertTrue((self.root / "gh-called").exists())
+
+        self.fake_merged_prs(tip, branch="legacy")
+        result = self.run_sweep()
+        self.assertIn("swept legacy\n", result.stdout)
+        self.assert_branch_removed(legacy, "legacy")
+
+    def test_sweep_dry_run_fetches_once_without_changing_refs_or_ignored_files(self):
+        remote = self.remote()
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("push", "origin", "feature:main", cwd=target)
+        self.git("push", "origin", "feature", cwd=target)
+        self.git("update-ref", "refs/remotes/origin/main", self.git("rev-parse", "main"))
+        self.git("update-ref", "-d", "refs/remotes/origin/feature")
+        exclude = Path(self.git("rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
+        with exclude.open("a") as patterns:
+            patterns.write("\ncache\n")
+        (target / "cache").write_text("preserve until retirement")
+        refs = self.git("show-ref")
+        config = self.git("config", "--local", "--list")
+        remote_before = self.git("show-ref", cwd=remote)
+        self.script(remote / "hooks/pre-receive", "(root / 'remote-write').touch()\n")
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if "fetch" in sys.argv:
+    with (root / "fetches").open("a") as log:
+        log.write("fetch\\n")
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        blocked = self.run_sweep("--dry-run", "--delete-remote")
+        self.assertEqual(blocked.stdout, "kept feature: ignored files (pass --discard-ignored)\n")
+        preview = self.run_sweep("--dry-run", "--delete-remote", "--discard-ignored")
+        self.assertEqual(preview.stdout, "would sweep feature\n")
+        self.assertEqual(preview.stderr, "")
+        self.assertEqual((target / "cache").read_text(), "preserve until retirement")
+        self.assertEqual(self.git("show-ref"), refs)
+        self.assertEqual(self.git("config", "--local", "--list"), config)
+        self.assertEqual(self.git("show-ref", cwd=remote), remote_before)
+        self.assertFalse((self.root / "remote-write").exists())
+        self.assertEqual((self.root / "fetches").read_text(), "fetch\nfetch\n")
+
+        removed = self.run_sweep("--delete-remote", "--discard-ignored")
+        self.assertIn("Discarding ignored: cache\n", removed.stdout)
+        self.assertIn("Deleted remote branch: origin/feature\n", removed.stdout)
+        self.assertTrue(removed.stdout.endswith("swept feature\n"), removed.stdout)
+        self.assert_branch_removed(target)
+        self.assertNotIn("refs/heads/feature", self.git("show-ref", cwd=remote))
+        self.assertTrue((self.root / "remote-write").exists())
+        self.assertEqual((self.root / "fetches").read_text(), "fetch\nfetch\nfetch\n")
+
+    def test_sweep_reports_once_when_no_remote_can_be_selected_for_fetch(self):
+        self.git("remote", "add", "backup", str(self.root / "missing-backup.git"))
+        self.git("remote", "add", "mirror", str(self.root / "missing-mirror.git"))
+        for branch in ("a", "b"):
+            target = self.create(branch)
+            self.git("commit", "--allow-empty", "-qm", f"Work on {branch}", cwd=target)
+            self.git("merge", "--no-ff", "-m", f"Merge {branch}", branch)
+
+        result = self.run_sweep("--dry-run")
+        self.assertEqual(result.stdout, "Note: several remotes and no origin; merge ancestry is checked against local refs only.\n"
+                         "would sweep a\nwould sweep b\n")
+        self.assertEqual(result.stderr, "")
+
+    def test_sweep_keeps_a_worktree_locked_before_the_remote_push(self):
+        remote = self.remote()
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "origin", "feature", cwd=target)
+        self.git("merge", "--no-ff", "-m", "Merged feature", "feature")
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if "ls-remote" in sys.argv and sys.argv[-1] == "refs/heads/feature":
+    import subprocess
+    subprocess.run([{real_git!r}, "-C", {str(self.repo)!r}, "worktree", "lock", {str(target)!r}], check=True)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        result = self.run_sweep("--delete-remote")
+        self.assertEqual(result.stdout, "kept feature: the worktree is locked\n")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.git("rev-parse", "refs/heads/feature", cwd=remote), tip)
+        self.assertEqual(self.git("rev-parse", "refs/heads/feature"), tip)
+        self.assertTrue(target.is_dir())
+
+    def test_sweep_stops_if_a_worktree_is_locked_during_remote_deletion_and_can_retry(self):
+        remote = self.remote()
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "origin", "feature", cwd=target)
+        self.git("merge", "--no-ff", "-m", "Merged feature", "feature")
+        later = self.create("z")
+        self.git("commit", "--allow-empty", "-qm", "Later work", cwd=later)
+        self.git("merge", "--no-ff", "-m", "Merged later work", "z")
+        self.script(self.repo / ".git/hooks/pre-push", f'''
+import subprocess
+subprocess.run(["git", "worktree", "lock", {str(target)!r}], check=True)
+''')
+
+        result = self.run_sweep("--delete-remote", status=1)
+        self.assertEqual(result.stdout, "Deleted remote branch: origin/feature\n")
+        self.assertEqual(result.stderr, "Sweep blocked: local removal checks failed after deleting origin/feature. "
+                         "Check the local branch and worktree, then retry.\n")
+        self.assertEqual(self.git("branch", "--list", "feature", cwd=remote), "")
+        self.assertEqual(self.git("rev-parse", "refs/heads/feature"), tip)
+        self.assertTrue(target.is_dir())
+        self.assertTrue(later.is_dir())
+
+        self.git("worktree", "unlock", str(target))
+        retry = self.run_sweep("--delete-remote")
+        self.assertEqual(retry.stdout, "swept feature\nswept z\n")
+        self.assertEqual(retry.stderr, "")
+        self.assert_branch_removed(target)
+        self.assert_branch_removed(later, "z")
+
+    def test_sweep_stops_on_gh_failure_without_retiring_later_candidates(self):
+        unproven = self.create_land_worktree("a")
+        self.commit_worktree_change(unproven)
+        later = self.create("z")
+        self.git("commit", "--allow-empty", "-qm", "Later work", cwd=later)
+        self.git("merge", "--no-ff", "-m", "Merged later", "z")
+        self.script(self.bin / "gh", "sys.exit(1)\n")
+
+        result = self.run_sweep(status=1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Sweep failed: gh pr list exited 1.\n")
+        self.assertTrue(unproven.is_dir())
+        self.assertTrue(later.is_dir())
+
+    def test_sweep_stops_on_fetch_failure(self):
+        self.git("remote", "add", "origin", str(self.root / "unavailable.git"))
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("merge", "--no-ff", "-m", "Merged feature", "feature")
+
+        result = self.run_sweep(status=1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Sweep blocked: Git could not fetch origin. Check the remote.\n")
+        self.assertTrue(target.is_dir())
+
+    def test_sweep_reports_missing_gh_once_and_keeps_unproven_legacy_branches(self):
+        self.create("legacy-a")
+        self.create("legacy-b")
+        for branch in ("legacy-a", "legacy-b"):
+            self.git("config", "--unset", f"branch.{branch}.quill-start")
+        git_only_path = self.root / "offline-bin"
+        git_only_path.mkdir()
+        for tool in ("dirname", "git", "mkdir", "mktemp", "rm", "tr"):
+            (git_only_path / tool).symlink_to(shutil.which(tool))
+        self.env["PATH"] = str(git_only_path)
+
+        result = self.run_sweep()
+        self.assertEqual(result.stdout, "Note: gh not found; squash merges are not detected.\n"
+                         "kept legacy-a: no start recorded; merge unconfirmed\n"
+                         "kept legacy-b: no start recorded; merge unconfirmed\n")
+        self.assertEqual(result.stderr, "")
+
+    def test_sweep_keeps_dirty_and_locked_worktrees_then_continues(self):
+        dirty = self.create_land_worktree("a")
+        locked = self.create("b")
+        clean = self.create("c")
+        for branch, target in (("a", dirty), ("b", locked), ("c", clean)):
+            self.git("commit", "--allow-empty", "-qm", f"Work on {branch}", cwd=target)
+            self.git("merge", "--no-ff", "-m", f"Merge {branch}", branch)
+        (dirty / "pending").write_text("keep this")
+        self.git("worktree", "lock", str(locked))
+
+        result = self.run_sweep()
+        self.assertEqual(result.stdout, "kept a: staged, unstaged, or untracked changes exist\n"
+                         "kept b: the worktree is locked\nswept c\n")
+        self.assertEqual(result.stderr, "")
+        self.assertTrue((dirty / "pending").exists())
+        self.assertTrue(locked.exists())
+        self.assert_branch_removed(clean, "c")
+
+    def test_sweep_stops_when_git_cannot_read_worktree_operation_state(self):
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("merge", "--no-ff", "-m", "Merged feature", "feature")
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if "--git-path" in sys.argv and sys.argv[-1] == "MERGE_HEAD":
+    print("fake git failure", file=sys.stderr)
+    sys.exit(128)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        result = self.run_sweep(status=1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Sweep blocked: Git could not check for an operation in progress. Check the worktree.\n")
+        self.assertTrue(target.is_dir())
+
+    def test_sweep_stops_when_git_cannot_read_the_current_worktree_branch(self):
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("merge", "--no-ff", "-m", "Merged feature", "feature")
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if "symbolic-ref" in sys.argv and sys.argv[-1] == "HEAD":
+    print("fake git failure", file=sys.stderr)
+    sys.exit(128)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        result = self.run_sweep(status=1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Sweep blocked: Git could not read the worktree branch. Check the worktree.\n")
+        self.assertTrue(target.is_dir())
+
+    def test_sweep_fetch_respects_repository_remote_configuration(self):
+        self.remote()
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("push", "origin", "feature:main", cwd=target)
+        real_git = shutil.which("git")
+        upload_pack = self.bin / "configured-upload-pack"
+        self.script(upload_pack, f'''
+(root / "configured-fetch").touch()
+os.execv({real_git!r}, [{real_git!r}, "upload-pack", *sys.argv[1:]])
+''')
+        git_dir = self.git("rev-parse", "--absolute-git-dir")
+        settings = self.root / "remote-settings"
+        self.git("config", "--file", str(settings), "remote.origin.uploadpack", str(upload_pack))
+        self.git("config", f"includeIf.gitdir:{git_dir}.path", str(settings))
+        self.assertEqual(self.git("config", "--get", "remote.origin.uploadpack"), str(upload_pack))
+
+        result = self.run_sweep("--dry-run")
+        self.assertEqual(result.stdout, "would sweep feature\n")
+        self.assertEqual(result.stderr, "")
+        self.assertTrue((self.root / "configured-fetch").exists())
+
+    def test_sweep_proves_a_remote_tip_outside_the_fetch_snapshot_via_its_merged_pr(self):
+        self.remote()
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.git("merge", "--no-ff", "-m", "Merged feature", "feature")
+        push_remote = self.root / "push.git"
+        self.git("init", "-q", "--bare", str(push_remote))
+        publisher = self.root / "publisher"
+        self.git("init", "-q", "-b", "feature", str(publisher))
+        self.git("-c", "user.name=Publisher", "-c", "user.email=test@example.com",
+                 "commit", "--allow-empty", "-qm", "Published work", cwd=publisher)
+        remote_tip = self.git("rev-parse", "HEAD", cwd=publisher)
+        self.git("push", str(push_remote), "feature", cwd=publisher)
+        self.git("remote", "set-url", "--push", "origin", str(push_remote))
+        self.fake_merged_prs()
+
+        result = self.run_sweep("--delete-remote")
+        self.assertEqual(result.stdout, "kept feature: origin/feature is not merged into main\n")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.git("rev-parse", "refs/heads/feature"), tip)
+        self.assertTrue(target.exists())
+        self.assertEqual(self.git("rev-parse", "feature", cwd=push_remote), remote_tip)
+
+        self.fake_merged_prs(remote_tip)
+        result = self.run_sweep("--delete-remote")
+        self.assertEqual(result.stdout, "Deleted remote branch: origin/feature\nswept feature\n")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.git("branch", "--list", "feature", cwd=push_remote), "")
+        self.assert_branch_removed(target)
+
+    def test_sweep_reports_missing_gh_once_when_rechecking_remote_tips(self):
+        self.remote()
+        first = self.create_land_worktree("a")
+        second = self.create("b")
+        for branch, target in (("a", first), ("b", second)):
+            (target / "remote-only").write_text(f"Remote work on {branch}")
+            self.git("add", "remote-only", cwd=target)
+            self.git("commit", "-qm", f"Remote-only commit on {branch}", cwd=target)
+            self.git("push", "origin", branch, cwd=target)
+            self.git("reset", "--hard", "HEAD^", cwd=target)
+            self.git("commit", "--allow-empty", "-qm", f"Local work on {branch}", cwd=target)
+            self.git("merge", "--no-ff", "-m", f"Merge local {branch}", branch)
+        git_only_path = self.root / "offline-bin"
+        git_only_path.mkdir()
+        for tool in ("awk", "dirname", "git", "mkdir", "mktemp", "rm", "tr"):
+            (git_only_path / tool).symlink_to(shutil.which(tool))
+        self.env["PATH"] = str(git_only_path)
+
+        result = self.run_sweep("--delete-remote")
+        self.assertEqual(result.stdout, "Note: gh not found; squash merges are not detected.\n"
+                         "kept a: origin/a is not merged into main\n"
+                         "kept b: origin/b is not merged into main\n")
+        self.assertEqual(result.stderr, "")
+        self.assertTrue(first.exists())
+        self.assertTrue(second.exists())
+
+    def test_sweep_deletes_an_older_remote_tip_proven_by_ancestry(self):
+        remote = self.remote()
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("push", "origin", "feature", cwd=target)
+        self.git("commit", "--allow-empty", "-qm", "Further local work", cwd=target)
+        self.git("merge", "--no-ff", "-m", "Merged both commits", "feature")
+        self.script(self.bin / "gh", "(root / 'gh-called').touch()\nsys.exit(1)\n")
+
+        result = self.run_sweep("--delete-remote")
+        self.assertEqual(result.stdout, "Deleted remote branch: origin/feature\nswept feature\n")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.git("branch", "--list", "feature", cwd=remote), "")
+        self.assertFalse((self.root / "gh-called").exists())
+        self.assert_branch_removed(target)
+
+    def test_sweep_keeps_processing_after_retiring_the_invocation_worktree(self):
+        first = self.create_land_worktree("a")
+        second = self.create("b")
+        for branch, target in (("a", first), ("b", second)):
+            self.git("commit", "--allow-empty", "-qm", f"Work on {branch}", cwd=target)
+            self.git("merge", "--no-ff", "-m", f"Merge {branch}", branch)
+
+        result = self.run_sweep(cwd=first)
+        self.assertEqual(result.stdout, "swept a\nswept b\n")
+        self.assertEqual(result.stderr, "")
+        self.assert_branch_removed(first, "a")
+        self.assert_branch_removed(second, "b")
+
+    def test_sweep_does_not_use_origin_as_proof_for_a_base_tracking_another_remote(self):
+        self.remote()
+        backup = self.root / "backup.git"
+        self.git("init", "-q", "--bare", str(backup))
+        self.git("remote", "add", "backup", str(backup))
+        self.git("push", "-u", "backup", "main")
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("push", "origin", "feature:main", cwd=target)
+        self.fake_merged_prs()
+
+        result = self.run_sweep()
+        self.assertEqual(result.stdout, "kept feature: not merged into main\n")
+        self.assertEqual(result.stderr, "")
+        self.assertTrue(target.is_dir())
+
+    def test_sweep_stops_if_git_fails_to_read_the_branch_remote(self):
+        self.remote()
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("merge", "--no-ff", "-m", "Merged feature", "feature")
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if sys.argv[-2:] == ["--get", "branch.feature.remote"]:
+    print("fake git failure", file=sys.stderr)
+    sys.exit(128)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        result = self.run_sweep("--delete-remote", status=1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Sweep blocked: Git could not read branch configuration. Check the repository Git config.\n")
+        self.assertTrue(target.is_dir())
+
+    def test_sweep_keeps_a_branch_when_remote_deletion_has_multiple_push_destinations(self):
+        remote = self.remote()
+        self.git("config", "--add", "remote.origin.pushurl", str(remote))
+        self.git("config", "--add", "remote.origin.pushurl", str(self.root / "other.git"))
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("merge", "--no-ff", "-m", "Merged feature", "feature")
+
+        result = self.run_sweep("--delete-remote")
+        self.assertEqual(result.stdout, "kept feature: no unambiguous remote for branch deletion\n")
+        self.assertEqual(result.stderr, "")
+        self.assertTrue(target.is_dir())
+
     def run_land(self, *args, status=0):
         if not (self.bin / "gh").exists():
             self.fake_merged_prs()
@@ -957,6 +1367,27 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual(self.git("for-each-ref", "refs/heads/feature", cwd=remote), "")
         self.assertEqual(self.git("rev-parse", "refs/heads/feature"), tip)
         self.assertEqual((target / "file").read_text(), "concurrent edit")
+
+    def test_delete_remote_preserves_the_worktree_if_git_fails_its_post_push_ignore_check(self):
+        remote = self.remote()
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "-qu", "origin", "feature", cwd=target)
+        self.git("merge", "--ff-only", "feature")
+        self.script(self.repo / ".git/hooks/pre-push", "(root / 'pushing').touch()\n")
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if "ls-files" in sys.argv and "--ignored" in sys.argv and (root / "pushing").exists():
+    print("fake git ignore check failure", file=sys.stderr)
+    sys.exit(128)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        output = self.run_quill("remove", "feature", "--delete-branch", "--delete-remote", ok=False)
+        self.assertIn("fake git ignore check failure\n", output)
+        self.assertEqual(self.git("branch", "--list", "feature", cwd=remote), "")
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+        self.assertTrue(target.is_dir())
 
     def test_delete_remote_does_nothing_when_the_remote_branch_is_already_gone(self):
         self.remote()

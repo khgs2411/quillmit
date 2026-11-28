@@ -220,6 +220,8 @@ Actors: Caller, Sweep (wt_sweep), Git, GitHub (gh), Remove (wt_remove)
 1. Caller -> Sweep.run(): starts
 2. Sweep -> Git config --get-regexp quill-base|drive-base: [feature/parser-retries → master, mst-ctrl/battle-choice → master, issue/slow-list → master]
 3. Sweep -> Git fetch --no-tags origin: remote refs current                                    => network
+   The fetch goes into temporary refs that borrow the repository's objects, so --dry-run
+   writes nothing and the real origin/* refs are left as they were.
 4. Sweep -> Git merge-base --is-ancestor feature/parser-retries master: merged
 5. Sweep -> GitHub pr list --head mst-ctrl/battle-choice --base master --state merged: #12, squash-merged   => network
    5a. gh fails: fails "Sweep failed: gh pr list exited 1." and changes nothing further

@@ -32,6 +32,6 @@ existing branches keep working. Spec:
   [ADR 0005](0005-land-accepts-its-own-merge-as-proof.md), which also accepts
   a merge commit whose second parent is the branch tip.
 - When a recorded base no longer exists, quill keeps or blocks the branch and
-  never guesses another base. `--into` overrides.
-- Plain `git branch` users get none of this. `land` and `sweep` need `--into`,
-  or a branch quill created.
+  never guesses another base. `land --into` overrides.
+- Plain `git branch` users get none of this. `land` needs `--into` for a
+  branch quill didn't create, and `sweep` never touches one.

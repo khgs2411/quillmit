@@ -196,9 +196,11 @@ Actors: Caller, Land (wt_land), Git, VerifyCommand, Remove (wt_remove)
    Land -> Git merge --no-ff --no-commit feature/parser-retries (in /repo): merged, uncommitted
    5a. conflict: git merge --abort; fails "Land blocked: feature/parser-retries conflicts with master." master unchanged
    5b. git fails without recording the merge (no MERGE_HEAD): fails "Land blocked: Git could not merge feature/parser-retries into master. Check the base worktree."
-       Git writes the tree before MERGE_HEAD, so when master is still checked out at its
-       pre-merge HEAD, land first restores it as 6a and removes untracked files at the
-       paths the preview added. INT, TERM or HUP in that window does the same, and exits as 6b.
+       Git writes the tree before MERGE_HEAD, so land re-runs 3b just before merging (failing
+       as 3b) and, after such a failure, restores master as 6a and removes untracked files at
+       the paths the preview added, but only when master is still checked out at its pre-merge
+       HEAD and every tracked change is a path the preview changes. Otherwise it leaves master
+       as it is. INT, TERM or HUP in that window does the same, and exits as 6b.
 6. Land -> VerifyCommand zsh -c "./scripts/check" (in /repo): exit 0                            => process
    6a. non-zero: git reset --hard to master's pre-merge HEAD (3b proved its worktree clean);
        prints "Left untracked: <path>" on stdout for each untracked file the verify left,

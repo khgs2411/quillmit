@@ -720,10 +720,12 @@ If it does, land stops without restoring the worktree. A conflict runs
 `git merge --abort`. A failed verify or an interrupt while the merge is
 open restores the base's original HEAD, index, and tracked files when
 the original commit, branch, and merge state are still in place.
-An interrupt or failure while Git is still applying the merge, before the merge
-is recorded, restores the same way when the base's branch and original commit
-are unchanged. Land also removes the files that merge had added, since the
-preview proved nothing was there before.
+Land checks the base again just before merging. An interrupt or failure while
+Git is still applying the merge, before the merge is recorded, restores the
+same way when the base's branch and original commit are unchanged and every
+tracked change in it is one the merge makes. Land also removes the files that
+merge had added, since the preview proved nothing was there before. Otherwise
+it leaves the base as it is.
 Land keeps other untracked files and reports them on stdout.
 If an untracked file is in the way of a tracked file that must be restored,
 land moves it into a `quill-verify-untracked.*` directory in the base worktree

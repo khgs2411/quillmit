@@ -38,4 +38,10 @@ I4 step 5.
   sits in the base worktree. The caller moves or deletes it first.
 - A tracked file that becomes a directory, or the reverse, still lands: only
   untracked content counts as in the way.
+- A case-only rename lands on a case-insensitive filesystem. A path on disk
+  that is the same file as a tracked path is not in the way.
+- Rolling back a merge Git didn't record requires that every tracked change
+  is one the preview makes, checked again just before merging. An edit made
+  during the merge itself, to a path the merge also changes, can still be
+  lost.
 - Hosts with Git older than 2.38 can no longer use `land`.

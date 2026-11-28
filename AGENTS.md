@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Read [CONSTRAINTS.md](CONSTRAINTS.md) before changing code: it is the definition of done. Never weaken it to make a change pass.
+
 ## Agent skills
 
 ### Issue tracker

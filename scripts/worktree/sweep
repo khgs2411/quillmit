@@ -1,0 +1,143 @@
+wt_sweep_remote_base() {
+  local base="$1" remote
+  [[ -n "$WT_SWEEP_GIT_DIR" ]] || return 0
+  remote="$(wt_branch_config "$base" remote)" || {
+    [[ "$?" -eq 3 ]] || exit 1
+    remote=''
+  }
+  if [[ -z "$remote" || "$remote" == . || "$remote" == "$WT_SWEEP_REMOTE" ]]; then
+    wt_read_ref "refs/heads/$base" --git-dir="$WT_SWEEP_GIT_DIR"
+  fi
+}
+
+wt_sweep_remote_object() {
+  # A distinct push endpoint may have a tip outside the fetch snapshot.
+  # Without its object, only an exact merged PR can prove it.
+  local object_type tip="$3"
+  object_type="$(wt_proof_git cat-file --batch-check='%(objecttype)' <<< "$tip" 2>/dev/null)" ||
+    wt_fail 'Removal blocked: the remote branch could not be verified.'
+  case "$object_type" in
+    commit) print -r -- 1 ;;
+    "$tip missing") print -r -- 0 ;;
+    *) wt_fail 'Removal blocked: the remote branch could not be verified.' ;;
+  esac
+}
+
+wt_sweep_copy_fetch_config() {
+  local scope entry key value
+  local failure='Sweep blocked: Git could not read branch configuration. Check the repository Git config.'
+  # Resolve conditional includes in the original repository before moving the fetch.
+  git -C "$WT_MAIN" config --includes --show-scope --null --list > "$TMP_DIR/sweep-config" 2>/dev/null ||
+    wt_fail "$failure"
+  while IFS= read -r -d '' scope && IFS= read -r -d '' entry; do
+    [[ "$scope" != command ]] || continue
+    key="${entry%%$'\n'*}"
+    case "$key" in
+      include.*|includeif.*|branch.*|core.repositoryformatversion|core.bare|core.worktree|extensions.*) continue ;;
+    esac
+    value=true
+    [[ "$entry" != *$'\n'* ]] || value="${entry#*$'\n'}"
+    git config --file "$WT_SWEEP_GIT_DIR/config" --add "$key" "$value" 2>/dev/null || wt_fail "$failure"
+  done < "$TMP_DIR/sweep-config"
+}
+
+wt_sweep_fetch() {
+  local remotes objects format
+  remotes="$(wt_remotes)" || exit 1
+  [[ -n "$remotes" ]] || return 0
+  WT_SWEEP_REMOTE="$(wt_default_remote "${(@f)remotes}")" || {
+    print -r -- 'Note: several remotes and no origin; merge ancestry is checked against local refs only.'
+    return 0
+  }
+  objects="$(git -C "$WT_MAIN" rev-parse --path-format=absolute --git-path objects 2>/dev/null)" &&
+    format="$(git -C "$WT_MAIN" rev-parse --show-object-format 2>/dev/null)" ||
+    wt_fail 'Sweep blocked: Git could not locate the repository objects. Check the repository.'
+  # Keep the freshly fetched refs and objects out of the caller's repository.
+  WT_SWEEP_GIT_DIR="$TMP_DIR/sweep.git"
+  git init --quiet --bare --template= --object-format="$format" "$WT_SWEEP_GIT_DIR" 2>/dev/null &&
+    print -r -- "$objects" > "$WT_SWEEP_GIT_DIR/objects/info/alternates" ||
+    wt_fail 'Sweep blocked: Git could not prepare the fetch repository. Check the temporary directory.'
+  wt_sweep_copy_fetch_config
+  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+    git -C "$WT_MAIN" --git-dir="$WT_SWEEP_GIT_DIR" -c core.hooksPath=/dev/null \
+    fetch --no-tags --no-recurse-submodules --no-auto-maintenance --refmap= \
+    -- "$WT_SWEEP_REMOTE" 'refs/heads/*:refs/heads/*' >/dev/null 2>&1 ||
+    wt_fail "Sweep blocked: Git could not fetch $WT_SWEEP_REMOTE. Check the remote."
+}
+
+wt_sweep_recheck() {
+  local branch="$1" base tip result start
+  base="$(wt_base_of "$branch")" || {
+    result=$?
+    [[ "$result" -eq 3 ]] || exit 1
+    base=''
+  }
+  [[ "$base" == "$WT_SWEEP_BASE" ]] || wt_removal_keep 'the recorded base changed during verification'
+  start="$(wt_branch_config "$branch" quill-start)" || {
+    [[ "$?" -eq 3 ]] || exit 1
+    start=''
+  }
+  [[ "$start" == "$WT_SWEEP_START" ]] || wt_removal_keep 'the branch changed during verification'
+  tip="$(wt_read_ref "refs/heads/$base")" || exit 1
+  [[ "$tip" == "$WT_SWEEP_LOCAL_BASE" ]] || wt_removal_keep 'the base changed during verification'
+}
+
+wt_sweep() {
+  local refs branch head base result reason key config action=swept swept=0
+  local WT_SWEEP_BRANCH WT_SWEEP_BASE WT_SWEEP_LOCAL_BASE WT_SWEEP_START
+  local WT_SWEEP_GIT_DIR='' WT_SWEEP_REMOTE='' WT_DELETE_BRANCH=1 REPO="$WT_MAIN"
+  local -x GIT_OPTIONAL_LOCKS=0
+  local -a candidates=()
+  local -A recorded=()
+  config="$(git -C "$WT_MAIN" config --name-only --get-regexp '^branch\..*\.(quill-base|drive-base)$' 2>/dev/null)" || {
+    result=$?
+    [[ "$result" -eq 1 ]] ||
+      wt_fail 'Sweep blocked: Git could not read branch configuration. Check the repository Git config.'
+  }
+  for key in "${(@f)config}"; do
+    [[ -n "$key" ]] && recorded[${${key#branch.}%.*}]=1
+  done
+  refs="$(git -C "$WT_MAIN" for-each-ref --format='%(refname:strip=2) %(objectname)' refs/heads/ 2>/dev/null)" ||
+    wt_fail 'Sweep blocked: Git could not read branch refs. Check the repository.'
+  while IFS=' ' read -r branch head; do
+    [[ -n "$branch" && -n "${recorded[$branch]:-}" ]] && candidates+=("$branch $head")
+  done <<< "$refs"
+  if [[ ${#candidates} -gt 0 ]]; then
+    cd -q -- "$WT_MAIN" 2>/dev/null || wt_fail 'Sweep blocked: the main worktree is unavailable. Check the repository.'
+    wt_sweep_fetch
+  fi
+  [[ "$WT_DRY_RUN" -eq 0 ]] || action='would sweep'
+
+  local candidate
+  for candidate in "${candidates[@]}"; do
+    branch="${candidate% *}" head="${candidate##* }"
+    base="$(wt_base_of "$branch")" || {
+      result=$?
+      [[ "$result" -eq 3 ]] || exit 1
+      continue
+    }
+    WT_SWEEP_BRANCH="$branch" WT_SWEEP_BASE="$base"
+    if wt_merged "$branch" "$base" "$head"; then
+      # This conditional suppresses errexit inside the subshell. Every step
+      # in the shared removal helpers must guard its own failure.
+      if ( local WT_REMOTE_DELETE_TIP=''; wt_inventory wt_removal_visible_git_read; wt_remove "$base" "$head" "$branch" sweep ); then
+        print -r -- "$action $branch"
+        swept=1
+      else
+        result=$?
+        [[ "$result" -eq 2 ]] || exit 1
+      fi
+    else
+      case $? in
+        2) reason='no commits yet' ;;
+        3) reason="base $base not found" ;;
+        4) reason='no start recorded; merge unconfirmed' ;;
+        *) reason="not merged into $base" ;;
+      esac
+      print -r -- "kept $branch: $reason"
+    fi
+  done
+  if [[ "$swept" -eq 0 ]]; then
+    print -r -- 'Nothing to sweep.'
+  fi
+}

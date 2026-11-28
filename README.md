@@ -668,7 +668,9 @@ before deleting those paths. This happens before Git removes the worktree, so
 the ignored files are already gone if that step later fails. All other
 removal checks apply. Remove runs
 without AI, fzf or a terminal. It exits 0 on success and 1 when blocked or
-when a step fails. The progress lines and note go to stdout:
+when a step fails. Without `--delete-branch` or `--discard-ignored`, a failing
+Git command's own stderr and exit status pass through instead. The progress
+lines and note go to stdout:
 
 ```text
 Note: gh not found; squash merges are not detected.
@@ -693,6 +695,15 @@ Removal blocked: <branch> is not merged into <base>.
 Removal blocked: the remote base could not be verified. Check the remote.
 Removal blocked: commit ancestry could not be verified. Check the repository history.
 Removal blocked: Git could not list remotes. Check the repository Git config.
+Removal blocked: Git could not list worktrees. Check the repository.
+Removal blocked: Git could not read branch configuration. Check the repository Git config.
+Removal blocked: Git could not read branch refs. Check the repository.
+Removal blocked: Git could not list ignored files. Check the worktree.
+Removal blocked: Git could not check for an operation in progress. Check the worktree.
+Removal blocked: Git could not read the worktree HEAD. Check the worktree.
+Removal blocked: Git could not read the worktree branch. Check the worktree.
+Removal blocked: Git could not read the upstream ref. Check the repository.
+Removal blocked: Git could not count unpushed commits. Check the repository history.
 Removal blocked: gh pr list exited <status>. Verify GitHub CLI access.
 Removal blocked: --delete-remote requires --delete-branch. Pass both flags.
 Removal blocked: no unambiguous remote for branch deletion. Configure a branch remote.
@@ -775,7 +786,8 @@ Already merged: <branch>
 Left untracked: <path>
 ```
 
-Landing diagnostics on stderr:
+Landing diagnostics on stderr. Retirement reports the removal diagnostics
+above, with their `Removal blocked:` prefix:
 
 ```text
 Use quill worktree create, list, remove, land, or sweep.
@@ -793,6 +805,9 @@ Land blocked: <branch> has no commits.
 Land blocked: <branch> is not proven merged into <base>.
 Land blocked: gh pr list exited <status>. Verify GitHub CLI access.
 Land blocked: Git could not list remotes. Check the repository Git config.
+Land blocked: Git could not list worktrees. Check the repository.
+Land blocked: Git could not read branch configuration. Check the repository Git config.
+Land blocked: Git could not check for an operation in progress. Check the worktree.
 Land blocked: commit ancestry could not be verified. Check the repository history.
 Land blocked: merge parents could not be verified. Check the repository history.
 In the way: <path>

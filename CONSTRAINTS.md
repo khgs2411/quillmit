@@ -34,7 +34,7 @@ transcript.
 
 These rules have no command. The reviewer checks the diff for them:
 
-- The floor's guard rule: compare the removal checks in `scripts/worktree`
+- The floor's guard rule: compare the removal checks in `scripts/worktree/`
   with the branch point.
 - The contract rule: every flag added in `quill`'s parser appears in the
   README and the usage text.

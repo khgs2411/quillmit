@@ -197,7 +197,6 @@ WT_DISCARD_IGNORED=0
 WT_DELETE_BRANCH=0
 WT_DELETE_REMOTE=0
 WT_DRY_RUN=0
-WT_GH_NOTED=0
 WT_REMOTE_DELETE_TIP=""
 
 DEFAULT_PROVIDER=codex
@@ -221,7 +220,7 @@ if [[ "${1:-}" == worktree ]]; then
   WT_ACTION="${1:-list}"
   [[ "$WT_ACTION" != --help && "$WT_ACTION" != -h ]] || { wt_usage; exit 0; }
   [[ $# -eq 0 ]] || shift
-  source "$SCRIPT_DIR/scripts/worktree"
+  source "$SCRIPT_DIR/scripts/worktree/main"
 fi
 
 if [[ "$WORKFLOW" == commit && "${1:-}" == "pr" ]]; then

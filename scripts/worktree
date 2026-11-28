@@ -498,13 +498,10 @@ wt_merged() {
     if wt_ancestor "$head" "$remote_tip" "$action"; then return 0; fi
   fi
 
-  local pr_status
   if wt_merged_pr_has_tip "$branch" "$base" "$head" "$action"; then
     return 0
-  else
-    pr_status=$?
   fi
-  if [[ "$pr_status" -eq 2 && "$action" == Sweep && -z "$start" ]]; then
+  if [[ "$action" == Sweep && -z "$start" ]]; then
     WT_SWEEP_NO_START=1
   fi
   return 1

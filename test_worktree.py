@@ -1080,15 +1080,35 @@ sys.exit(4)
         self.assertEqual(self.git("rev-parse", "feature"), tip)
         self.assertTrue(target.is_dir())
 
-    def test_land_blocks_when_git_cannot_preview_the_merge(self):
+    def test_land_distinguishes_a_merge_refused_before_it_starts(self):
         target = self.create_land_worktree()
         tree = self.git("rev-parse", "HEAD^{tree}", cwd=target)
         unrelated = self.git("commit-tree", tree, "-m", "Unrelated history", cwd=target)
         self.git("reset", "--hard", unrelated, cwd=target)
-        self.assert_land_blocked("Land blocked: Git could not preview the merge of feature into main. "
-                                 "Git 2.38 or later is required.", "feature")
+        self.assert_land_blocked("Land blocked: Git could not merge feature into main. Check the base worktree.",
+                                 "feature")
         self.assertFalse((self.repo / ".git" / "MERGE_HEAD").exists())
         self.assertEqual(self.git("rev-parse", "feature"), unrelated)
+        self.assertTrue(target.is_dir())
+
+    def test_land_blocks_old_git_before_preview_without_changing_state(self):
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        before = self.base_state()
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if sys.argv[1:] == ['version']:
+    print('git version 2.37.0')
+    sys.exit(0)
+if 'merge-tree' in sys.argv[1:]:
+    (root / 'merge-tree-called').touch()
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+        self.assert_land_blocked("Land blocked: Git could not preview the merge of feature into main. "
+                                 "Git 2.38 or later is required.", "feature")
+        self.assertFalse((self.root / "merge-tree-called").exists())
+        self.assertEqual(self.base_state(), before)
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
         self.assertTrue(target.is_dir())
 
     def test_land_replaces_a_tracked_file_with_a_directory(self):

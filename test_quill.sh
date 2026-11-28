@@ -1418,7 +1418,11 @@ for flags in [('--auto-mode-cleanup', '--no-auto-mode-cleanup'), ('--no-auto-mod
     code, _ = run(*flags)
     assert code != 0 and not target.joinpath('packages').exists()
 help_text = subprocess.check_output([str(source / 'install'), '--help'], text=True, env=env)
-assert '--auto-mode-cleanup' in help_text and '--no-auto-mode-cleanup' in help_text
+assert (
+    '--auto-mode-cleanup adds the auto mode entry and permission rules for\n'
+    'quill worktree create, remove, land and sweep.\n'
+    '--no-auto-mode-cleanup removes both and remembers the opt-out.'
+) in help_text
 # Missing Claude Code never prompts or changes settings or preferences.
 for flags, reply in [((), 'y'), (('--auto-mode-cleanup',), None), (('--no-auto-mode-cleanup',), None)]:
     out = ok(*flags, reply=reply)

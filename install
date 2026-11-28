@@ -15,8 +15,9 @@ Usage: install [--bin-dir dir] [--install-root dir] [--agent-guide|--no-agent-gu
 Install the current Quillmit version as a copied, versioned package.
 Link the Agent Guide into existing global instructions by default.
 --no-agent-guide removes it and remembers the opt-out; --agent-guide opts back in.
---auto-mode-cleanup opts in to Claude Code worktree cleanup guidance;
---no-auto-mode-cleanup removes it and remembers the opt-out.
+--auto-mode-cleanup adds the auto mode entry and permission rules for
+quill worktree create, remove, land and sweep.
+--no-auto-mode-cleanup removes both and remembers the opt-out.
 TEXT
 }
 

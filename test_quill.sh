@@ -1357,6 +1357,181 @@ SCRIPT
   chmod +x "$source/fake-bin/curl"
 }
 
+test_install_auto_mode_cleanup_allowance() {
+  local source="$TMP_ROOT/auto-source" target="$TMP_ROOT/auto-target"
+  make_install_source "$source"
+  python3 - "$source" "$target" <<'PYTEST'
+import errno, json, os, pathlib, pty, select, shutil, subprocess, sys
+source, target = map(pathlib.Path, sys.argv[1:])
+home = target / 'home'
+home.mkdir(parents=True)
+settings = home / '.claude' / 'settings.json'
+preference = target / 'packages' / 'auto-mode-cleanup-disabled'
+env = dict(os.environ, HOME=str(home), CODEX_HOME=str(target / 'codex'), PATH=str(source / 'fake-bin') + ':' + os.environ['PATH'])
+base = [str(source / 'install'), '--bin-dir', str(target / 'bin'), '--install-root', str(target / 'packages')]
+prefix = 'Quillmit worktree cleanup is allowed:'
+def run(*args, reply=None, extra=None):
+    e = dict(env, **(extra or {}))
+    if reply is None:
+        p = subprocess.run(base + list(args), input='', text=True, capture_output=True, env=e)
+        return p.returncode, p.stdout + p.stderr
+    master, slave = pty.openpty()
+    p = subprocess.Popen(base + list(args), stdin=slave, stdout=slave, stderr=slave, env=e)
+    os.close(slave)
+    output = b''
+    sent = False
+    try:
+        while True:
+            ready, _, _ = select.select([master], [], [], 10)
+            if not ready:
+                raise AssertionError('installer stalled on terminal')
+            try: chunk = os.read(master, 4096)
+            except OSError as error:
+                if error.errno == errno.EIO: break
+                raise
+            if not chunk: break
+            output += chunk
+            if b'[y/N]' in output and not sent:
+                os.write(master, b'\x04' if reply == 'EOF' else reply.encode() + b'\n'); sent = True
+        return p.wait(), output.decode()
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        os.close(master)
+def write(value):
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(json.dumps(value))
+def read(): return json.loads(settings.read_text())
+def ok(*args, **kwargs):
+    code, output = run(*args, **kwargs)
+    assert code == 0, output
+    return output
+# Ordinary unattended installation does not depend on Python; an explicit request warns and succeeds.
+no_python_bin = target / 'no-python-bin'
+no_python_bin.mkdir()
+for name in ('zsh', 'dirname', 'tr', 'cp', 'mkdir', 'chmod', 'awk', 'uname', 'mktemp', 'shasum', 'sha256sum', 'tar', 'rm', 'mv', 'cmp', 'diff', 'cat', 'grep', 'readlink'):
+    executable = shutil.which(name)
+    if executable:
+        (no_python_bin / name).symlink_to(executable)
+(no_python_bin / 'curl').symlink_to(source / 'fake-bin' / 'curl')
+no_python_env = dict(env, PATH=str(no_python_bin))
+no_python_target = target / 'no-python'
+no_python_base = [str(source / 'install'), '--bin-dir', str(no_python_target / 'bin'), '--install-root', str(no_python_target / 'packages')]
+p = subprocess.run(no_python_base, input='', text=True, capture_output=True, env=no_python_env)
+assert p.returncode == 0 and 'python3 is unavailable' not in p.stderr, p.stdout + p.stderr
+p = subprocess.run(no_python_base + ['--auto-mode-cleanup'], input='', text=True, capture_output=True, env=no_python_env)
+assert p.returncode == 0 and 'python3 is unavailable' in p.stderr, p.stdout + p.stderr
+# Flags conflict before any writes, in either order, and are documented.
+for flags in [('--auto-mode-cleanup', '--no-auto-mode-cleanup'), ('--no-auto-mode-cleanup', '--auto-mode-cleanup')]:
+    code, _ = run(*flags)
+    assert code != 0 and not target.joinpath('packages').exists()
+help_text = subprocess.check_output([str(source / 'install'), '--help'], text=True, env=env)
+assert '--auto-mode-cleanup' in help_text and '--no-auto-mode-cleanup' in help_text
+# Non-terminal installs never change settings, even for older entries.
+old = prefix + ' old wording'
+write({'other': 'sentinel-private-value', 'autoMode': {'allow': ['first', old, '$defaults', 'last']}})
+before = settings.read_bytes()
+inode = settings.stat().st_ino
+out = ok()
+assert 'sentinel-private-value' not in out
+assert settings.read_bytes() == before and settings.stat().st_ino == inode and not preference.exists()
+# A previous approval updates in place without a prompt, preserving order and mode.
+os.chmod(settings, 0o640)
+out = ok(reply='n')
+assert '[y/N]' not in out and 'sentinel-private-value' not in out
+allow = read()['autoMode']['allow']
+assert allow[0] == 'first' and allow[2:] == ['$defaults', 'last'] and allow[1].startswith(prefix) and allow[1] != old
+assert settings.stat().st_mode & 0o777 == 0o640
+before = settings.read_bytes()
+inode = settings.stat().st_ino
+out = ok(reply='n')
+assert '[y/N]' not in out and settings.read_bytes() == before and settings.stat().st_ino == inode
+# Explicit decline removes all owned entries, remembers it, and preserves other settings.
+write({'other': 7, 'autoMode': {'allow': ['first', old, '$defaults', old, 'last']}})
+ok('--no-auto-mode-cleanup')
+assert preference.exists() and read() == {'other': 7, 'autoMode': {'allow': ['first', '$defaults', 'last']}}
+out = ok(reply='y')
+assert '[y/N]' not in out and read()['autoMode']['allow'] == ['first', '$defaults', 'last']
+(source / 'VERSION').write_text('99.0.1\n')
+out = ok(reply='y')
+assert '[y/N]' not in out and preference.exists()
+# Explicit approval works unattended, adds defaults where absent, and clears the preference.
+write({'other': 7, 'autoMode': {'allow': ['first']}})
+ok('--auto-mode-cleanup')
+assert not preference.exists() and read()['autoMode']['allow'][0:2] == ['$defaults', 'first']
+assert read()['autoMode']['allow'][2].startswith(prefix)
+# Updating settings preserves unrelated JSON numbers without floating-point rounding.
+settings.write_text('{"precise": 0.1234567890123456789, "negativeZero": -0, "exponent": 1.234567890123456789e+30}')
+ok('--auto-mode-cleanup')
+numbers = settings.read_text()
+assert '0.1234567890123456789' in numbers and '-0' in numbers and '1.234567890123456789E+30' in numbers
+# Invalid or wrong-shaped settings stay byte-for-byte intact and do not clear opt-out.
+for bad in ['{sentinel-private-value', '[]', '{"autoMode": []}', '{"autoMode": {"allow": [1]}}']:
+    preference.touch(); settings.write_text(bad)
+    out = ok('--auto-mode-cleanup')
+    assert 'sentinel-private-value' not in out
+    assert settings.read_text() == bad and preference.exists()
+# Explicit decline persists even when malformed or wrongly shaped settings cannot be processed.
+for bad in ['{sentinel-private-value', '{"autoMode": []}']:
+    preference.unlink(missing_ok=True); settings.write_text(bad)
+    out = ok('--no-auto-mode-cleanup')
+    assert preference.exists() and settings.read_text() == bad
+    assert 'sentinel-private-value' not in out and 'Could not update Claude Code auto mode settings' in out
+# Duplicate keys at any level are rejected without exposing or rewriting contents.
+for bad in ['{"secret":"sentinel-private-value","secret":"second"}', '{"autoMode":{"allow":[],"allow":[]}}']:
+    settings.write_text(bad); inode = settings.stat().st_ino
+    out = ok('--auto-mode-cleanup')
+    assert settings.read_text() == bad and settings.stat().st_ino == inode and preference.exists()
+    assert 'sentinel-private-value' not in out and 'Could not update Claude Code auto mode settings' in out
+# A symlinked settings file and its target remain untouched.
+settings.unlink()
+target_settings = target / 'linked-settings.json'
+target_settings.write_text('{"sentinel-private-value": true}')
+settings.symlink_to(target_settings)
+out = ok('--auto-mode-cleanup')
+assert settings.is_symlink() and target_settings.read_text() == '{"sentinel-private-value": true}'
+assert 'sentinel-private-value' not in out and 'Could not update Claude Code auto mode settings' in out
+settings.unlink()
+# An immediately symlinked Claude directory is also left untouched.
+settings.parent.rmdir()
+linked_dir = target / 'linked-claude'
+linked_dir.mkdir()
+(linked_dir / 'settings.json').write_text('{"sentinel-private-value": true}')
+settings.parent.symlink_to(linked_dir, target_is_directory=True)
+out = ok('--auto-mode-cleanup')
+assert settings.parent.is_symlink() and (linked_dir / 'settings.json').read_text() == '{"sentinel-private-value": true}'
+assert 'sentinel-private-value' not in out and 'Could not update Claude Code auto mode settings' in out
+settings.parent.unlink(); settings.parent.mkdir()
+# A preference failure after successful settings processing is reported separately.
+preference.unlink(); preference.mkdir()
+out = ok('--auto-mode-cleanup')
+assert read()['autoMode']['allow'][1].startswith(prefix)
+assert 'Could not update Claude Code auto mode preference' in out
+assert 'existing settings were preserved' not in out
+preference.rmdir()
+# Default response remembers opt-out; preflight on a terminal does nothing.
+settings.unlink(); preference.unlink(missing_ok=True)
+out = ok(reply='', extra={'QUILLMIT_SKIP_AGENT_GUIDE': '1'})
+assert '[y/N]' not in out and not settings.exists() and not preference.exists()
+out = ok(reply='EOF')
+assert '[y/N]' in out and not preference.exists() and not settings.exists()
+out = ok(reply='')
+assert '[y/N]' in out and preference.exists() and not settings.exists()
+preference.unlink()
+out = ok(reply='y')
+assert '[y/N]' in out and read()['autoMode']['allow'][0] == '$defaults'
+current = read()['autoMode']['allow'][1]
+write({'autoMode': {'allow': ['before', current, 'middle', old, 'after']}})
+ok('--auto-mode-cleanup')
+assert read()['autoMode']['allow'] == ['$defaults', 'before', current, 'middle', 'after']
+write({'autoMode': {'allow': [current]}})
+before = settings.read_bytes(); inode = settings.stat().st_ino
+out = ok(reply='n')
+assert '[y/N]' not in out and settings.read_bytes() == before and settings.stat().st_ino == inode
+PYTEST
+}
+
 test_install_links_agent_guide_to_existing_global_instructions() {
   local source="$TMP_ROOT/guide-source" target="$TMP_ROOT/guide-target" output
   make_install_source "$source"
@@ -1873,6 +2048,7 @@ test_push_failure_leaves_local_commit
 test_push_rejects_non_commit_modes_before_generation
 test_full_rejects_non_commit_modes_regardless_of_order
 test_readme_documents_push_and_full_flags
+test_install_auto_mode_cleanup_allowance
 test_install_links_agent_guide_to_existing_global_instructions
 test_install_detects_agent_guide_links_with_trailing_whitespace
 test_install_refreshes_agent_guide_without_rewriting_existing_links

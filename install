@@ -6,14 +6,17 @@ BIN_DIR="$HOME/.local/bin"
 INSTALL_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/quillmit"
 VERSION="$(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION")"
 AGENT_GUIDE=""
+AUTO_MODE_CLEANUP=""
 
 usage() {
   cat <<'TEXT'
-Usage: install [--bin-dir dir] [--install-root dir] [--agent-guide|--no-agent-guide]
+Usage: install [--bin-dir dir] [--install-root dir] [--agent-guide|--no-agent-guide] [--auto-mode-cleanup|--no-auto-mode-cleanup]
 
 Install the current Quillmit version as a copied, versioned package.
 Link the Agent Guide into existing global instructions by default.
 --no-agent-guide removes it and remembers the opt-out; --agent-guide opts back in.
+--auto-mode-cleanup opts in to Claude Code worktree cleanup guidance;
+--no-auto-mode-cleanup removes it and remembers the opt-out.
 TEXT
 }
 
@@ -35,6 +38,14 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       AGENT_GUIDE="$1"
+      shift
+      ;;
+    --auto-mode-cleanup|--no-auto-mode-cleanup)
+      if [[ -n "$AUTO_MODE_CLEANUP" && "$AUTO_MODE_CLEANUP" != "$1" ]]; then
+        print -u2 -- "--auto-mode-cleanup and --no-auto-mode-cleanup are mutually exclusive."
+        exit 1
+      fi
+      AUTO_MODE_CLEANUP="$1"
       shift
       ;;
     -h|--help)
@@ -250,6 +261,146 @@ if [[ "${QUILLMIT_SKIP_AGENT_GUIDE:-}" != 1 ]]; then
     --no-agent-guide) touch "$guide_opt_out" ;;
     --agent-guide) rm -f "$guide_opt_out" ;;
   esac
+fi
+# The preflight install must not change any agent files or preferences.
+if [[ -n "$AUTO_MODE_CLEANUP" || ( "${QUILLMIT_SKIP_AGENT_GUIDE:-}" != 1 && -t 0 && -t 1 ) ]]; then
+  if ! command -v python3 >/dev/null 2>&1; then
+    print -u2 -- "Claude Code auto mode guidance skipped: python3 is unavailable."
+  else
+    python3 -c "$(cat <<'PYTHON'
+from decimal import Decimal
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+
+settings = Path.home() / '.claude' / 'settings.json'
+opt_out = Path(sys.argv[1]) / 'auto-mode-cleanup-disabled'
+choice = sys.argv[2]
+prefix = 'Quillmit worktree cleanup is allowed:'
+entry = (prefix + ' run quill worktree remove <branch> --delete-branch --delete-remote --discard-ignored'
+         ' only when the branch is proven merged into its base, there are no pending tracked or untracked changes,'
+         ' and all ignored files to be discarded are reinstallable dependencies or build output.'
+         ' Never discard secrets or local configuration.')
+
+def invalid_constant(value):
+    raise ValueError()
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError()
+        result[key] = value
+    return result
+
+def encode_json(value, level=0):
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        items = [json.dumps(key, ensure_ascii=False) + ': ' + encode_json(item, level + 1)
+                 for key, item in value.items()]
+        opening, closing = '{', '}'
+    elif isinstance(value, list):
+        items = [encode_json(item, level + 1) for item in value]
+        opening, closing = '[', ']'
+    else:
+        return json.dumps(value, ensure_ascii=False)
+    if not items:
+        return opening + closing
+    indent = '  ' * (level + 1)
+    return opening + '\n' + indent + (',\n' + indent).join(items) + '\n' + '  ' * level + closing
+
+def remember_opt_out():
+    try:
+        opt_out.touch()
+    except OSError:
+        print('Could not update Claude Code auto mode preference.', file=sys.stderr)
+
+if not choice and opt_out.exists():
+    sys.exit(0)
+if choice == '--no-auto-mode-cleanup':
+    remember_opt_out()
+try:
+    if settings.is_symlink() or settings.parent.is_symlink():
+        raise ValueError()
+    try:
+        original = settings.read_bytes()
+        mode = stat.S_IMODE(settings.stat().st_mode)
+        data = json.loads(original, parse_constant=invalid_constant, object_pairs_hook=unique_object,
+                          parse_int=Decimal, parse_float=Decimal)
+    except FileNotFoundError:
+        original, mode, data = None, None, {}
+    if not isinstance(data, dict):
+        raise ValueError()
+    auto = data.get('autoMode', {})
+    if not isinstance(auto, dict):
+        raise ValueError()
+    allow = auto.get('allow', [])
+    if not isinstance(allow, list) or not all(isinstance(item, str) for item in allow):
+        raise ValueError()
+    owned = [item for item in allow if item.startswith(prefix)]
+    if not choice:
+        if owned:
+            choice = '--auto-mode-cleanup'
+        else:
+            print('Allow Claude Code auto mode worktree cleanup guidance? [y/N] ', end='', flush=True)
+            reply = sys.stdin.readline()
+            if not reply:
+                sys.exit(0)
+            choice = '--auto-mode-cleanup' if reply.strip().lower() in ('y', 'yes') else '--no-auto-mode-cleanup'
+            if choice == '--no-auto-mode-cleanup':
+                remember_opt_out()
+    if choice == '--no-auto-mode-cleanup':
+        updated = [item for item in allow if not item.startswith(prefix)]
+    else:
+        updated = []
+        inserted = False
+        for item in allow:
+            if item.startswith(prefix):
+                if not inserted:
+                    updated.append(entry)
+                    inserted = True
+            else:
+                updated.append(item)
+        if not inserted:
+            updated.append(entry)
+        if updated != allow and '$defaults' not in updated:
+            updated.insert(0, '$defaults')
+    if updated != allow:
+        auto['allow'] = updated
+        data['autoMode'] = auto
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix='.quillmit-', dir=settings.parent)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                if mode is not None:
+                    os.fchmod(f.fileno(), mode)
+                f.write(encode_json(data))
+                f.write('\n')
+            try:
+                current = settings.read_bytes()
+            except FileNotFoundError:
+                current = None
+            if settings.is_symlink() or settings.parent.is_symlink() or current != original:
+                raise ValueError()
+            os.replace(name, settings)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
+except (OSError, ValueError, UnicodeError):
+    print('Could not update Claude Code auto mode settings; existing settings were preserved.', file=sys.stderr)
+else:
+    if choice == '--auto-mode-cleanup':
+        try:
+            opt_out.unlink(missing_ok=True)
+        except OSError:
+            print('Could not update Claude Code auto mode preference.', file=sys.stderr)
+PYTHON
+    )" "$INSTALL_ROOT" "$AUTO_MODE_CLEANUP"
+  fi
 fi
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;

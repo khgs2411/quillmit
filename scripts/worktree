@@ -857,8 +857,9 @@ wt_land_list_tree_obstructions() {
 
 wt_land_preview() {
   local branch="$1" base="$2" base_path="$3" tip="$4" base_head="$5" failure="$6"
-  local preview tree preview_status=0 file version
+  local preview tree preview_status=0 file version ignorecase tracked_file same_file
   local -A obstructions tracked
+  local -a base_files
   version="$(git version 2>/dev/null)" || wt_fail "$failure"
   [[ "$version" =~ '^git version ([0-9]+\.[0-9]+)([. ]|$)' ]] || wt_fail "$failure"
   autoload -Uz is-at-least
@@ -875,9 +876,23 @@ wt_land_preview() {
     wt_land_list_tree_obstructions "$base_path" "$tree" > "$TMP_DIR/land-obstructions" 2>/dev/null &&
     git -C "$base_path" ls-tree -rz --name-only "$base_head" > "$TMP_DIR/land-base-files" 2>/dev/null ||
     wt_fail "$failure"
-  while IFS= read -r -d '' file; do tracked[$file]=1; done < "$TMP_DIR/land-base-files"
+  ignorecase="$(git -C "$base_path" config --bool --default false --get core.ignorecase 2>/dev/null)" || wt_fail "$failure"
+  while IFS= read -r -d '' file; do
+    tracked[$file]=1
+    base_files+=("$file")
+  done < "$TMP_DIR/land-base-files"
   while IFS= read -r -d '' file; do
     [[ -L "$base_path/$file" || ( -e "$base_path/$file" && ! -d "$base_path/$file" ) ]] || continue
+    same_file=0
+    for tracked_file in "${base_files[@]}"; do
+      if [[ "$file" == "$tracked_file" || ( "$ignorecase" == true && "${(L)file}" == "${(L)tracked_file}" ) ]]; then
+        if [[ "$base_path/$file" -ef "$base_path/$tracked_file" ]]; then
+          same_file=1
+          break
+        fi
+      fi
+    done
+    (( same_file )) && continue
     obstructions[$file]=1
     print -u2 -r -- "In the way: $file"
   done < "$TMP_DIR/land-merge-additions"

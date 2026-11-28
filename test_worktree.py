@@ -1156,6 +1156,37 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
 
         self.assertEqual((self.repo / "foo").read_text(), "branch file\n")
 
+    def test_land_accepts_a_case_only_rename(self):
+        (self.repo / "Foo").write_text("base file\n")
+        if not (self.repo / "foo").exists():
+            self.skipTest("fixture filesystem is case-sensitive")
+        self.git("add", "Foo")
+        self.git("commit", "-qm", "Add file")
+        target = self.create_land_worktree()
+        self.git("mv", "Foo", "temporary-name", cwd=target)
+        self.git("mv", "temporary-name", "foo", cwd=target)
+        self.git("commit", "-qm", "Rename file", cwd=target)
+
+        self.run_land("feature")
+
+        self.assertEqual((self.repo / "foo").read_text(), "base file\n")
+        self.assertIn("foo", self.git("ls-tree", "--name-only", "main").splitlines())
+
+    def test_land_blocks_an_ignored_case_variant(self):
+        (self.repo / ".gitignore").write_text(".ENV\n")
+        (self.repo / ".ENV").write_text("local secret\n")
+        if not (self.repo / ".env").exists():
+            self.skipTest("fixture filesystem is case-sensitive")
+        target = self.create_land_worktree()
+        (target / ".env").write_text("branch secret\n")
+        self.git("add", "-f", ".env", cwd=target)
+        self.git("commit", "-qm", "Add secret", cwd=target)
+
+        result = self.run_land("feature", status=1)
+
+        self.assertIn("In the way: .env\n", result.stderr)
+        self.assertEqual((self.repo / ".ENV").read_text(), "local secret\n")
+
     def test_land_blocks_ignored_files_in_the_way_of_the_merge(self):
         (self.repo / ".gitignore").write_text(".env\nfolder\nnode/\n")
         target = self.create_land_worktree()

@@ -24,7 +24,7 @@ before it is handed back. This file is never weakened to make a change pass.
 | --- | --- | --- | --- |
 | Behaviour | Every suite passes: syntax, CLI, release, PR and worktree contracts, real terminal tests | `./scripts/check` | task end, and CI on macOS and Ubuntu |
 | Live AI | The live smoke tests pass | `./scripts/check --live` | before every release (`deploy` runs it) |
-| Secrets | No findings | `gitleaks dir . --redact --no-banner` | task end (local); CI not yet wired |
+| Secrets | No findings | `gitleaks dir . --redact --no-banner` | task end, and CI |
 
 The first two rows are this project's own suites. Gitleaks is the outside
 opinion. Always run it with `--redact`, so a matched value never reaches a

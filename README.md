@@ -125,7 +125,9 @@ Support commit, copy, regenerate, and quit actions from the terminal flow.
 
 By default, install links the Agent Guide into existing Claude Code and Codex
 Global Instructions Files. Use `./install --no-agent-guide` to opt out; this
-choice is remembered across reinstalls and upgrades.
+choice is remembered across reinstalls and upgrades. In a terminal, install also
+asks once whether to add the [auto mode cleanup allowance](#auto-mode-cleanup-allowance)
+to Claude Code; the default is no.
 
 Install a published version from the [releases page](https://github.com/khgs2411/quillmit/releases/latest).
 For version `0.5.0`:
@@ -196,6 +198,63 @@ Codex receives the link as plain text because it does not support imports.
 When linking or refreshing the Codex guide, install warns if a non-blank
 `AGENTS.override.md` exists, since Codex ignores `AGENTS.md` and the guide.
 It never edits the override file.
+
+### Auto mode cleanup allowance
+
+Claude Code's auto mode can block `quill worktree remove <branch> --delete-branch
+--delete-remote --discard-ignored` as a destructive action. The allowance is one
+entry in `autoMode.allow` of `~/.claude/settings.json` that tells the auto mode
+classifier when that command is acceptable: only when the branch is proven merged
+into its base, there are no pending tracked or untracked changes, and every
+ignored file to be discarded is a reinstallable dependency or build output.
+It says never to discard secrets or local configuration. It applies to Claude
+Code only. Auto mode reads this setting from the user file alone, so install
+never writes project or local settings.
+
+Install asks first, and nothing changes without consent:
+
+```text
+Update ~/.claude/settings.json so auto mode may allow quill worktree remove --delete-branch --delete-remote --discard-ignored without asking? [y/N]
+```
+
+- The prompt appears only when both stdin and stdout are terminals and no flag
+  is given. Without a terminal, install changes nothing.
+- Anything other than `y` or `yes` is a no. A no removes any Quillmit entry and
+  is remembered in `auto-mode-cleanup-disabled` under the install root, so later
+  plain installs do not ask again.
+- `./install --auto-mode-cleanup` adds the entry without asking and clears the
+  remembered no. `./install --no-auto-mode-cleanup` removes the entry and
+  remembers the no. Neither needs a terminal.
+- The two flags cannot be combined: install prints
+  `--auto-mode-cleanup and --no-auto-mode-cleanup are mutually exclusive.` and
+  exits `1`.
+- Once the entry exists, every plain install refreshes it to the current wording
+  without asking. Entries are recognized by the prefix
+  `Quillmit worktree cleanup is allowed:`; an edit to the entry's own text is
+  overwritten, and entries of yours without that prefix are never touched.
+- When `autoMode.allow` is absent or empty, install writes `"$defaults"` first so
+  Claude Code's built-in rules still apply. A non-empty list you wrote is left
+  as written, with the entry appended.
+- `~/.claude` must already exist; install never creates it. With
+  `--auto-mode-cleanup` it prints `Claude Code was not found; auto mode guidance
+  skipped.` and continues. Without a flag it skips silently.
+- The edit needs Python 3. Without it install prints `Claude Code auto mode
+  guidance skipped: python3 is unavailable.` and continues.
+- Install rewrites `settings.json` with two-space indentation, so the file is
+  re-indented. Number formats may change: `1e5` becomes `1E+5`. If the file is
+  not valid JSON, has duplicate keys, is a symlink, has an `autoMode` or
+  `allow` of the wrong type, or changes while install runs, nothing is
+  written. With an explicit flag install prints `Could not update Claude Code auto
+  mode settings; existing settings were preserved.` and continues.
+- If the remembered-no file cannot be written or cleared, install prints `Could
+  not update Claude Code auto mode preference.`
+- Any other failure prints `Claude Code auto mode guidance skipped: an unexpected
+  error occurred.` and the install still succeeds.
+- The release preflight sets `QUILLMIT_SKIP_AGENT_GUIDE=1`, which skips the
+  allowance too, even with a flag.
+
+Run `claude auto-mode config` to see the merged rules and `claude auto-mode
+critique` to review custom entries.
 
 ## Uninstall or return to an older release
 

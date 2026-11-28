@@ -16,6 +16,10 @@ _Avoid_: agent instructions, Quillmit block
 An AI agent's user-wide instructions file, such as Claude Code's `CLAUDE.md` or Codex's `AGENTS.md`.
 _Avoid_: global prompt, agent config
 
+**Auto mode cleanup allowance**:
+A Quillmit-owned entry in Claude Code's `autoMode.allow` setting that tells auto mode when a worktree removal that also deletes the branch, its remote branch and ignored files is acceptable. Installing it needs the user's consent.
+_Avoid_: cleanup permission, auto mode rule
+
 ### Worktree branches
 
 **Branch kind**:

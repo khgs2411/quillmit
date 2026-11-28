@@ -1371,7 +1371,11 @@ preference = target / 'packages' / 'auto-mode-cleanup-disabled'
 env = dict(os.environ, HOME=str(home), CODEX_HOME=str(target / 'codex'), PATH=str(source / 'fake-bin') + ':' + os.environ['PATH'])
 base = [str(source / 'install'), '--bin-dir', str(target / 'bin'), '--install-root', str(target / 'packages')]
 prefix = 'Quillmit worktree cleanup is allowed:'
-def run(*args, reply=None, extra=None):
+rules = ['Bash(quill worktree create)', 'Bash(quill worktree create *)',
+         'Bash(quill worktree remove)', 'Bash(quill worktree remove *)',
+         'Bash(quill worktree land)', 'Bash(quill worktree land *)',
+         'Bash(quill worktree sweep)', 'Bash(quill worktree sweep *)']
+def run(*args, reply=None, extra=None, on_prompt=None):
     e = dict(env, **(extra or {}))
     if reply is None:
         p = subprocess.run(base + list(args), input='', text=True, capture_output=True, env=e)
@@ -1393,6 +1397,7 @@ def run(*args, reply=None, extra=None):
             if not chunk: break
             output += chunk
             if b'[y/N]' in output and not sent:
+                if on_prompt: on_prompt()
                 os.write(master, b'\x04' if reply == 'EOF' else reply.encode() + b'\n'); sent = True
         return p.wait(), output.decode()
     finally:
@@ -1413,7 +1418,11 @@ for flags in [('--auto-mode-cleanup', '--no-auto-mode-cleanup'), ('--no-auto-mod
     code, _ = run(*flags)
     assert code != 0 and not target.joinpath('packages').exists()
 help_text = subprocess.check_output([str(source / 'install'), '--help'], text=True, env=env)
-assert '--auto-mode-cleanup' in help_text and '--no-auto-mode-cleanup' in help_text
+assert (
+    '--auto-mode-cleanup adds the auto mode entry and permission rules for\n'
+    'quill worktree create, remove, land and sweep.\n'
+    '--no-auto-mode-cleanup removes both and remembers the opt-out.'
+) in help_text
 # Missing Claude Code never prompts or changes settings or preferences.
 for flags, reply in [((), 'y'), (('--auto-mode-cleanup',), None), (('--no-auto-mode-cleanup',), None)]:
     out = ok(*flags, reply=reply)
@@ -1450,15 +1459,16 @@ out = ok(reply='n')
 assert '[y/N]' not in out and 'sentinel-private-value' not in out
 allow = read()['autoMode']['allow']
 assert allow[0] == 'first' and allow[2:] == ['$defaults', 'last'] and allow[1].startswith(prefix) and allow[1] != old
+assert 'permissions' not in read()
 assert settings.stat().st_mode & 0o777 == 0o640
 before = settings.read_bytes()
 inode = settings.stat().st_ino
 out = ok(reply='n')
 assert '[y/N]' not in out and settings.read_bytes() == before and settings.stat().st_ino == inode
 # Explicit decline removes all owned entries, remembers it, and preserves other settings.
-write({'other': 7, 'autoMode': {'allow': ['first', old, '$defaults', old, 'last']}})
+write({'other': 7, 'autoMode': {'allow': ['first', old, '$defaults', old, 'last']}, 'permissions': {'allow': ['before'] + rules + [rules[0], 'Bash(quill worktree create  *)', 'after'], 'deny': ['keep']}})
 ok('--no-auto-mode-cleanup')
-assert preference.exists() and read() == {'other': 7, 'autoMode': {'allow': ['first', '$defaults', 'last']}}
+assert preference.exists() and read() == {'other': 7, 'autoMode': {'allow': ['first', '$defaults', 'last']}, 'permissions': {'allow': ['before', 'Bash(quill worktree create  *)', 'after'], 'deny': ['keep']}}
 out = ok(reply='y')
 assert '[y/N]' not in out and read()['autoMode']['allow'] == ['first', '$defaults', 'last']
 (source / 'VERSION').write_text('99.0.1\n')
@@ -1470,6 +1480,14 @@ ok('--auto-mode-cleanup')
 allow = read()['autoMode']['allow']
 assert not preference.exists() and len(allow) == 2 and allow[0] == 'first'
 assert allow[1].startswith(prefix)
+assert read()['permissions']['allow'] == rules
+# Existing rules retain their positions; only missing exact strings are appended.
+write({'autoMode': {'allow': [allow[1]]}, 'permissions': {'allow': ['before', rules[3], 'middle', rules[0], 'after'], 'ask': ['keep']}})
+ok('--auto-mode-cleanup')
+assert read()['permissions'] == {'allow': ['before', rules[3], 'middle', rules[0], 'after'] + [r for r in rules if r not in (rules[3], rules[0])], 'ask': ['keep']}
+before = settings.read_bytes(); inode = settings.stat().st_ino
+ok(reply='n')
+assert settings.read_bytes() == before and settings.stat().st_ino == inode
 write({'autoMode': {'allow': []}})
 ok('--auto-mode-cleanup')
 assert read()['autoMode']['allow'][0] == '$defaults' and read()['autoMode']['allow'][1].startswith(prefix)
@@ -1479,10 +1497,10 @@ ok('--auto-mode-cleanup')
 numbers = settings.read_text()
 assert '0.1234567890123456789' in numbers and '-0' in numbers and '1.234567890123456789E+30' in numbers
 # Invalid or wrong-shaped settings stay byte-for-byte intact and do not clear opt-out.
-for bad in ['{sentinel-private-value', '[]', '{"autoMode": []}', '{"autoMode": {"allow": [1]}}']:
+for bad in ['{sentinel-private-value', '[]', '{"autoMode": []}', '{"autoMode": {"allow": [1]}}', '{"permissions": []}', '{"permissions": {"allow": {}}}', '{"permissions": {"allow": [1]}}']:
     preference.touch(); settings.write_text(bad)
     out = ok('--auto-mode-cleanup')
-    assert 'sentinel-private-value' not in out
+    assert 'sentinel-private-value' not in out and 'Could not update Claude Code auto mode settings; existing settings were preserved.' in out
     assert settings.read_text() == bad and preference.exists()
 # Explicit decline persists even when malformed or wrongly shaped settings cannot be processed.
 for bad in ['{sentinel-private-value', '{"autoMode": []}']:
@@ -1545,12 +1563,12 @@ assert '[y/N]' not in out and not settings.exists() and not preference.exists()
 out = ok('--auto-mode-cleanup', reply='', extra={'QUILLMIT_SKIP_AGENT_GUIDE': '1'})
 assert '[y/N]' not in out and not settings.exists() and not preference.exists()
 out = ok(reply='EOF')
-assert '[y/N]' in out and '~/.claude/settings.json' in out and 'quill worktree remove --delete-branch --delete-remote --discard-ignored' in out and 'without asking' in out and not preference.exists() and not settings.exists()
+assert '[y/N]' in out and '~/.claude/settings.json' in out and 'auto mode entry' in out and 'permission rules' in out and 'quill worktree create, remove, land and sweep' in out and not preference.exists() and not settings.exists()
 out = ok(reply='')
 assert '[y/N]' in out and preference.exists() and not settings.exists()
 preference.unlink()
 out = ok(reply='y')
-assert '[y/N]' in out and read()['autoMode']['allow'][0] == '$defaults'
+assert '[y/N]' in out and read()['autoMode']['allow'][0] == '$defaults' and read()['permissions']['allow'] == rules
 current = read()['autoMode']['allow'][1]
 write({'autoMode': {'allow': ['before', current, 'middle', old, 'after']}})
 ok('--auto-mode-cleanup')
@@ -1559,6 +1577,10 @@ write({'autoMode': {'allow': [current]}})
 before = settings.read_bytes(); inode = settings.stat().st_ino
 out = ok(reply='n')
 assert '[y/N]' not in out and settings.read_bytes() == before and settings.stat().st_ino == inode
+# A concurrent change while consent is pending is never overwritten.
+settings.unlink()
+out = ok(reply='y', on_prompt=lambda: settings.write_text('{"concurrent": true}'))
+assert settings.read_text() == '{"concurrent": true}'
 PYTEST
 }
 

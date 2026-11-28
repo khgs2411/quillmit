@@ -15,8 +15,9 @@ Usage: install [--bin-dir dir] [--install-root dir] [--agent-guide|--no-agent-gu
 Install the current Quillmit version as a copied, versioned package.
 Link the Agent Guide into existing global instructions by default.
 --no-agent-guide removes it and remembers the opt-out; --agent-guide opts back in.
---auto-mode-cleanup opts in to Claude Code worktree cleanup guidance;
---no-auto-mode-cleanup removes it and remembers the opt-out.
+--auto-mode-cleanup adds the auto mode entry and permission rules for
+quill worktree create, remove, land and sweep.
+--no-auto-mode-cleanup removes both and remembers the opt-out.
 TEXT
 }
 
@@ -286,6 +287,8 @@ choice = sys.argv[2]
 explicit_choice = choice
 warning = os.fdopen(3, 'w')
 prefix = 'Quillmit worktree cleanup is allowed:'
+rules = [f'Bash(quill worktree {command}{suffix})'
+         for command in ('create', 'remove', 'land', 'sweep') for suffix in ('', ' *')]
 entry = (prefix + ' run quill worktree remove <branch> --delete-branch --delete-remote --discard-ignored'
          ' only when the branch is proven merged into its base, there are no pending tracked or untracked changes,'
          ' and all ignored files to be discarded are reinstallable dependencies or build output.'
@@ -319,6 +322,15 @@ def encode_json(value, level=0):
     indent = '  ' * (level + 1)
     return opening + '\n' + indent + (',\n' + indent).join(items) + '\n' + '  ' * level + closing
 
+def read_allow(data, key):
+    section = data.get(key, {})
+    if not isinstance(section, dict):
+        raise ValueError()
+    allow = section.get('allow', [])
+    if not isinstance(allow, list) or not all(isinstance(item, str) for item in allow):
+        raise ValueError()
+    return section, allow
+
 def remember_opt_out():
     try:
         opt_out.touch()
@@ -341,25 +353,24 @@ try:
         original, mode, data = None, None, {}
     if not isinstance(data, dict):
         raise ValueError()
-    auto = data.get('autoMode', {})
-    if not isinstance(auto, dict):
-        raise ValueError()
-    allow = auto.get('allow', [])
-    if not isinstance(allow, list) or not all(isinstance(item, str) for item in allow):
-        raise ValueError()
+    auto, allow = read_allow(data, 'autoMode')
+    permissions, permission_allow = read_allow(data, 'permissions')
+    grant_rules = choice == '--auto-mode-cleanup'
     # This prefix is a permanent ownership contract for Quillmit entries.
     owned = [item for item in allow if item.startswith(prefix)]
     if not choice:
         if owned:
             choice = '--auto-mode-cleanup'
         else:
-            print('Update ~/.claude/settings.json so auto mode may allow quill worktree remove --delete-branch --delete-remote --discard-ignored without asking? [y/N] ', end='', flush=True)
+            print('Add the auto mode entry and permission rules for quill worktree create, remove, land and sweep to ~/.claude/settings.json? [y/N] ', end='', flush=True)
             reply = sys.stdin.readline()
             if not reply:
                 sys.exit(0)
             choice = '--auto-mode-cleanup' if reply.strip().lower() in ('y', 'yes') else '--no-auto-mode-cleanup'
             if choice == '--no-auto-mode-cleanup':
                 remember_opt_out()
+            else:
+                grant_rules = True
     if choice == '--no-auto-mode-cleanup':
         updated = [item for item in allow if not item.startswith(prefix)]
     else:
@@ -376,9 +387,19 @@ try:
             updated.append(entry)
         if not allow:
             updated.insert(0, '$defaults')
-    if updated != allow:
-        auto['allow'] = updated
-        data['autoMode'] = auto
+    if choice == '--no-auto-mode-cleanup':
+        updated_permissions = [item for item in permission_allow if item not in rules]
+    elif grant_rules:
+        updated_permissions = permission_allow + [rule for rule in rules if rule not in permission_allow]
+    else:
+        updated_permissions = permission_allow
+    if updated != allow or updated_permissions != permission_allow:
+        if updated != allow:
+            auto['allow'] = updated
+            data['autoMode'] = auto
+        if updated_permissions != permission_allow:
+            permissions['allow'] = updated_permissions
+            data['permissions'] = permissions
         fd, name = tempfile.mkstemp(prefix='.quillmit-', dir=settings.parent)
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:

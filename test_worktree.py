@@ -1257,7 +1257,7 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertFalse(target.exists())
         merged = self.git("rev-parse", "main")
         self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),
-                         "Specify the exact path of one registered linked worktree.\n")
+                         "Removal blocked: feature is not merged into main.\n")
         retry = self.run_land("feature", "--verify", "exit 7")
         self.assertEqual(retry.stdout, "Already merged: feature\nDeleted branch: feature\n")
         self.assertEqual(retry.stderr, "")
@@ -1331,6 +1331,102 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assert_branch_removed(target)
         self.assertEqual(self.git("rev-parse", "main"), tip)
         self.assertFalse((self.root / "gh-called").exists())
+
+    def test_delete_merged_branch_after_git_removes_its_worktree(self):
+        remote = self.remote()
+        for delete_remote, branch in ((False, "issue/local"), (True, "issue/remote")):
+            with self.subTest(delete_remote=delete_remote):
+                target = self.create(branch)
+                (target / "file").write_text(f"Work for {branch}\n")
+                self.git("commit", "-qam", "Branch work", cwd=target)
+                tip = self.git("rev-parse", branch)
+                self.git("push", "-qu", "origin", branch, cwd=target)
+                self.git("merge", "--ff-only", branch)
+                self.git("worktree", "remove", str(target))
+
+                flags = ["--delete-branch"]
+                expected = f"Deleted branch: {branch}\n"
+                if delete_remote:
+                    flags.append("--delete-remote")
+                    expected += f"Deleted remote branch: origin/{branch}\n"
+                result = subprocess.run([str(self.package / "quill"), "worktree", "remove", branch, *flags],
+                                        cwd=self.repo, env=self.env, capture_output=True, timeout=20)
+
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, expected.encode(), b""))
+                self.assert_branch_removed(target, branch)
+                self.assertEqual(self.git("rev-parse", "main"), tip)
+                self.assertEqual(self.git("for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}", cwd=remote),
+                                 "" if delete_remote else tip)
+
+    def test_delete_unmerged_branch_without_a_worktree_is_blocked(self):
+        self.remote()
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("worktree", "remove", str(target))
+        self.fake_merged_prs(self.git("rev-parse", "main"))
+
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),
+                         "Removal blocked: feature is not merged into main.\n")
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+
+    def test_delete_branch_without_a_worktree_requires_a_recorded_base(self):
+        self.git("branch", "feature")
+        tip = self.git("rev-parse", "feature")
+
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),
+                         "Removal blocked: no base recorded for feature.\n")
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+
+    def test_delete_branch_with_no_commits_after_git_removes_its_worktree(self):
+        target = self.create()
+        self.git("worktree", "remove", str(target))
+        (self.repo / ".git/info/exclude").write_text("*.cache\n")
+        ignored = self.repo / "private.cache"
+        ignored.touch()
+
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", "--discard-ignored"),
+                         "Deleted branch: feature (no commits)\n")
+        self.assert_branch_removed(target)
+        self.assertTrue(ignored.exists())
+
+    def test_delete_branch_without_a_worktree_rejects_a_name_with_only_a_tag(self):
+        self.git("tag", "feature")
+
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),
+                         "Specify the exact path of one registered linked worktree.\n")
+
+    def test_delete_branch_keeps_ambiguous_worktree_matches(self):
+        first = self.create("issue/shared")
+        second = self.create("feature/shared")
+        self.git("branch", "shared")
+        tip = self.git("rev-parse", "shared")
+
+        self.assertEqual(self.run_quill("remove", "shared", "--delete-branch", ok=False),
+                         "Specify the exact path of one registered linked worktree.\n")
+        self.assertTrue(first.exists())
+        self.assertTrue(second.exists())
+        self.assertEqual(self.git("rev-parse", "shared"), tip)
+
+    def test_plain_remove_of_an_unregistered_branch_keeps_exact_error_and_status(self):
+        target = self.create()
+        self.git("worktree", "remove", str(target))
+        tip = self.git("rev-parse", "feature")
+
+        result = subprocess.run([str(self.package / "quill"), "worktree", "remove", "feature"],
+                                cwd=self.repo, env=self.env, capture_output=True, timeout=20)
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, b"", b"Specify the exact path of one registered linked worktree.\n"))
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+
+    def test_delete_branch_still_blocks_a_registered_worktree_with_a_missing_directory(self):
+        target = self.create()
+        tip = self.git("rev-parse", "feature")
+        shutil.rmtree(target)
+
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),
+                         "Removal requires an available worktree attached to a local branch. Detached worktrees are not removed.\n")
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
 
     def test_delete_branch_merged_into_fetched_base(self):
         remote = self.remote()

@@ -735,14 +735,19 @@ wt_remove() {
           wt_removal_keep 'the worktree is locked' 'Removal blocked: the worktree is locked.'
       fi
     done
-    [[ "$match" -eq 1 ]] || wt_removal_keep 'the worktree match is ambiguous' 'Specify the exact path of one registered linked worktree.'
-    [[ -d "$target" && -n "$branch" ]] ||
-      wt_removal_keep 'the worktree is unavailable or detached' \
-        'Removal requires an available worktree attached to a local branch. Detached worktrees are not removed.'
-    head="$(wt_removal_head "$target")" || exit $?
-    wt_removal_branch_matches "$target" "$branch" ||
-      wt_removal_keep 'the worktree branch changed' 'The worktree branch changed. Retry after checking its state.'
-    wt_clean "$target"
+    if [[ "$match" -eq 0 && "$WT_ACTION" == remove && "$WT_DELETE_BRANCH" -eq 1 && -n "$WT_INPUT" ]] &&
+      head="$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$input" 2>/dev/null)"; then
+      branch="$input"
+    else
+      [[ "$match" -eq 1 ]] || wt_removal_keep 'the worktree match is ambiguous' 'Specify the exact path of one registered linked worktree.'
+      [[ -d "$target" && -n "$branch" ]] ||
+        wt_removal_keep 'the worktree is unavailable or detached' \
+          'Removal requires an available worktree attached to a local branch. Detached worktrees are not removed.'
+      head="$(wt_removal_head "$target")" || exit $?
+      wt_removal_branch_matches "$target" "$branch" ||
+        wt_removal_keep 'the worktree branch changed' 'The worktree branch changed. Retry after checking its state.'
+      wt_clean "$target"
+    fi
   fi
   if [[ "$WT_DELETE_BRANCH" -eq 1 ]]; then
     if [[ -n "$proven_base" ]]; then

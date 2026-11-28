@@ -97,14 +97,38 @@ and that the merged check matches ADR 0004.
   - Adds a step that runs `gitleaks dir . --redact --no-banner` on both OS
     runners.
   - The Secrets row's "Runs at" becomes "task end, and CI".
-  - Verified on the PR's CI run: a planted fake secret on a scratch branch
-    fails the step, and the clean branch passes it.
+  - Verified locally: the exact CI command fails on a planted fake secret and
+    passes on the clean tree. CI only runs on pushes to `master`, so the CI
+    proof is the push in the release below.
 
-### Checkpoint: complete
+### Checkpoint: complete, shipped the quillmit way
 
-- All tickets closed, and `./scripts/check` passes on the merged branch.
-- The effort review on Opus over the whole branch.
-- A changelog entry and a version bump proposal (0.8.0), then the PR.
+quillmit has no PRs and no merge commits. `master` is linear, with one commit
+per feature, and it releases through `./deploy`, as set out in
+[docs/releasing.md](../../releasing.md). This effort follows that, not the
+tenet effort-close route:
+
+1. **Each ticket lands as one commit.** Every worker branch is squashed onto
+   `feature/scripted-worktree-ops` with a message from the checkout's
+   `./quill`, so the working branch is linear, one commit per ticket.
+2. **Close.**
+   - All tickets are closed, and `./scripts/check` passes on the working
+     branch.
+   - The effort review runs on Opus over the whole branch against `master`.
+   - The working branch is rebased onto `origin/master`, if `master` has
+     moved, and fast-forwarded into `master`.
+3. **Release.** From the main checkout on `master`, run `./deploy --minor`,
+   which releases 0.8.0. It:
+   - runs `./scripts/check --live`
+   - commits the version
+   - pushes `master` and waits for `test.yml`
+   - tags and publishes `v0.8.0`
+   - installs it locally, which refreshes the Agent Guide
+4. **After.**
+   - Confirm `quill --version` prints 0.8.0, and
+     `quill worktree sweep --dry-run` runs.
+   - Remove the effort's worktree and branch.
+   - Then open the tenet follow-up that reshapes khgs2411/tenet#244.
 
 ## Risks and mitigations
 

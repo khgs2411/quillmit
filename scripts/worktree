@@ -853,20 +853,77 @@ wt_land_abort() {
   wt_fail "$failure"
 }
 
+wt_land_list_tree_obstructions() {
+  local base_path="$1" tree="$2" index="$TMP_DIR/land-tree-index"
+  GIT_INDEX_FILE="$index" git -C "$base_path" read-tree "$tree" &&
+    GIT_INDEX_FILE="$index" git -C "$base_path" ls-files --killed -z
+}
+
+wt_land_preview() {
+  local branch="$1" base="$2" base_path="$3" tip="$4" base_head="$5" failure="$6"
+  local preview tree preview_status=0 file version ignorecase tracked_file same_file
+  local -A obstructions tracked
+  local -a base_files
+  version="$(git version 2>/dev/null)" || wt_fail "$failure"
+  [[ "$version" =~ '^git version ([0-9]+\.[0-9]+)([. ]|$)' ]] || wt_fail "$failure"
+  autoload -Uz is-at-least
+  is-at-least 2.38 "$match[1]" ||
+    wt_fail "Land blocked: Git could not preview the merge of $branch into $base. Git 2.38 or later is required."
+  preview="$(git -C "$base_path" merge-tree --write-tree --no-messages "$base_head" "$tip" 2>/dev/null)" ||
+    preview_status=$?
+  (( preview_status <= 1 )) || wt_fail "$failure"
+  # A conflicted preview includes index entries after the result tree ID.
+  tree="${preview%%$'\n'*}"
+  git -C "$base_path" diff -z --name-only --no-renames "$base_head" "$tree" -- > "$TMP_DIR/land-merge-changes" 2>/dev/null &&
+    git -C "$base_path" diff -z --name-only --no-renames --diff-filter=A "$base_head" "$tree" -- \
+    > "$TMP_DIR/land-merge-additions" 2>/dev/null &&
+    wt_land_list_tree_obstructions "$base_path" "$tree" > "$TMP_DIR/land-obstructions" 2>/dev/null &&
+    git -C "$base_path" ls-tree -rz --name-only "$base_head" > "$TMP_DIR/land-base-files" 2>/dev/null ||
+    wt_fail "$failure"
+  ignorecase="$(git -C "$base_path" config --bool --default false --get core.ignorecase 2>/dev/null)" || wt_fail "$failure"
+  while IFS= read -r -d '' file; do
+    tracked[$file]=1
+    base_files+=("$file")
+  done < "$TMP_DIR/land-base-files"
+  while IFS= read -r -d '' file; do
+    [[ -L "$base_path/$file" || ( -e "$base_path/$file" && ! -d "$base_path/$file" ) ]] || continue
+    same_file=0
+    for tracked_file in "${base_files[@]}"; do
+      if [[ "$file" == "$tracked_file" || ( "$ignorecase" == true && "${(L)file}" == "${(L)tracked_file}" ) ]]; then
+        if [[ "$base_path/$file" -ef "$base_path/$tracked_file" ]]; then
+          same_file=1
+          break
+        fi
+      fi
+    done
+    (( same_file )) && continue
+    obstructions[$file]=1
+    print -u2 -r -- "In the way: $file"
+  done < "$TMP_DIR/land-merge-additions"
+  while IFS= read -r -d '' file; do
+    [[ -n "${obstructions[$file]:-}" || -n "${tracked[$file]:-}" ]] && continue
+    obstructions[$file]=1
+    print -u2 -r -- "In the way: $file"
+  done < "$TMP_DIR/land-obstructions"
+  [[ ${#obstructions} -eq 0 ]] ||
+    wt_fail "Land blocked: merging $branch would overwrite ignored files in $base's worktree."
+}
+
 wt_land_save_reset_obstructions() {
-  local base_path="$1" base_head="$2" file recovery='' rollback_index="$TMP_DIR/land-rollback-index"
+  local base_path="$1" base_head="$2" file recovery=''
   local failure='Land blocked: could not preserve untracked files before restoring the base. Check the worktree.'
+  shift 2
+  local -A additions=("$@")
   local -A untracked
   # Git's hard reset can overwrite untracked files that obstruct the old tree.
-  GIT_INDEX_FILE="$rollback_index" git -C "$base_path" read-tree "$base_head" 2>/dev/null &&
-    GIT_INDEX_FILE="$rollback_index" git -C "$base_path" ls-files --killed -z > "$TMP_DIR/land-obstructions" 2>/dev/null &&
+  wt_land_list_tree_obstructions "$base_path" "$base_head" > "$TMP_DIR/land-obstructions" 2>/dev/null &&
     git -C "$base_path" diff --cached --name-only --diff-filter=D --no-renames -z "$base_head" -- >> "$TMP_DIR/land-obstructions" 2>/dev/null ||
     wt_fail "$failure"
   [[ -s "$TMP_DIR/land-obstructions" ]] || return 0
   git -C "$base_path" ls-files --others -z > "$TMP_DIR/land-before-reset" 2>/dev/null || wt_fail "$failure"
   while IFS= read -r -d '' file; do untracked[$file]=1; done < "$TMP_DIR/land-before-reset"
   while IFS= read -r -d '' file; do
-    [[ -n "${untracked[$file]:-}" ]] || continue
+    [[ -n "${untracked[$file]:-}" && -z "${additions[$file]:-}" ]] || continue
     if [[ -z "$recovery" ]]; then
       recovery="$(mktemp -d "$base_path/quill-verify-untracked.XXXXXX" 2>/dev/null)" || wt_fail "$failure"
     fi
@@ -878,49 +935,110 @@ wt_land_save_reset_obstructions() {
   if [[ -n "$recovery" ]]; then recovery_exclude=(--exclude="/${recovery:t}/"); fi
 }
 
+wt_land_at_base_head() {
+  local base_path="$1" base="$2" base_head="$3"
+  [[ "$(git -C "$base_path" symbolic-ref --quiet HEAD 2>/dev/null)" == "refs/heads/$base" &&
+     "$(git -C "$base_path" rev-parse --verify HEAD 2>/dev/null)" == "$base_head" ]]
+}
+
 wt_land_check_verify_state() {
   local base_path="$1" base="$2" base_head="$3" tip="$4"
-  [[ "$(git -C "$base_path" symbolic-ref --quiet HEAD 2>/dev/null)" == "refs/heads/$base" &&
-     "$(git -C "$base_path" rev-parse --verify HEAD 2>/dev/null)" == "$base_head" &&
-     "$(git -C "$base_path" rev-parse --verify -q MERGE_HEAD 2>/dev/null)" == "$tip" ]] ||
+  wt_land_at_base_head "$base_path" "$base" "$base_head" &&
+    [[ "$(git -C "$base_path" rev-parse --verify -q MERGE_HEAD 2>/dev/null)" == "$tip" ]] ||
     wt_fail 'Land blocked: the base worktree changed during verification. Check its state.'
 }
 
+wt_land_clear_merge_additions() {
+  local base_path="$1" file
+  shift
+  local -A additions=("$@")
+  [[ ${#additions} -gt 0 ]] || return 0
+  # Include ignored files and match exact paths without traversing symlinks.
+  git -C "$base_path" ls-files --others -z > "$TMP_DIR/land-untracked" 2>/dev/null || return 1
+  while IFS= read -r -d '' file; do
+    [[ -n "${additions[$file]:-}" ]] || continue
+    rm -f -- "$base_path/$file" 2>/dev/null || return 1
+  done < "$TMP_DIR/land-untracked"
+}
+
 wt_land_rollback() {
-  local base_path="$1" base_head="$2" file
+  local base_path="$1" base_head="$2" partial_merge="${3:-0}" file
+  local failure='Land blocked: could not restore the base after verification. Check its state.'
   local -a recovery_exclude=()
-  wt_land_save_reset_obstructions "$base_path" "$base_head"
+  local -A additions
+  if (( partial_merge )); then
+    while IFS= read -r -d '' file; do additions[$file]=1; done < "$TMP_DIR/land-merge-additions"
+  fi
+  wt_land_save_reset_obstructions "$base_path" "$base_head" "${(@kv)additions}"
   git -C "$base_path" reset --hard --no-recurse-submodules "$base_head" >/dev/null 2>&1 ||
-    wt_fail 'Land blocked: could not restore the base after verification. Check its state.'
+    wt_fail "$failure"
+  if (( partial_merge )); then wt_land_clear_merge_additions "$base_path" "${(@kv)additions}" || wt_fail "$failure"; fi
   git -C "$base_path" ls-files --others --exclude-standard "${recovery_exclude[@]}" -z > "$TMP_DIR/land-untracked" 2>/dev/null ||
     wt_fail 'Land blocked: could not list untracked files after verification. Check the worktree.'
   while IFS= read -r -d '' file; do print -r -- "Left untracked: $file"; done < "$TMP_DIR/land-untracked"
 }
 
+wt_land_index_unlocked() {
+  local index
+  index="$(git -C "$1" rev-parse --path-format=absolute --git-path index 2>/dev/null)" || return 1
+  [[ -n "$index" && ! -e "$index.lock" && ! -L "$index.lock" ]]
+}
+
+wt_land_base_clean() {
+  local base_path="$1" base="$2" base_head="$3" changes
+  changes="$(wt_worktree_changes "$base_path" 2>/dev/null)" &&
+    [[ -z "$changes" ]] && ! wt_operation_in_progress "$base_path" &&
+    wt_land_index_unlocked "$base_path" && wt_land_at_base_head "$base_path" "$base" "$base_head"
+}
+
+wt_land_rollback_partial_merge() {
+  local base_path="$1" base="$2" base_head="$3" rechecked="$4" file changed_path
+  local -A changed
+  (( rechecked )) && wt_land_at_base_head "$base_path" "$base" "$base_head" &&
+    wt_land_index_unlocked "$base_path" || return 1
+  git -C "$base_path" diff --cached --name-only --no-renames --ignore-submodules=none -z "$base_head" -- > "$TMP_DIR/land-index-changes" 2>/dev/null &&
+    git -C "$base_path" diff --name-only --no-renames --ignore-submodules=none -z -- >> "$TMP_DIR/land-index-changes" 2>/dev/null || return 1
+  while IFS= read -r -d '' file; do changed[$file]=1; done < "$TMP_DIR/land-merge-changes"
+  while IFS= read -r -d '' changed_path; do
+    [[ -n "${changed[$changed_path]:-}" ]] || return 1
+  done < "$TMP_DIR/land-index-changes"
+  (wt_land_rollback "$base_path" "$base_head" 1) || true
+}
+
 wt_land_interrupt() {
-  local exit_code="$1" base_path="$2" base="$3" base_head="$4" tip="$5"
+  local exit_code="$1" base_path="$2" base="$3" base_head="$4" tip="$5" rechecked="$6" failure="$7"
   trap '' INT TERM HUP
   stop_supervised_command
-  if wt_land_merge_open "$base_path"; then
+  if (( ! rechecked )); then
+    print -u2 -r -- "$failure"
+  elif wt_land_merge_open "$base_path"; then
     # Keep the signal exit status even when the worktree cannot be restored safely.
     (wt_land_check_verify_state "$base_path" "$base" "$base_head" "$tip"
      wt_land_rollback "$base_path" "$base_head") || true
+  else
+    wt_land_rollback_partial_merge "$base_path" "$base" "$base_head" "$rechecked" || print -u2 -r -- "$failure"
   fi
   cleanup
   exit "$exit_code"
 }
 
 wt_land_merge() {
-  local branch="$1" base="$2" base_path="$3" tip="$4" base_head="$5" short verify_status=0
-  trap 'wt_land_interrupt 130 "$base_path" "$base" "$base_head" "$tip"' INT
-  trap 'wt_land_interrupt 143 "$base_path" "$base" "$base_head" "$tip"' TERM
-  trap 'wt_land_interrupt 129 "$base_path" "$base" "$base_head" "$tip"' HUP
+  local branch="$1" base="$2" base_path="$3" tip="$4" base_head="$5" short verify_status=0 land_rechecked=0
+  local failure="Land blocked: Git could not merge $branch into $base. Check the base worktree."
+  wt_land_preview "$branch" "$base" "$base_path" "$tip" "$base_head" "$failure"
+  trap 'wt_land_interrupt 130 "$base_path" "$base" "$base_head" "$tip" "$land_rechecked" "$failure"' INT
+  trap 'wt_land_interrupt 143 "$base_path" "$base" "$base_head" "$tip" "$land_rechecked" "$failure"' TERM
+  trap 'wt_land_interrupt 129 "$base_path" "$base" "$base_head" "$tip" "$land_rechecked" "$failure"' HUP
+  wt_land_base_clean "$base_path" "$base" "$base_head" ||
+    wt_fail "Land blocked: $base's worktree has pending changes."
+  land_rechecked=1
   if ! git -C "$base_path" merge --no-ff --no-commit --no-overwrite-ignore -- "$tip" >/dev/null 2>&1; then
     if wt_land_merge_open "$base_path"; then
       wt_land_abort "$base_path" "$base" "Land blocked: $branch conflicts with $base."
     fi
+    wt_land_rollback_partial_merge "$base_path" "$base" "$base_head" "$land_rechecked" || true
     install_cleanup_signal_traps
-    wt_fail "Land blocked: Git could not merge $branch into $base. Check the base worktree."
+    wt_fail "$failure"
   fi
   if [[ -n "$WT_VERIFY" ]]; then
     setopt localoptions nobgnice
@@ -953,8 +1071,7 @@ wt_land() {
     wt_fail "Land blocked: $base is not checked out in any worktree."
   base_path="$REPLY"
   wt_land_check_worktree "$base" "$base_path"
-  if ! changes="$(wt_worktree_changes "$base_path" 2>/dev/null)" ||
-     [[ -n "$changes" ]] || wt_operation_in_progress "$base_path"; then
+  if ! wt_land_base_clean "$base_path" "$base" "$base_head"; then
     wt_fail "Land blocked: $base's worktree has pending changes."
   fi
   if wt_registered_worktree "$branch"; then

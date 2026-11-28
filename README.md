@@ -36,6 +36,7 @@ The project is Quillmit. The executable is `quill`.
 | Show registered worktrees and their status | `quill worktree list` |
 | Remove a safe worktree and keep its branch | `quill worktree remove [branch-or-path]` |
 | Merge a reviewed worktree and retire its branch | `quill worktree land <branch> --verify './scripts/check'` |
+| Retire merged branches with a recorded base | `quill worktree sweep` |
 
 `quill -f` commits and pushes without an approval prompt. Review your changes
 before running it. PR creation and AI-named worktree creation show an approval
@@ -505,7 +506,8 @@ quill --verbose
 
 ## Worktrees
 
-Describe the task to create a linked worktree:
+Run `quill worktree --help` for command syntax and examples. Describe the
+task to create a linked worktree:
 
 ```sh
 quill worktree create "fix retries when PR creation fails"
@@ -727,16 +729,16 @@ applicable removal note above.
 
 Land runs the removal checks and retires the branch by default. A branch
 without a worktree produces `Deleted branch: <branch>` with no worktree lines.
-`--keep` skips cleanup. `--discard-ignored` lists and discards
-ignored paths in the branch worktree during cleanup. If cleanup is blocked,
-the merge stays committed. Fix the block and re-run land with the same base
-to finish cleanup without making another merge commit or running verify
-again, including when Git already removed the worktree.
+`--discard-ignored` lists and discards ignored paths in the branch worktree
+during retirement. If retirement is blocked, the merge stays committed. Fix
+the block and re-run land with the same base to finish retirement without
+making another merge commit or running verify again, including when Git
+already removed the worktree.
 
 Pass `--delete-remote` to also delete the branch's proven merged remote
 counterpart through the removal checks. A successful remote deletion prints
 `Deleted remote branch: <remote>/<branch>`, including when the branch has no
-worktree. `--keep` skips both local and remote cleanup. Land never pushes the base.
+worktree. `--keep` skips both local and remote retirement. Land never pushes the base.
 
 Land exits 0 on success and 1 when blocked or when a step fails. If interrupted,
 it exits 130 for INT, 143 for TERM, or 129 for HUP. It prints one

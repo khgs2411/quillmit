@@ -14,14 +14,11 @@ Usage:
   quill [--prepare|--commit|--copy|--quit|--add|--push|--full|--verbose] [repo]
   quill pr [--remote name] [--base branch] [--no-preview] [--no-assignment] [--closes n[,n...]] [--prompt text] [--prepare] [provider options] [repo]
   quill pr --create-from file [--no-assignment] [repo]
-  quill worktree create [intent] [--kind K | --prefix P] [--topic TOPIC] [--branch name] [--from ref] [--remote name] [--no-preview] [--repo path]
-  quill worktree list [--repo path]
-  quill worktree remove [name|path] [--delete-branch [--delete-remote]] [--discard-ignored] [--repo path]
-  quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote] [--repo path]
-  quill worktree sweep [--dry-run] [--delete-remote] [--discard-ignored] [--repo path]
   quill [--model name|default] [--reasoning effort] [--fast true|false] [provider options] [--config file]
   quill --which [provider options] [--config file]
   quill --help | --version
+
+See quill worktree --help for linked worktree commands.
 
 Commit message examples:
   quill                         Generate, prepare, and choose an action.
@@ -34,7 +31,7 @@ Commit message examples:
   quill --quit                  Generate and print without preparing or committing.
   quill --claude /path/to/repo   Use Claude for one run; --gemini also works.
 
-Pull request and worktree examples:
+Pull request examples:
   quill pr                      Select a target and review the PR before creation.
   quill pr --no-assignment       Create a PR without assigning it to your GitHub account.
   quill pr --remote origin --base main --no-preview
@@ -43,215 +40,6 @@ Pull request and worktree examples:
                                 Write QUILL_PR_EDITMSG; read/edit the printed path.
   quill pr --create-from /path/to/QUILL_PR_EDITMSG
                                 Approve the reviewed draft exactly as written.
-  quill worktree create "fix retries"
-                                Propose a kind and topic and preview the worktree.
-  quill worktree create --kind issue --topic retries --from HEAD
-                                Create issue/retries without AI or a preview.
-  quill worktree list           Show linked worktrees.
-  quill worktree remove name    Safely remove a linked worktree, keeping its branch.
-  quill worktree land feature/retries --verify './scripts/check'
-                                Merge locally, verify, and remove the worktree and branch.
-
-Worktree naming:
-  --kind accepts feature, issue, change-request or release.
-  --prefix supplies a custom Git branch prefix, such as release/0.8.0.
-  Use --topic with either --kind or --prefix. Topics accept lowercase letters
-  and digits with single hyphens between words.
-  --branch supplies the full name and excludes --kind, --prefix and --topic.
-  With intent and no --topic or --branch, AI supplies the missing parts.
-  Creation errors exit 1. New naming and recording diagnostics on stderr:
-    Creation blocked: <flag> requires a value. Pass a value after <flag>.
-    Creation blocked: --branch cannot be combined with --kind, --prefix or --topic. Choose one naming method.
-    Creation blocked: --kind cannot be combined with --prefix. Choose one.
-    Creation blocked: unknown --kind. Choose feature, issue, change-request, release.
-    Creation blocked: --topic requires a branch kind or prefix. Pass --kind or --prefix.
-    Creation blocked: --topic must be a kebab-case slug. Use lowercase letters, digits and single hyphens between words.
-    Creation blocked: invalid branch name. Supply a valid Git branch name.
-    Creation blocked: the provider did not return a supported branch kind. Retry or supply --branch.
-    Creation blocked: the provider did not return a kebab-case topic. Retry or supply --branch.
-    Creation blocked: could not write the base record. Kept worktree <path> on branch <branch>. Check the repository Git config.
-    Worktree command blocked: --kind, --prefix and --topic apply only to create. Use quill worktree create.
-
-Worktree base:
-  Create records the remote default branch, the local branch named by --from,
-  or the current branch for --from HEAD. It stores the base and exact starting
-  commit in branch.<branch>.quill-base and branch.<branch>.quill-start.
-  On success, create exits 0 and prints one of these lines to stdout:
-    Base: <base>
-    No base recorded: <ref> is not a branch.
-  The second line applies to a commit, detached HEAD or other non-branch ref.
-
-Worktree removal:
-  --delete-branch deletes the local branch after removing the worktree if the
-  branch is merged into its recorded base or has no commits of its own.
-  It skips the feature branch's upstream and unpushed-commit checks.
-  When PR proof is needed and gh is missing or there is no GitHub remote,
-  remove, land and sweep use ancestry alone and print the applicable note
-  once per command. A gh pr list failure on a GitHub remote exits 1.
-  --delete-remote requires --delete-branch. It also deletes a proven merged
-  remote branch, if present. It uses the branch remote, origin or the sole
-  remote. --discard-ignored lists each ignored path before deleting it.
-  All other removal checks apply. Removal exits 0 on success and 1 when blocked
-  or when a step fails. Progress and notes on stdout:
-    Note: gh not found; squash merges are not detected.
-    Note: no GitHub remote; squash merges are not detected.
-    Discarding ignored: <path>
-    Removed worktree: <path>
-    Preserved local branch: <branch>
-    Deleted branch: <branch>
-    Deleted branch: <branch> (no commits)
-    Deleted remote branch: <remote>/<branch>
-    Main worktree: <path>
-  Additional diagnostics on stderr:
-    Worktree command blocked: <flag> applies only to remove. Use quill worktree remove.
-    Worktree command blocked: <flag> applies only to remove, land, and sweep. Use the corresponding worktree command.
-    Removal blocked: no base recorded for <branch>.
-    Removal blocked: base <base> not found.
-    Removal blocked: <branch> is not merged into <base>.
-    Removal blocked: the remote base could not be verified. Check the remote.
-    Removal blocked: commit ancestry could not be verified. Check the repository history.
-    Removal blocked: Git could not list remotes. Check the repository Git config.
-    Removal blocked: gh pr list exited <status>. Verify GitHub CLI access.
-    Removal blocked: --delete-remote requires --delete-branch. Pass both flags.
-    Removal blocked: no unambiguous remote for branch deletion. Configure a branch remote.
-    Removal blocked: the remote push destination could not be verified. Check the remote.
-    Removal blocked: the remote branch could not be verified.
-    Removal blocked: <remote>/<branch> is not merged into <base>.
-    Removal blocked: the worktree status could not be verified. Check the worktree.
-    Removal blocked: ignored files could not be discarded. Preserve or remove them explicitly.
-    Removal blocked: Git could not remove the worktree. Check its state.
-    Removal blocked: the branch changed before deletion. Check its state.
-    Removal blocked: Git could not delete the local branch. Check its state.
-    Removal blocked: Git could not delete <remote>/<branch>. Check the remote branch.
-
-Worktree landing:
-  Land accepts any local branch and merges into the base's checked-out worktree. --into
-  overrides quill-base or the legacy drive-base. --verify runs one quoted
-  zsh command in the base worktree before committing. The command must not
-  commit, switch branches, or change the pending merge. If it does, land stops
-  without restoring the worktree. A conflict aborts the merge. A failed verify or an interrupt
-  while the merge is open restores the base's HEAD, index and tracked files
-  when the original commit, branch and merge state are still in place. Land keeps
-  untracked files. If an untracked file obstructs restoration,
-  it is moved to a quill-verify-untracked.* directory in the base worktree.
-  Land needs no AI, fzf or terminal.
-  Land uses the removal checks to retire the branch unless you pass --keep.
-  Without a branch worktree, cleanup prints Deleted branch: <branch> with
-  no worktree lines.
-  Use --discard-ignored to list and discard ignored files during cleanup.
-  Use --delete-remote to also delete a proven merged remote branch through
-  removal. --keep skips both local and remote cleanup. Land never pushes the base.
-  If cleanup is blocked, the merge stays committed. Fix the block and re-run
-  land with the same base to finish cleanup, including when Git already
-  removed the worktree.
-  Land exits 0 on success and 1 when blocked or when a step fails. Interrupts
-  exit 130 for INT, 143 for TERM, and 129 for HUP. On stdout:
-    Merged: <branch> into <base> (<short-commit>)
-    Already merged: <branch>
-    Left untracked: <path>
-  Land accepts an exact-tip merged PR. For a branch without quill-start,
-  it also accepts a merge in the base's history whose second parent is the
-  branch tip. With no start, an ancestral tip without either proof blocks.
-  If gh is missing or there is no GitHub remote when checking PRs, land prints
-  the applicable removal note above.
-  Verify command output goes to stdout.
-  Cleanup produces the removal output above. Landing diagnostics on stderr:
-    Use quill worktree create, list, remove, land, or sweep.
-    Worktree command blocked: <flag> applies only to land. Use quill worktree land.
-    Land blocked: <flag> requires a value. Pass a value after <flag>.
-    Land blocked: creation flags cannot be used with land. Use quill worktree create.
-    Land blocked: a branch is required. Pass a local branch name.
-    Land blocked: no base recorded for <branch>. Pass --into <branch>.
-    Land blocked: base <base> not found. Pass --into <branch>.
-    Land blocked: <name> is not checked out in any worktree.
-    Land blocked: <base>'s worktree has pending changes.
-    Land blocked: <branch> has uncommitted changes.
-    Land blocked: branch <branch> not found. Pass a local branch name.
-    Land blocked: <branch> has no commits.
-    Land blocked: <branch> is not proven merged into <base>.
-    Land blocked: gh pr list exited <status>. Verify GitHub CLI access.
-    Land blocked: Git could not list remotes. Check the repository Git config.
-    Land blocked: commit ancestry could not be verified. Check the repository history.
-    Land blocked: merge parents could not be verified. Check the repository history.
-    Land blocked: <branch> conflicts with <base>.
-    Land blocked: Git could not merge <branch> into <base>. Check the base worktree.
-    Land blocked: verify failed (exit <status>).
-    Land blocked: the base worktree changed during verification. Check its state.
-    Land blocked: could not preserve untracked files before restoring the base. Check the worktree.
-    Land blocked: could not restore the base after verification. Check its state.
-    Land blocked: could not list untracked files after verification. Check the worktree.
-    Land blocked: could not commit the merge into <base>. Check Git's commit settings.
-    Land blocked: could not abort the merge in <base>'s worktree. Check its state.
-
-Worktree sweep:
-  Sweep retires local branches with a recorded base, including legacy drive-base
-  records. It fetches once from origin or an available sole remote when there are
-  candidates. It checks the local base and its matching fetched ref for ancestry or requires a
-  merged PR for the exact tip. With no recorded start, only the PR can prove the
-  merge. A branch still at its recorded start is kept.
-  --dry-run uses temporary fetched refs and objects to preview eligible branches
-  without changing the repository, worktrees or remote. --discard-ignored lists
-  and discards ignored paths when applying the sweep. --delete-remote also
-  deletes a proven merged remote counterpart. With both flags, the remote
-  deletion preview precedes would sweep when the remote branch would be
-  deleted. A branch with no worktree is
-  retired through the same checks. No AI, fzf or terminal is required.
-  When several remotes are configured and none is origin, sweep skips the fetch.
-  If a GitHub remote is configured, sweep can still use gh for PR proof.
-  Sweep exits 0 even when it keeps branches. A Git or gh failure exits 1 and
-  stops further retirement. If the post-push recheck fails after a remote branch
-  was deleted, sweep exits 1 and preserves the local branch and worktree for retry.
-  When no branch is swept or would be swept in a dry run, Nothing to sweep.
-  follows any kept lines.
-  On stdout:
-    swept <branch>
-    would sweep <branch>
-    Would delete remote branch: <remote>/<branch>
-    kept <branch>: <reason>
-    Nothing to sweep.
-    Note: several remotes and no origin; merge ancestry is checked against local refs only.
-    Note: gh not found; squash merges are not detected.
-    Note: no GitHub remote; squash merges are not detected.
-    Discarding ignored: <path>
-    Deleted remote branch: <remote>/<branch>
-  Reasons in kept lines:
-    no commits yet
-    no start recorded; merge unconfirmed
-    base <base> not found
-    not merged into <base>
-    ignored files (pass --discard-ignored)
-    staged, unstaged, or untracked changes exist
-    a Git operation is in progress
-    the main worktree cannot be removed
-    the worktree is locked
-    the worktree match is ambiguous
-    the worktree is unavailable or detached
-    the worktree branch changed
-    the worktree changed during verification
-    the branch changed during verification
-    the recorded base changed during verification
-    the base changed during verification
-    no unambiguous remote for branch deletion
-    <remote>/<branch> is not merged into <base>
-  Sweep diagnostics on stderr, plus applicable shared worktree and removal errors above:
-    Worktree command blocked: --dry-run applies only to sweep. Use quill worktree sweep.
-    Sweep blocked: creation flags cannot be used with sweep. Use quill worktree create.
-    Sweep blocked: sweep does not accept a name. Omit the name.
-    Sweep blocked: Git could not list worktrees. Check the repository.
-    Sweep blocked: the main worktree is unavailable. Check the repository.
-    Sweep blocked: Git could not read branch configuration. Check the repository Git config.
-    Sweep blocked: Git could not read branch refs. Check the repository.
-    Sweep blocked: Git could not list remotes. Check the repository Git config.
-    Sweep blocked: Git could not locate the repository objects. Check the repository.
-    Sweep blocked: Git could not prepare the fetch repository. Check the temporary directory.
-    Sweep blocked: Git could not fetch <remote>. Check the remote.
-    Sweep blocked: commit ancestry could not be verified. Check the repository history.
-    Sweep blocked: Git could not list ignored files. Check the worktree.
-    Sweep blocked: Git could not check for an operation in progress. Check the worktree.
-    Sweep blocked: Git could not read the worktree HEAD. Check the worktree.
-    Sweep blocked: Git could not read the worktree branch. Check the worktree.
-    Sweep blocked: local removal checks failed after deleting <remote>/<branch>. Check the local branch and worktree, then retry.
-    Sweep failed: gh pr list exited <status>.
 
 Non-interactive use:
   Plain quill requires a terminal on stdin and stdout for its prompt.
@@ -268,11 +56,6 @@ Non-interactive use:
     quill pr --create-from /absolute/path/to/QUILL_PR_EDITMSG
   Both --prepare modes print the absolute file path as the last stdout line
   when a message is prepared; a clean commit repository reports a no-op instead.
-  Worktree creation with a task description previews the proposal unless
-  --no-preview is set. --topic and --branch need no AI, fzf or terminal. For agents:
-    quill worktree list
-    quill worktree create --kind issue --topic retries
-  Reuse an existing worktree when appropriate. Add --from HEAD for a local base.
   Piped prompt answers are unsupported: use -c, --quit or --copy for c, q or p.
 
 Settings examples (no Git or AI work):
@@ -304,6 +87,68 @@ Settings are saved in a personal quill.config and loaded by future runs.
 Settings target the selected provider, otherwise DEFAULT_PROVIDER (Codex by default).
 Reasoning is Codex only. Fast mode supports Codex and Claude; Haiku has no fast mode.
 Claude fast mode is billed as extra usage, not from the subscription allowance.
+TEXT
+}
+
+wt_usage() {
+  cat <<'TEXT'
+Usage:
+  quill worktree create [intent] [--kind K | --prefix P] [--topic TOPIC] [--branch name] [--from ref] [--remote name] [--no-preview] [--repo path]
+  quill worktree list [--repo path]
+  quill worktree remove [name|path] [--delete-branch [--delete-remote]] [--discard-ignored] [--repo path]
+  quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote] [--repo path]
+  quill worktree sweep [--dry-run] [--delete-remote] [--discard-ignored] [--repo path]
+  quill worktree --help
+
+Examples:
+  quill worktree create "fix retries"
+                                Propose a branch and preview the worktree.
+  quill worktree create --kind issue --topic retries --from HEAD
+                                Create issue/retries without AI or a preview.
+  quill worktree list           Show linked worktrees and their status.
+  quill worktree remove issue/retries --delete-branch
+                                Remove the worktree and its merged branch.
+  quill worktree land feature/retries --verify './scripts/check'
+                                Merge locally, verify, and retire the branch.
+  quill worktree sweep --dry-run
+                                Preview retirement of merged branches.
+
+Create:
+  --kind accepts feature, issue, change-request or release. Use --prefix for a
+  custom prefix such as release/0.8.0. Supply --topic with either one, using
+  lowercase letters and digits with single hyphens between words.
+  --branch supplies the full name and excludes --kind, --prefix and --topic.
+  With --topic or --branch, creation needs no AI, fzf or terminal. For AI
+  proposals, --no-preview skips approval.
+  Create records the base and starting commit. The base defaults to the
+  remote default branch. Use --from with a local branch or use --from HEAD
+  for the current branch. A commit or detached HEAD leaves the base unrecorded.
+
+Remove:
+  Keep the local branch by default. Pass --delete-branch to delete it if
+  it is merged into its recorded base or has no commits of its own.
+  Omit the target from inside the linked worktree to select it.
+
+Land:
+  Merge a reviewed branch into its checked-out base and retire it by default.
+  Use --into to supply or override the base, --verify for a quoted command
+  before committing the merge, and --keep to skip retirement. Land never
+  pushes the base. If retirement is blocked, resolve the block and re-run
+  land with the same base to finish retirement.
+
+Sweep:
+  Retire branches with a recorded base that are proven merged. Branches
+  with no commits of their own are kept. Use --dry-run to preview changes.
+
+Removal and retirement:
+  --discard-ignored lists and discards ignored paths. Pending changes still
+  block removal. --delete-remote also deletes a proven merged remote branch
+  and requires --delete-branch when used with remove.
+  If gh is unavailable or there is no GitHub remote, squash-merge detection
+  is unavailable and quill prints a note when it needs to check for a PR.
+
+Use --repo to select a repository. List, remove, land and sweep need no AI,
+fzf or terminal. See the README's Worktrees section for output and exit codes.
 TEXT
 }
 
@@ -372,7 +217,7 @@ if [[ "${1:-}" == worktree ]]; then
   WORKFLOW=worktree
   shift
   WT_ACTION="${1:-list}"
-  [[ "$WT_ACTION" != --help && "$WT_ACTION" != -h ]] || { usage; exit 0; }
+  [[ "$WT_ACTION" != --help && "$WT_ACTION" != -h ]] || { wt_usage; exit 0; }
   [[ $# -eq 0 ]] || shift
   source "$SCRIPT_DIR/scripts/worktree"
 fi
@@ -572,7 +417,11 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     -h|--help)
-      usage
+      if [[ "$WORKFLOW" == worktree ]]; then
+        wt_usage
+      else
+        usage
+      fi
       exit 0
       ;;
     *)

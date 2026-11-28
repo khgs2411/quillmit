@@ -112,14 +112,17 @@ branch from a merged one. Without `gh`, sweep prints
 When a branch's base no longer exists, quill never guesses another base:
 
 - Sweep prints `kept <branch>: base <base> not found`.
-- Land and remove fail with
+- Land fails with
   `Land blocked: base <base> not found. Pass --into <branch>.`
+- Remove fails with `Removal blocked: base <base> not found.` It takes no
+  `--into`: deleting a branch needs proof against its real base.
 
 Otherwise, a branch is **merged** into its base when its tip is an ancestor
 of the base,
 either the local base or its fetched remote. Failing that, it's merged when
-`gh pr list --head <branch> --base <base> --state merged` returns a PR, which
-covers squash merges. Without `gh`, only the ancestry check runs, and the
+`gh pr list --head <branch> --base <base> --state merged` returns a PR whose
+head is the branch's current tip, which covers squash merges. A branch that
+gained commits after its PR merged is not merged: those commits are unproven. Without `gh`, only the ancestry check runs, and the
 command prints `Note: gh not found; squash merges are not detected.` once.
 
 ### I3 `remove` extensions
@@ -336,8 +339,8 @@ remotes, with the AI, fzf and `gh` faked on `PATH`, all under `./scripts/check`.
   commits. Sweep never does.
 - **D9** A branch with no `quill-start` counts as merged only when `gh`
   finds a merged PR.
-- **D10** A missing base is never guessed: the branch is kept or blocked, and
-  `--into` overrides.
+- **D10** A missing base is never guessed: the branch is kept or blocked.
+  `land --into` overrides; `remove` has no override (amended at Checkpoint A).
 
 ## Open questions
 

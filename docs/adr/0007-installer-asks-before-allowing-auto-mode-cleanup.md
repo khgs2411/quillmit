@@ -8,6 +8,8 @@ Claude Code's auto mode can block `quill worktree remove <branch> --delete-branc
 - **`"$defaults"` only for an empty list.** Claude Code replaces its built-in rules for a list that omits `"$defaults"`, so install adds it when `autoMode.allow` is absent or empty. A non-empty list the user wrote is left as written.
 - **Only the user file.** Auto mode ignores project and local settings, so install writes `~/.claude/settings.json` only, never creates `~/.claude`, and skips the release preflight (`QUILLMIT_SKIP_AGENT_GUIDE=1`).
 
+[ADR 0008](0008-installer-writes-permission-rules-for-worktree-commands.md) adds permission rules to this decision.
+
 ## How this differs from ADR 0001
 
 [ADR 0001](0001-installer-links-agent-guide-by-default.md) links the Agent Guide by default because an opt-in nobody discovers changes nothing, and the guide only tells agents how to use Quillmit. The allowance is the reverse: it loosens a safety check in a tool the user owns, so it needs their consent. ADR 0001 stands unchanged.

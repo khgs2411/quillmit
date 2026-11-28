@@ -201,36 +201,52 @@ It never edits the override file.
 
 ### Auto mode cleanup allowance
 
-Claude Code's auto mode can block `quill worktree remove <branch> --delete-branch
---delete-remote --discard-ignored` as a destructive action. The allowance is one
-entry in `autoMode.allow` of `~/.claude/settings.json` that tells the auto mode
-classifier when that command is acceptable: only when the branch is proven merged
-into its base, there are no pending tracked or untracked changes, and every
-ignored file to be discarded is a reinstallable dependency or build output.
-It says never to discard secrets or local configuration. It applies to Claude
-Code only. Auto mode reads this setting from the user file alone, so install
-never writes project or local settings.
+Claude Code's auto mode can block `quill worktree` commands as destructive actions,
+such as `quill worktree remove <branch> --delete-branch --delete-remote
+--discard-ignored` or `quill worktree sweep --delete-remote`. The allowance has two
+parts, both written to `~/.claude/settings.json`:
+
+- **Permission rules.** Eight exact strings in `permissions.allow`:
+  `Bash(quill worktree create)`, `Bash(quill worktree create *)`, and the same
+  pair for `remove`, `land` and `sweep`. Claude Code resolves a matching rule
+  before the auto mode classifier runs, so these commands are approved without a
+  prompt, in auto mode and in every other mode. A chained command such as
+  `quill worktree sweep && quill worktree create ...` is approved only when every
+  part matches a rule. `list` is read-only and needs none. Quill's own safety
+  checks still apply to each command.
+- **One guidance entry** in `autoMode.allow` that tells the classifier when
+  `quill worktree remove ... --discard-ignored` is acceptable: only when the
+  branch is proven merged into its base, there are no pending tracked or
+  untracked changes, and every ignored file to be discarded is a reinstallable
+  dependency or build output. It says never to discard secrets or local
+  configuration. This is guidance the classifier reads, not a rule it must obey.
+
+It applies to Claude Code only. Auto mode reads `autoMode` from the user file
+alone, so install never writes project or local settings.
 
 Install asks first, and nothing changes without consent:
 
 ```text
-Update ~/.claude/settings.json so auto mode may allow quill worktree remove --delete-branch --delete-remote --discard-ignored without asking? [y/N]
+Add the auto mode entry and permission rules for quill worktree create, remove, land and sweep to ~/.claude/settings.json? [y/N]
 ```
 
 - The prompt appears only when both stdin and stdout are terminals and no flag
   is given. Without a terminal, install changes nothing.
-- Anything other than `y` or `yes` is a no. A no removes any Quillmit entry and
-  is remembered in `auto-mode-cleanup-disabled` under the install root, so later
+- Anything other than `y` or `yes` is a no. A no removes the Quillmit entry and
+  rules and is remembered in `auto-mode-cleanup-disabled` under the install root, so later
   plain installs do not ask again.
-- `./install --auto-mode-cleanup` adds the entry without asking and clears the
-  remembered no. `./install --no-auto-mode-cleanup` removes the entry and
-  remembers the no. Neither needs a terminal.
+- `./install --auto-mode-cleanup` adds the entry and the permission rules
+  without asking and clears the remembered no. `./install --no-auto-mode-cleanup`
+  removes the entry and exactly those eight rules, and remembers the no. Your
+  other rules are untouched. Neither needs a terminal.
 - The two flags cannot be combined: install prints
   `--auto-mode-cleanup and --no-auto-mode-cleanup are mutually exclusive.` and
   exits `1`.
 - Once the entry exists, every plain install refreshes it to the current wording
-  without asking. Entries are recognized by the prefix
-  `Quillmit worktree cleanup is allowed:`; an edit to the entry's own text is
+  without asking. The permission rules are different: a plain install never adds
+  them. Run `./install --auto-mode-cleanup` to add them if you accepted an earlier
+  version that wrote only the entry. Rules already present are left in place.
+- The entry is recognized by the prefix `Quillmit worktree cleanup is allowed:`; an edit to the entry's own text is
   overwritten, and entries of yours without that prefix are never touched.
 - When `autoMode.allow` is absent or empty, install writes `"$defaults"` first so
   Claude Code's built-in rules still apply. A non-empty list you wrote is left

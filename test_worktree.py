@@ -1140,6 +1140,24 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertTrue(target.is_dir())
         self.assertEqual(self.git("rev-parse", "feature"), tip)
 
+    def test_land_replays_git_warning_when_rechecking_the_pr_base(self):
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.fake_merged_prs(tip)
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if sys.argv[-4:] == ["show-ref", "--verify", "--quiet", "refs/heads/main"]:
+    print("fake git ref warning", file=sys.stderr)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        result = self.run_land("feature")
+        self.assertEqual(result.stdout, "Already merged: feature\n"
+                         f"Removed worktree: {target}\nDeleted branch: feature\n"
+                         f"Main worktree: {self.repo}\n")
+        self.assertEqual(result.stderr, "fake git ref warning\n")
+        self.assert_branch_removed(target)
+
     def test_land_accepts_second_parent_proof_from_a_merge_reachable_through_another_merge(self):
         target = self.create_land_worktree()
         tip = self.commit_worktree_change(target)

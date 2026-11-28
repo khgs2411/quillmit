@@ -209,7 +209,7 @@ wt_remove() {
       [[ "$branch" == "$proven_branch" && "$head" == "$proven_tip" ]] ||
         wt_removal_keep 'the branch changed during verification' 'The worktree changed during verification. Retry.'
       if [[ "$proven_by" == pr ]]; then
-        wt_removal_git_read 'Git could not read branch refs. Check the repository.' missing \
+        wt_removal_visible_git_read 'Git could not read branch refs. Check the repository.' missing \
           git -C "$WT_MAIN" show-ref --verify --quiet "refs/heads/$base" ||
           wt_fail 'The worktree changed during verification. Retry.'
       elif [[ "$proven_by" != sweep ]]; then

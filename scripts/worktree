@@ -856,11 +856,11 @@ wt_land_list_tree_obstructions() {
 }
 
 wt_land_preview() {
-  local branch="$1" base="$2" base_path="$3" tip="$4" base_head="$5"
+  local branch="$1" base="$2" base_path="$3" tip="$4" base_head="$5" failure="$6"
   local preview tree preview_status=0 file version
   local -A obstructions tracked
   version="$(git version 2>/dev/null)" || wt_fail "$failure"
-  [[ "$version" =~ '^git version ([0-9]+\.[0-9]+(\.[0-9]+)?)( |$)' ]] || wt_fail "$failure"
+  [[ "$version" =~ '^git version ([0-9]+\.[0-9]+)([. ]|$)' ]] || wt_fail "$failure"
   autoload -Uz is-at-least
   is-at-least 2.38 "$match[1]" ||
     wt_fail "Land blocked: Git could not preview the merge of $branch into $base. Git 2.38 or later is required."
@@ -979,7 +979,7 @@ wt_land_interrupt() {
 wt_land_merge() {
   local branch="$1" base="$2" base_path="$3" tip="$4" base_head="$5" short verify_status=0
   local failure="Land blocked: Git could not merge $branch into $base. Check the base worktree."
-  wt_land_preview "$branch" "$base" "$base_path" "$tip" "$base_head"
+  wt_land_preview "$branch" "$base" "$base_path" "$tip" "$base_head" "$failure"
   trap 'wt_land_interrupt 130 "$base_path" "$base" "$base_head" "$tip"' INT
   trap 'wt_land_interrupt 143 "$base_path" "$base" "$base_head" "$tip"' TERM
   trap 'wt_land_interrupt 129 "$base_path" "$base" "$base_head" "$tip"' HUP

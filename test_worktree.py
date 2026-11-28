@@ -1111,6 +1111,20 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual(self.git("rev-parse", "feature"), tip)
         self.assertTrue(target.is_dir())
 
+    def test_land_accepts_supported_source_build_git_version(self):
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if sys.argv[1:] == ['version']:
+    print('git version 2.38.0.3.g1234567')
+    sys.exit(0)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+        self.run_land("feature")
+        self.assertEqual(self.git("rev-parse", "main^2"), tip)
+        self.assert_branch_removed(target)
+
     def test_land_replaces_a_tracked_file_with_a_directory(self):
         (self.repo / "foo").write_text("base file\n")
         self.git("add", "foo")

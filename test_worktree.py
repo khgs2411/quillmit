@@ -1080,16 +1080,83 @@ sys.exit(4)
         self.assertEqual(self.git("rev-parse", "feature"), tip)
         self.assertTrue(target.is_dir())
 
-    def test_land_distinguishes_a_merge_refused_before_it_starts(self):
+    def test_land_blocks_when_git_cannot_preview_the_merge(self):
         target = self.create_land_worktree()
         tree = self.git("rev-parse", "HEAD^{tree}", cwd=target)
         unrelated = self.git("commit-tree", tree, "-m", "Unrelated history", cwd=target)
         self.git("reset", "--hard", unrelated, cwd=target)
-        self.assert_land_blocked("Land blocked: Git could not merge feature into main. Check the base worktree.",
-                                 "feature")
+        self.assert_land_blocked("Land blocked: Git could not preview the merge of feature into main. "
+                                 "Git 2.38 or later is required.", "feature")
         self.assertFalse((self.repo / ".git" / "MERGE_HEAD").exists())
         self.assertEqual(self.git("rev-parse", "feature"), unrelated)
         self.assertTrue(target.is_dir())
+
+    def test_land_blocks_ignored_files_in_the_way_of_the_merge(self):
+        (self.repo / ".gitignore").write_text(".env\nfolder\nnode/\n")
+        target = self.create_land_worktree()
+        (target / ".env").write_text("branch secret\n")
+        (target / "folder").mkdir()
+        (target / "folder/child").write_text("branch child\n")
+        (target / "node").write_text("branch file\n")
+        self.git("add", "-f", ".env", "folder/child", "node", cwd=target)
+        self.git("commit", "-qm", "Add paths", cwd=target)
+        (self.repo / ".env").write_text("local secret\n")
+        (self.repo / "folder").write_text("local file\n")
+        (self.repo / "node").mkdir()
+        (self.repo / "node/child").write_text("local child\n")
+        before = self.base_state()
+
+        result = self.run_land("feature", status=1)
+
+        *paths, blocked = result.stderr.splitlines()
+        self.assertCountEqual(paths, ["In the way: .env", "In the way: node",
+                                      "In the way: folder", "In the way: node/child"])
+        self.assertEqual(blocked, "Land blocked: merging feature would overwrite ignored files in main's worktree.")
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.base_state(), before)
+        self.assertEqual((self.repo / ".env").read_text(), "local secret\n")
+        self.assertEqual((self.repo / "folder").read_text(), "local file\n")
+        self.assertEqual((self.repo / "node/child").read_text(), "local child\n")
+        self.assertTrue(target.is_dir())
+
+    def assert_land_restores_incomplete_merge(self, interrupted):
+        (self.repo / ".gitignore").write_text("ignored\n")
+        target = self.create_land_worktree()
+        (target / "file").write_text("branch change\n")
+        (target / "new file").write_text("branch addition\n")
+        self.git("add", "file", "new file", cwd=target)
+        self.git("commit", "-qm", "Change and add files", cwd=target)
+        (self.repo / "ignored").write_text("keep this\n")
+        before = self.base_state()
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if len(sys.argv) > 3 and sys.argv[1] == '-C' and sys.argv[3] == 'merge':
+    base = Path(sys.argv[2])
+    (base / 'file').write_text('partial merge\\n')
+    (base / 'new file').write_text('branch addition\\n')
+    if {interrupted!r}:
+        import signal
+        os.kill(os.getppid(), signal.SIGTERM)
+    sys.exit(1)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        result = self.run_land("feature", status=143 if interrupted else 1)
+
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "" if interrupted else
+                         "Land blocked: Git could not merge feature into main. Check the base worktree.\n")
+        self.assertEqual(self.base_state(), before)
+        self.assertFalse((self.repo / "new file").exists())
+        self.assertEqual((self.repo / "ignored").read_text(), "keep this\n")
+        self.assertFalse((self.repo / ".git/MERGE_HEAD").exists())
+        self.assertTrue(target.is_dir())
+
+    def test_land_restores_incomplete_merge_when_git_fails(self):
+        self.assert_land_restores_incomplete_merge(False)
+
+    def test_land_restores_incomplete_merge_when_signalled(self):
+        self.assert_land_restores_incomplete_merge(True)
 
     def test_land_rolls_back_when_signalled_during_verification(self):
         target = self.create_land_worktree()

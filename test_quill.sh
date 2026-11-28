@@ -1615,6 +1615,8 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
 - Add `--closes 12,13` to close issues or `--prompt "<focus>"` to steer the PR description.
 
 For worktree commands and recovery, see `quill worktree --help` and the [README](https://github.com/khgs2411/quillmit#worktrees).
+
+Auto mode may block removal with `--discard-ignored`; never discard secrets or local config. `./install --auto-mode-cleanup` allows it in Claude Code, but only the user may choose that.
 GUIDE
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" >/dev/null 2>&1
   print -- stale > "$CODEX_HOME/QUILLMIT.md"

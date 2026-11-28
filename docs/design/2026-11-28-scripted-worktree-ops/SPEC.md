@@ -153,8 +153,12 @@ quill worktree remove [name|path] [--delete-branch [--delete-remote]] [--discard
 ### I4 `land`
 
 ```
-quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored]
+quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote]
 ```
+
+`<branch>` is any local branch; it needn't have a worktree. `--delete-remote`
+passes through to `remove` (I3.3), so it deletes only a merged branch's remote
+branch.
 
 **Flow A: land a reviewed branch**
 
@@ -168,21 +172,28 @@ Actors: Caller, Land (wt_land), Git, VerifyCommand, Remove (wt_remove)
 3. Land -> Git worktree list: master is checked out at /repo; feature/parser-retries at /repo/.worktrees/feature/parser-retries
    3a. master checked out nowhere: fails "Land blocked: master is not checked out in any worktree."
    3b. /repo has pending changes or a git operation in progress: fails "Land blocked: master's worktree has pending changes."
-   3c. the branch's worktree has pending changes: fails "Land blocked: feature/parser-retries has uncommitted changes."
+   3c. the branch has a worktree with pending changes: fails "Land blocked: feature/parser-retries has uncommitted changes."
+       A branch with no worktree skips 3c.
 4. Land -> Git merge-base --is-ancestor: not yet merged
-   4a. already merged: prints "Already merged: feature/parser-retries" and skips to 8
+   4a. already merged: prints "Already merged: feature/parser-retries" and skips to 8.
+       A branch with no quill-start counts as merged here when the base holds a merge
+       commit whose second parent is the branch tip, or gh finds a merged PR at its tip (D9).
 5. Land -> Git merge --no-ff --no-commit feature/parser-retries (in /repo): merged, uncommitted
    5a. conflict: git merge --abort; fails "Land blocked: feature/parser-retries conflicts with master." master unchanged
 6. Land -> VerifyCommand zsh -c "./scripts/check" (in /repo): exit 0                            => process
-   6a. non-zero: git merge --abort; fails "Land blocked: verify failed (exit 1)." master unchanged
+   6a. non-zero: git reset --hard to master's pre-merge HEAD (3b proved its worktree clean);
+       prints "Left untracked: <path>" on stdout for each untracked file the verify left,
+       never deleting them; fails "Land blocked: verify failed (exit 1)." master's HEAD and tracked files unchanged
 7. Land -> Git commit -m "Merge branch 'feature/parser-retries' into master": prints "Merged: feature/parser-retries into master (3f9c2a1)"
 8. unless --keep: Land -> Remove.run(feature/parser-retries, delete_branch): worktree removed, branch deleted
    8a. blocked (e.g. ignored files without --discard-ignored): prints the block and exits 1; the merge stays committed
+   8b. the branch has no worktree: deletes the branch only (after the merged proof), printing
+       "Deleted branch: feature/parser-retries" and no worktree lines
 ```
 
 Step 4a makes `land` repeatable. If step 8 fails, fix what it named and run
 `land` again: it finds the branch already merged and goes straight to
-cleanup. `land` never pushes, so pushing `master` stays the caller's step.
+cleanup, including when the worktree is already gone (8b). `land` never pushes, so pushing `master` stays the caller's step.
 The commit message uses short names, never `refs/heads/`.
 
 ### I5 `sweep`
@@ -338,7 +349,10 @@ remotes, with the AI, fzf and `gh` faked on `PATH`, all under `./scripts/check`.
 - **D8** An explicit `remove --delete-branch` may delete a branch with no
   commits. Sweep never does.
 - **D9** A branch with no `quill-start` counts as merged only when `gh`
-  finds a merged PR.
+  finds a merged PR. `land` alone also accepts a merge commit on the base
+  whose second parent is the branch tip
+  ([ADR 0005](../../adr/0005-land-accepts-its-own-merge-as-proof.md),
+  amended after Checkpoint A).
 - **D10** A missing base is never guessed: the branch is kept or blocked.
   `land --into` overrides; `remove` has no override (amended at Checkpoint A).
 

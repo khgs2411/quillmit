@@ -30,10 +30,18 @@ _Avoid_: name, slug
 The branch a worktree branch was cut from and merges back into.
 _Avoid_: parent, target, drive-base
 
+**Merged**:
+Said of a branch quill can prove its work has reached its base. A branch with **no commits**, whose tip is still where it was cut, is never merged.
+_Avoid_: done, integrated
+
+**Retire**:
+To remove a merged branch's worktree and delete the branch.
+_Avoid_: clean up, delete
+
 **Land**:
-To merge a reviewed branch into its base on this machine, then retire the branch.
+To merge a reviewed branch into its base on this machine, then retire the branch unless asked to keep it.
 _Avoid_: integrate, finish
 
 **Sweep**:
-To retire every branch whose work has already reached its base.
+To retire every branch that is already merged.
 _Avoid_: prune, clean up

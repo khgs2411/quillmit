@@ -27,7 +27,10 @@ existing branches keep working. Spec:
 ## Consequences
 
 - A branch created before this change has no `quill-start`. It counts as
-  merged only when `gh` finds a merged PR for it.
+  merged only when `gh` finds a merged PR for it. For `land` only, this is
+  superseded by
+  [ADR 0005](0005-land-accepts-its-own-merge-as-proof.md), which also accepts
+  a merge commit whose second parent is the branch tip.
 - When a recorded base no longer exists, quill keeps or blocks the branch and
   never guesses another base. `--into` overrides.
 - Plain `git branch` users get none of this. `land` and `sweep` need `--into`,

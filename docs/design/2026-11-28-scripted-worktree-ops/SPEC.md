@@ -225,6 +225,7 @@ Actors: Caller, Sweep (wt_sweep), Git, GitHub (gh), Remove (wt_remove)
    5a. gh fails: fails "Sweep failed: gh pr list exited 1." and changes nothing further
 6. Sweep -> Remove.run(each merged branch, delete_branch): prints "swept feature/parser-retries", "swept mst-ctrl/battle-choice"
    6a. blocked: prints "kept mst-ctrl/battle-choice: ignored files (pass --discard-ignored)" and goes on
+   6b. a merged branch with no worktree: deletes the branch only, as land's 8b, and prints "swept <branch>"
 7. issue/slow-list is not merged: prints "kept issue/slow-list: not merged into master"
 ```
 

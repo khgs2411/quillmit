@@ -131,6 +131,13 @@ else:
         self.assertFalse((target / ".worktrees").exists())
         self.assertEqual((self.repo / ".gitignore").read_text().count("/.worktrees/"), 1)
 
+    def test_ignore_notice_prints_only_when_create_changes_the_root_ignore(self):
+        notice = "The root .gitignore update is not staged or committed."
+        first = self.run_quill("create", "--branch", "one", "--from", "HEAD", "--no-preview")
+        self.assertIn(notice, first)
+        second = self.run_quill("create", "--branch", "two", "--from", "HEAD", "--no-preview")
+        self.assertNotIn(notice, second)
+
     def test_ai_reads_instructions_and_proposes_branch(self):
         (self.repo / "AGENTS.md").write_text("Branch names use fix/ for defects.\n")
         self.run_quill("create", "pr", "--from", "HEAD", "--no-preview")

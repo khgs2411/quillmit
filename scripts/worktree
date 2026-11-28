@@ -301,11 +301,12 @@ wt_create() {
   done
   # Recheck the destination after approval.
   wt_destination
-  local ignore="$WT_MAIN/.gitignore"
+  local ignore="$WT_MAIN/.gitignore" ignore_changed=0
   if ! { grep -Fxq -e '/.worktrees/' -e '.worktrees/' -e '/.worktrees' -e '.worktrees' "$ignore" 2>/dev/null &&
          git -C "$WT_MAIN" check-ignore --no-index --quiet -- .worktrees/.quill-ignore-check; }; then
     if [[ -s "$ignore" && -n "$(tail -c 1 "$ignore")" ]]; then print >> "$ignore"; fi
     print -r -- '/.worktrees/' >> "$ignore"
+    ignore_changed=1
   fi
   mkdir -p "${WT_TARGET:h}"
   git -C "$WT_MAIN" worktree add --no-track -b "$WT_BRANCH" -- "$WT_TARGET" "$WT_BASE_COMMIT" || wt_fail 'Git could not create the worktree. The .gitignore update remains for review.'
@@ -315,7 +316,8 @@ wt_create() {
       wt_fail "Creation blocked: could not write the base record. Kept worktree $WT_TARGET on branch $WT_BRANCH. Check the repository Git config."
     base_line="Base: $WT_BASE_NAME"
   fi
-  print -rl -- "Created worktree: $WT_TARGET" "Branch: $WT_BRANCH" 'The root .gitignore update is not staged or committed.'
+  print -rl -- "Created worktree: $WT_TARGET" "Branch: $WT_BRANCH"
+  (( ignore_changed )) && print -r -- 'The root .gitignore update is not staged or committed.'
   print -r -- "$base_line"
 }
 

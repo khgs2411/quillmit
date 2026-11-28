@@ -85,12 +85,16 @@ Worktree removal:
   --delete-branch deletes the local branch after removing the worktree if the
   branch is merged into its recorded base or has no commits of its own.
   It skips the feature branch's upstream and unpushed-commit checks.
+  When PR proof is needed and gh is missing or there is no GitHub remote,
+  remove, land and sweep use ancestry alone and print the applicable note
+  once per command. A gh pr list failure on a GitHub remote exits 1.
   --delete-remote requires --delete-branch. It also deletes a proven merged
   remote branch, if present. It uses the branch remote, origin or the sole
   remote. --discard-ignored lists each ignored path before deleting it.
   All other removal checks apply. Removal exits 0 on success and 1 when blocked
   or when a step fails. Progress and notes on stdout:
     Note: gh not found; squash merges are not detected.
+    Note: no GitHub remote; squash merges are not detected.
     Discarding ignored: <path>
     Removed worktree: <path>
     Preserved local branch: <branch>
@@ -101,11 +105,12 @@ Worktree removal:
   Additional diagnostics on stderr:
     Worktree command blocked: <flag> applies only to remove. Use quill worktree remove.
     Worktree command blocked: <flag> applies only to remove, land, and sweep. Use the corresponding worktree command.
-    Land blocked: no base recorded for <branch>. Pass --into <branch>.
+    Removal blocked: no base recorded for <branch>.
     Removal blocked: base <base> not found.
     Removal blocked: <branch> is not merged into <base>.
     Removal blocked: the remote base could not be verified. Check the remote.
     Removal blocked: commit ancestry could not be verified. Check the repository history.
+    Removal blocked: Git could not list remotes. Check the repository Git config.
     Removal blocked: gh pr list exited <status>. Verify GitHub CLI access.
     Removal blocked: --delete-remote requires --delete-branch. Pass both flags.
     Removal blocked: no unambiguous remote for branch deletion. Configure a branch remote.
@@ -147,7 +152,8 @@ Worktree landing:
   Land accepts an exact-tip merged PR. For a branch without quill-start,
   it also accepts a merge in the base's history whose second parent is the
   branch tip. With no start, an ancestral tip without either proof blocks.
-  If gh is unavailable when checking PRs, land prints the note above.
+  If gh is missing or there is no GitHub remote when checking PRs, land prints
+  the applicable removal note above.
   Verify command output goes to stdout.
   Cleanup produces the removal output above. Landing diagnostics on stderr:
     Use quill worktree create, list, remove, land, or sweep.
@@ -164,6 +170,7 @@ Worktree landing:
     Land blocked: <branch> has no commits.
     Land blocked: <branch> is not proven merged into <base>.
     Land blocked: gh pr list exited <status>. Verify GitHub CLI access.
+    Land blocked: Git could not list remotes. Check the repository Git config.
     Land blocked: commit ancestry could not be verified. Check the repository history.
     Land blocked: merge parents could not be verified. Check the repository history.
     Land blocked: <branch> conflicts with <base>.
@@ -185,20 +192,26 @@ Worktree sweep:
   --dry-run uses temporary fetched refs and objects to preview eligible branches
   without changing the repository, worktrees or remote. --discard-ignored lists
   and discards ignored paths when applying the sweep. --delete-remote also
-  deletes a proven merged remote counterpart. A branch with no worktree is
+  deletes a proven merged remote counterpart. With both flags, the remote
+  deletion preview precedes would sweep when the remote branch would be
+  deleted. A branch with no worktree is
   retired through the same checks. No AI, fzf or terminal is required.
   When several remotes are configured and none is origin, sweep skips the fetch.
-  Merged PR proof is still available through gh.
+  If a GitHub remote is configured, sweep can still use gh for PR proof.
   Sweep exits 0 even when it keeps branches. A Git or gh failure exits 1 and
   stops further retirement. If the post-push recheck fails after a remote branch
   was deleted, sweep exits 1 and preserves the local branch and worktree for retry.
+  When no branch is swept or would be swept in a dry run, Nothing to sweep.
+  follows any kept lines.
   On stdout:
     swept <branch>
     would sweep <branch>
+    Would delete remote branch: <remote>/<branch>
     kept <branch>: <reason>
     Nothing to sweep.
     Note: several remotes and no origin; merge ancestry is checked against local refs only.
     Note: gh not found; squash merges are not detected.
+    Note: no GitHub remote; squash merges are not detected.
     Discarding ignored: <path>
     Deleted remote branch: <remote>/<branch>
   Reasons in kept lines:

@@ -400,16 +400,43 @@ wt_ancestor() {
   fi
 }
 
+wt_has_github_remote() {
+  local action="$1" remotes line url host has_network_remote=0 MATCH MBEGIN MEND
+  local -a match mbegin mend
+  remotes="$(git -C "$WT_MAIN" remote -v 2>/dev/null)" ||
+    wt_fail "$action blocked: Git could not list remotes. Check the repository Git config."
+  for line in "${(@f)remotes}"; do
+    url="${${line#*$'\t'}% \(*\)}"
+    if [[ "$url" =~ '^([a-zA-Z][a-zA-Z0-9+.-]*://)?([^/@[:space:]]+@)?([^:/[:space:]]+)(:[0-9]+)?([:/])[^/[:space:]]+/[^/[:space:]]+/?$' &&
+          ( -n "${match[1]}" || "${match[5]}" == : ) ]]; then
+      host="${(L)match[3]}"
+      host="${host#www.}"
+      [[ "$host" == github.com || "$host" == ssh.github.com || "$host" == github.localhost ||
+         "$host" == *.ghe.com || "$host" == "${(L)${GH_HOST:-}}" ]] && return 0
+      has_network_remote=1
+    fi
+  done
+  # Let gh recognize configured Enterprise hosts and SSH aliases locally.
+  [[ "$has_network_remote" -eq 1 ]] || return 1
+  (cd "$WT_MAIN" && GH_HOST= GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 gh repo set-default --view) >/dev/null 2>&1
+}
+
+# A missing PR is status 1. An unavailable PR lookup is status 2.
 wt_merged_pr_has_tip() {
-  local branch="$1" base="$2" head="$3" action="$4" mode="${5:-}" pr_tips
+  local branch="$1" base="$2" head="$3" action="$4" pr_tips unavailable=''
   if ! command -v gh >/dev/null 2>&1; then
+    unavailable='gh not found'
+  elif ! wt_has_github_remote "$action"; then
+    unavailable='no GitHub remote'
+  fi
+  if [[ -n "$unavailable" ]]; then
     if [[ "$WT_GH_NOTED" -eq 0 && ( "$action" != Sweep || ! -e "$TMP_DIR/sweep-gh-noted" ) ]]; then
       # Removal checks run in a subshell, so share the notice across candidates.
       [[ "$action" != Sweep ]] || : > "$TMP_DIR/sweep-gh-noted"
-      print -r -- 'Note: gh not found; squash merges are not detected.'
+      print -r -- "Note: $unavailable; squash merges are not detected."
       WT_GH_NOTED=1
     fi
-    return 1
+    return 2
   fi
   # A merged PR for an earlier use of this branch name cannot prove this tip.
   if pr_tips="$(cd "$WT_MAIN" && GH_PROMPT_DISABLED=1 gh pr list --head "$branch" --base "$base" --state merged \
@@ -418,7 +445,6 @@ wt_merged_pr_has_tip() {
     [[ ${tips[(I)${(b)head}]} -gt 0 ]]
   else
     local result=$?
-    [[ "$mode" != optional ]] || return 1
     [[ "$action" != Sweep ]] || wt_fail "Sweep failed: gh pr list exited $result."
     wt_fail "$action blocked: gh pr list exited $result. Verify GitHub CLI access."
   fi
@@ -470,10 +496,16 @@ wt_merged() {
     if wt_ancestor "$head" "$remote_tip" "$action"; then return 0; fi
   fi
 
-  if ! command -v gh >/dev/null 2>&1 && [[ "$action" == Sweep && -z "$start" ]]; then
+  local pr_status
+  if wt_merged_pr_has_tip "$branch" "$base" "$head" "$action"; then
+    return 0
+  else
+    pr_status=$?
+  fi
+  if [[ "$pr_status" -eq 2 && "$action" == Sweep && -z "$start" ]]; then
     WT_SWEEP_NO_START=1
   fi
-  wt_merged_pr_has_tip "$branch" "$base" "$head" "$action"
+  return 1
 }
 
 wt_worktree_changes() {
@@ -726,7 +758,7 @@ wt_remove() {
       fi
       proof=merged
     else
-      base="$(wt_base_of "$branch")" || wt_fail "Land blocked: no base recorded for $branch. Pass --into <branch>."
+      base="$(wt_base_of "$branch")" || wt_fail "Removal blocked: no base recorded for $branch."
       if wt_merged "$branch" "$base" "$head"; then
         proof=merged
       else
@@ -757,7 +789,12 @@ wt_remove() {
   fi
   # Recheck after remote verification and before either deletion can happen.
   wt_recheck_removal "$target" "$branch" "$head"
-  [[ "$WT_ACTION" != sweep || "$WT_DRY_RUN" -eq 0 ]] || return 0
+  if [[ "$WT_ACTION" == sweep && "$WT_DRY_RUN" -eq 1 ]]; then
+    if [[ -n "$WT_REMOTE_DELETE_TIP" ]]; then
+      print -r -- "Would delete remote branch: $remote/$branch"
+    fi
+    return 0
+  fi
   if [[ "$WT_DELETE_REMOTE" -eq 1 && -n "$WT_REMOTE_DELETE_TIP" ]]; then
     # Putting this call in a conditional would suppress errexit in its guards.
     wt_remove_with_remote "$target" "$branch" "$head" "$suffix" "$remote"
@@ -793,7 +830,7 @@ wt_land_already_merged() {
   else
     # A divergent tip may have reached the base through a squash or rebase.
     # Without PR evidence, it can still be merged locally.
-    wt_merged_pr_has_tip "$branch" "$base" "$tip" Land optional || return 1
+    wt_merged_pr_has_tip "$branch" "$base" "$tip" Land || return 1
   fi
   REPLY=pr
 }
@@ -1015,7 +1052,7 @@ wt_sweep_recheck() {
 }
 
 wt_sweep() {
-  local refs branch head base result reason key config action=swept
+  local refs branch head base result reason key config action=swept swept=0
   local WT_SWEEP_BRANCH WT_SWEEP_BASE WT_SWEEP_LOCAL_BASE WT_SWEEP_START WT_SWEEP_NO_START
   local WT_SWEEP_GIT_DIR='' WT_SWEEP_REMOTE='' WT_DELETE_BRANCH=1 REPO="$WT_MAIN"
   local -x GIT_OPTIONAL_LOCKS=0
@@ -1034,12 +1071,10 @@ wt_sweep() {
   while IFS=' ' read -r branch head; do
     [[ -n "$branch" && -n "${recorded[$branch]:-}" ]] && candidates+=("$branch $head")
   done <<< "$refs"
-  if [[ ${#candidates} -eq 0 ]]; then
-    print -r -- 'Nothing to sweep.'
-    return 0
+  if [[ ${#candidates} -gt 0 ]]; then
+    cd -q -- "$WT_MAIN" 2>/dev/null || wt_fail 'Sweep blocked: the main worktree is unavailable. Check the repository.'
+    wt_sweep_fetch
   fi
-  cd -q -- "$WT_MAIN" 2>/dev/null || wt_fail 'Sweep blocked: the main worktree is unavailable. Check the repository.'
-  wt_sweep_fetch
   [[ "$WT_DRY_RUN" -eq 0 ]] || action='would sweep'
 
   local candidate
@@ -1056,6 +1091,7 @@ wt_sweep() {
       # in the shared removal helpers must guard its own failure.
       if ( local WT_REMOTE_DELETE_TIP=''; wt_inventory; wt_remove "$base" "$head" "$branch" sweep ); then
         print -r -- "$action $branch"
+        swept=1
       else
         result=$?
         [[ "$result" -eq 2 ]] || exit 1
@@ -1071,6 +1107,9 @@ wt_sweep() {
       print -r -- "kept $branch: $reason"
     fi
   done
+  if [[ "$swept" -eq 0 ]]; then
+    print -r -- 'Nothing to sweep.'
+  fi
 }
 
 wt_list() {

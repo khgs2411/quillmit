@@ -40,7 +40,7 @@ parser and the same test file, so they run one after the other.
 
 ### Phase 1: Foundation
 
-- [ ] **T1 Kinded branch names and the base record** (I1, D3, D5, D6, D7).
+- [ ] **T1 (#6) Kinded branch names and the base record** (I1, D3, D5, D6, D7).
   Flagged: public contract. Size M: `quill`, `scripts/worktree`,
   `test_worktree.py`, `README.md`.
   - Adds `--kind`, `--prefix` and `--topic`, with their exclusivity and slug
@@ -49,7 +49,7 @@ parser and the same test file, so they run one after the other.
   - Writes `quill-base` and `quill-start` per I1.4, and prints the `Base:`
     line.
   - Verified at S1, S2 and S6.
-- [ ] **T2 The merged check and `remove --delete-branch`** (I2, I3, D1, D8,
+- [ ] **T2 (#7) The merged check and `remove --delete-branch`** (I2, I3, D1, D8,
   D9, D10). Flagged: public contract and the removal guards. Size M:
   `scripts/worktree`, `quill`, `test_worktree.py`, `README.md`.
   - Adds the merged check: no commits, ancestry, `gh`, the legacy rule and a
@@ -58,7 +58,7 @@ parser and the same test file, so they run one after the other.
   - Plain `remove` output stays byte-identical.
   - Verified at S4.
 
-### Checkpoint A: Liad reviews the guard change
+### Checkpoint A (#8): Liad reviews the guard change
 
 This is a ticket assigned to Liad, labelled `ready-for-human`. T1 and T2 block
 it, and it blocks T3. It checks that `remove` without new flags is unchanged,
@@ -66,14 +66,14 @@ and that the merged check matches ADR 0004.
 
 ### Phase 2: Commands
 
-- [ ] **T3 `land`** (I4, Flow A, D2). Flagged: public contract. Size M:
+- [ ] **T3 (#9) `land`** (I4, Flow A, D2). Flagged: public contract. Size M:
   `scripts/worktree`, `quill`, `test_worktree.py`, `README.md`.
   - Checks before the merge, then a `--no-commit` merge, verify and commit.
   - Aborts on a conflict or a failing verify.
   - Cleans up through T2's remove path unless `--keep` is passed.
   - A re-run after a failed cleanup finishes the job.
   - Verified at S3 and S6.
-- [ ] **T4 `sweep`** (I5, Flow B). Flagged: public contract. Size M:
+- [ ] **T4 (#10) `sweep`** (I5, Flow B). Flagged: public contract. Size M:
   `scripts/worktree`, `quill`, `test_worktree.py`, `README.md`.
   - Takes only candidates with a recorded base, fetches once, and checks each
     with T2's merged check.
@@ -83,7 +83,7 @@ and that the merged check matches ADR 0004.
 
 ### Phase 3: Agents
 
-- [ ] **T5 Agent Guide and contributor docs**. Not flagged. Size S:
+- [ ] **T5 (#11) Agent Guide and contributor docs**. Not flagged. Size S:
   `QUILLMIT.md`, `CONTRIBUTING.md`, `README.md`.
   - Adds a Worktrees section to `QUILLMIT.md` naming `create --kind/--prefix
     --topic`, `land`, `sweep` and `remove --delete-branch`.
@@ -92,7 +92,7 @@ and that the merged check matches ADR 0004.
   - Verified with `./scripts/check` and a review of the docs against the
     usage text.
 
-- [ ] **T6 Gitleaks in CI**. Not flagged. Size XS:
+- [ ] **T6 (#12) Gitleaks in CI**. Not flagged. Size XS:
   `.github/workflows/test.yml`, `CONSTRAINTS.md`.
   - Adds a step that runs `gitleaks dir . --redact --no-banner` on both OS
     runners.

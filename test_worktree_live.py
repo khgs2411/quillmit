@@ -50,8 +50,8 @@ def create_live(repo, from_head=True):
     branches = set(subprocess.check_output(["git", "for-each-ref", "--format=%(refname)", "refs/heads"], cwd=repo).decode().splitlines())
     nonce = uuid.uuid4().hex[:10]
     intent = ("Create a disposable smoke-test worktree for checking Quillmit safety. "
-              f"Use a new branch in the codex/smoke-{nonce}- prefix. "
-              "There is no existing worktree for this test. Choose a short descriptive suffix.")
+              f"Include the identifier {nonce} in the topic. "
+              "There is no existing worktree for this test.")
     print("Calling the configured AI provider for a worktree proposal...", flush=True)
     started = time.time()
     base_args = ["--from", "HEAD"] if from_head else []

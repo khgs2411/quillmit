@@ -14,7 +14,7 @@ Usage:
   quill [--prepare|--commit|--copy|--quit|--add|--push|--full|--verbose] [repo]
   quill pr [--remote name] [--base branch] [--no-preview] [--no-assignment] [--closes n[,n...]] [--prompt text] [--prepare] [provider options] [repo]
   quill pr --create-from file [--no-assignment] [repo]
-  quill worktree create [intent] [--branch name] [--from ref] [--remote name] [--no-preview] [--repo path]
+  quill worktree create [intent] [--kind K | --prefix P] [--topic TOPIC] [--branch name] [--from ref] [--remote name] [--no-preview] [--repo path]
   quill worktree list [--repo path]
   quill worktree remove [name|path] [--repo path]
   quill [--model name|default] [--reasoning effort] [--fast true|false] [provider options] [--config file]
@@ -42,11 +42,40 @@ Pull request and worktree examples:
   quill pr --create-from /path/to/QUILL_PR_EDITMSG
                                 Approve the reviewed draft exactly as written.
   quill worktree create "fix retries"
-                                Propose a branch and preview the worktree.
-  quill worktree create --branch fix/retries --from HEAD --no-preview
-                                Create without AI or a preview.
+                                Propose a kind and topic and preview the worktree.
+  quill worktree create --kind issue --topic retries --from HEAD
+                                Create issue/retries without AI or a preview.
   quill worktree list           Show linked worktrees.
   quill worktree remove name    Safely remove a linked worktree, keeping its branch.
+
+Worktree naming:
+  --kind accepts feature, issue, change-request or release.
+  --prefix supplies a custom Git branch prefix, such as release/0.8.0.
+  Use --topic with either --kind or --prefix. Topics accept lowercase letters
+  and digits with single hyphens between words.
+  --branch supplies the full name and excludes --kind, --prefix and --topic.
+  With intent and no --topic or --branch, AI supplies the missing parts.
+  Creation errors exit 1. New naming and recording diagnostics on stderr:
+    Creation blocked: <flag> requires a value. Pass a value after <flag>.
+    Creation blocked: --branch cannot be combined with --kind, --prefix or --topic. Choose one naming method.
+    Creation blocked: --kind cannot be combined with --prefix. Choose one.
+    Creation blocked: unknown --kind. Choose feature, issue, change-request, release.
+    Creation blocked: --topic requires a branch kind or prefix. Pass --kind or --prefix.
+    Creation blocked: --topic must be a kebab-case slug. Use lowercase letters, digits and single hyphens between words.
+    Creation blocked: invalid branch name. Supply a valid Git branch name.
+    Creation blocked: the provider did not return a supported branch kind. Retry or supply --branch.
+    Creation blocked: the provider did not return a kebab-case topic. Retry or supply --branch.
+    Creation blocked: could not write the base record. Kept worktree <path> on branch <branch>. Check the repository Git config.
+    Worktree command blocked: --kind, --prefix and --topic apply only to create. Use quill worktree create.
+
+Worktree base:
+  Create records the remote default branch, the local branch named by --from,
+  or the current branch for --from HEAD. It stores the base and exact starting
+  commit in branch.<branch>.quill-base and branch.<branch>.quill-start.
+  On success, create exits 0 and prints one of these lines to stdout:
+    Base: <base>
+    No base recorded: <ref> is not a branch.
+  The second line applies to a commit, detached HEAD or other non-branch ref.
 
 Non-interactive use:
   Plain quill requires a terminal on stdin and stdout for its prompt.
@@ -63,9 +92,10 @@ Non-interactive use:
     quill pr --create-from /absolute/path/to/QUILL_PR_EDITMSG
   Both --prepare modes print the absolute file path as the last stdout line
   when a message is prepared; a clean commit repository reports a no-op instead.
-  Worktree creation with a task description requires a terminal. For agents:
+  Worktree creation with a task description previews the proposal unless
+  --no-preview is set. --topic and --branch need no AI, fzf or terminal. For agents:
     quill worktree list
-    quill worktree create --branch fix/retries --no-preview
+    quill worktree create --kind issue --topic retries
   Reuse an existing worktree when appropriate. Add --from HEAD for a local base.
   Piped prompt answers are unsupported: use -c, --quit or --copy for c, q or p.
 
@@ -133,6 +163,10 @@ WT_INPUT=""
 WT_FROM=""
 WT_BRANCH=""
 WT_REMOTE=""
+WT_KIND=""
+WT_PREFIX=""
+WT_TOPIC=""
+WT_SCRIPTED=0
 
 DEFAULT_PROVIDER=codex
 CODEX_MODEL=gpt-6-luna
@@ -155,6 +189,7 @@ if [[ "${1:-}" == worktree ]]; then
   WT_ACTION="${1:-list}"
   [[ "$WT_ACTION" != --help && "$WT_ACTION" != -h ]] || { usage; exit 0; }
   [[ $# -eq 0 ]] || shift
+  source "$SCRIPT_DIR/scripts/worktree"
 fi
 
 if [[ "$WORKFLOW" == commit && "${1:-}" == "pr" ]]; then
@@ -184,11 +219,22 @@ while [[ $# -gt 0 ]]; do
       esac
       shift 2
       ;;
-    --from|--branch|--repo)
-      [[ "$WORKFLOW" == worktree && $# -ge 2 && -n "$2" && "$2" != -* ]] || { print -u2 -- "$1 requires a value and is only available with quill worktree."; exit 1; }
+    --from|--branch|--repo|--kind|--prefix|--topic)
+      if [[ "$WORKFLOW" != worktree || $# -lt 2 || -z "$2" || "$2" == -* ]]; then
+        if [[ "$WORKFLOW" == worktree ]]; then
+          case "$1" in
+            --kind|--prefix|--topic) wt_fail "Creation blocked: $1 requires a value. Pass a value after $1." ;;
+          esac
+        fi
+        print -u2 -- "$1 requires a value and is only available with quill worktree."
+        exit 1
+      fi
       case "$1" in
         --from) WT_FROM="$2" ;;
         --branch) WT_BRANCH="$2" ;;
+        --kind) WT_KIND="$2" ;;
+        --prefix) WT_PREFIX="$2" ;;
+        --topic) WT_TOPIC="$2" ;;
         --repo) REPO_INPUT="$2" ;;
       esac
       shift 2 ;;
@@ -313,6 +359,12 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+NEEDS_PROVIDER=1
+if [[ "$WORKFLOW" == worktree ]]; then
+  wt_validate_flags
+  if [[ "$WT_ACTION" != create || "$WT_SCRIPTED" -eq 1 ]]; then NEEDS_PROVIDER=0; fi
+fi
 
 if [[ -n "$PR_CREATE_FROM" ]]; then
   [[ "$PR_PREPARE" -eq 0 ]] || { print -u2 -- "--prepare cannot be combined with --create-from."; exit 1; }
@@ -499,8 +551,7 @@ if [[ "$WHICH_REQUESTED" -eq 1 ]]; then
   exit 0
 fi
 
-if [[ "$PROVIDER" == claude && "$CLAUDE_FAST" == true &&
-      ( "$WORKFLOW" != worktree || ( "$WT_ACTION" == create && -z "$WT_BRANCH" ) ) ]]; then
+if [[ "$PROVIDER" == claude && "$CLAUDE_FAST" == true && "$NEEDS_PROVIDER" -eq 1 ]]; then
   validate_claude_fast "$CLAUDE_MODEL" "$CLAUDE_FALLBACK_MODEL" || exit 1
 fi
 
@@ -703,7 +754,7 @@ else
   fi
 fi
 
-if [[ -z "$PR_CREATE_FROM" ]]; then
+if [[ -z "$PR_CREATE_FROM" && "$WT_SCRIPTED" -eq 0 ]]; then
   CLI="$(provider_command)"
   MODEL="$(provider_model)"
   FALLBACK_MODEL="$(provider_fallback_model)"
@@ -715,10 +766,11 @@ if [[ -z "$PR_CREATE_FROM" ]]; then
     exit 1
   fi
 
-  if [[ "$WORKFLOW" != worktree || ( "$WT_ACTION" == create && -z "$WT_BRANCH" ) ]] && ! command -v "$CLI" >/dev/null 2>&1; then
+  if [[ "$NEEDS_PROVIDER" -eq 1 ]] && ! command -v "$CLI" >/dev/null 2>&1; then
     print -u2 -- "$LABEL CLI not found in PATH: $CLI"
     exit 1
   fi
+  BATCH_CONTENT_BYTES=$((MAX_PROMPT_BYTES - 12000))
 fi
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/quill.XXXXXX")"
@@ -773,7 +825,6 @@ if [[ -t 1 && "${TERM:-dumb}" != dumb && ! -v NO_COLOR ]]; then
 fi
 BATCH_COUNT=0
 BATCH_FILE_COUNT=0
-if [[ -z "$PR_CREATE_FROM" ]]; then BATCH_CONTENT_BYTES=$((MAX_PROMPT_BYTES - 12000)); fi
 
 write_output_requirements() {
   if [[ "$WORKFLOW" == "pr" ]]; then
@@ -1627,7 +1678,6 @@ create_pull_request() {
 }
 
 if [[ "$WORKFLOW" == worktree ]]; then
-  source "$SCRIPT_DIR/scripts/worktree"
   worktree_main
   exit 0
 fi

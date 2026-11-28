@@ -41,7 +41,7 @@ prompt = sys.stdin.read()
 if (root / 'fail-provider').exists(): sys.exit(1)
 Path(sys.argv[sys.argv.index('-o') + 1]).write_text((root / 'proposal').read_text())
 ''')
-        (self.root / "proposal").write_text("Branch: fix/retries\nExisting: -\nReason: A focused branch for retry behavior.\n")
+        (self.root / "proposal").write_text("Branch: issue/retries\nExisting: -\nReason: A focused branch for retry behavior.\n")
         self.script(self.package / ".deps/fzf/fzf", r'''
 assert not os.environ.get('FZF_DEFAULT_OPTS')
 options = sys.stdin.read().splitlines()
@@ -126,9 +126,77 @@ else:
     def test_ai_reads_instructions_and_proposes_branch(self):
         (self.repo / "AGENTS.md").write_text("Branch names use fix/ for defects.\n")
         self.run_quill("create", "pr", "--from", "HEAD", "--no-preview")
-        self.assertTrue((self.repo / ".worktrees/fix/retries").is_dir())
+        self.assertTrue((self.repo / ".worktrees/issue/retries").is_dir())
         self.assertIn("Branch names use fix/", (self.root / "prompt").read_text())
         self.assertIn("Task: pr", (self.root / "prompt").read_text())
+        self.assertIn("feature, issue, change-request, release", (self.root / "prompt").read_text())
+
+    def test_scripted_names_create_without_a_provider_a_preview_or_a_tty(self):
+        def forbidden(tool):
+            return f"(root / {tool!r}).touch()\nsys.exit(1)\n"
+
+        self.script(self.bin / "codex", forbidden("ai-called"))
+        self.script(self.package / ".deps/fzf/fzf", forbidden("fzf-called"))
+        for args, branch in (
+            (("--kind", "feature", "--topic", "parser-retries"), "feature/parser-retries"),
+            (("--prefix", "mst-ctrl", "--topic", "battle-choice"), "mst-ctrl/battle-choice"),
+            (("--prefix", "release/0.8.0", "--topic", "notes"), "release/0.8.0/notes"),
+            (("--kind", "release", "--topic", "notes-2"), "release/notes-2"),
+            (("--branch", "fix/retries"), "fix/retries"),
+        ):
+            with self.subTest(args=args):
+                output = self.run_quill("create", *args, "--from", "HEAD")
+                self.assertIn(f"Branch: {branch}", output.splitlines())
+                self.assertEqual(self.git("branch", "--show-current", cwd=self.repo / ".worktrees" / branch), branch)
+        self.assertFalse((self.root / "ai-called").exists())
+        self.assertFalse((self.root / "fzf-called").exists())
+
+    def test_ai_supplies_topic_for_a_selected_kind_or_prefix(self):
+        for flag, namespace in (("--kind", "issue"), ("--prefix", "team/parser")):
+            with self.subTest(flag=flag):
+                (self.root / "proposal").write_text("Topic: retries-502\nExisting: -\nReason: Covers retry failures.\n")
+                output = self.run_quill("create", flag, namespace, "retries fail on 502", "--from", "HEAD", "--no-preview")
+                self.assertIn(f"Branch: {namespace}/retries-502", output.splitlines())
+                self.assertTrue((self.repo / ".worktrees" / namespace / "retries-502").is_dir())
+
+    def test_invalid_naming_options_do_not_change_repository_state(self):
+        self.remote()
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        config = self.git("config", "--local", "--list")
+        refs = self.git("show-ref")
+        bad_topics = ("Two", "two_words", "two/words", "two--words", "two-", "two words")
+        for args, reason in (
+            (("--kind", "other", "--topic", "one"), "--kind"),
+            (("--kind", "-feature", "--topic", "one"), "--kind requires a value"),
+            (("--kind", "issue", "--prefix", "team"), "--kind"),
+            (("--branch", "one", "--kind", "issue"), "--branch"),
+            (("--branch", "one", "--prefix", "team"), "--branch"),
+            (("--branch", "one", "--topic", "two"), "--branch"),
+            (("--topic", "retry-502"), "--topic"),
+            (("--prefix", "team/", "--topic", "one"), "branch name"),
+            *((("--kind", "issue", "--topic", topic), "--topic") for topic in bad_topics),
+        ):
+            with self.subTest(args=args):
+                result = subprocess.run([str(self.package / "quill"), "worktree", "create", *args, "--no-preview"],
+                                        cwd=self.repo, env=self.env, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(len(result.stderr.splitlines()), 1)
+                self.assertTrue(result.stderr.startswith("Creation blocked: "), result.stderr)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(self.git("config", "--local", "--list"), config)
+                self.assertEqual(self.git("show-ref"), refs)
+                self.assertFalse((self.repo / ".gitignore").exists())
+                self.assertFalse((self.repo / ".worktrees").exists())
+                self.assertFalse((self.root / "prompt").exists())
+
+    def test_ai_output_must_use_a_supported_kind_and_kebab_case_topic(self):
+        for branch in ("fix/retries", "feature/Two", "release/0.8.0/notes"):
+            with self.subTest(branch=branch):
+                (self.root / "proposal").write_text(f"Branch: {branch}\nExisting: -\nReason: Retry failures.\n")
+                self.run_quill("create", "retries fail on 502", "--from", "HEAD", "--no-preview", ok=False)
+                self.assertFalse((self.repo / ".worktrees").exists())
+                self.assertFalse((self.repo / ".gitignore").exists())
 
     def test_default_base_is_fetched_remote_head_and_new_branch_has_no_upstream(self):
         remote = self.remote()
@@ -141,10 +209,78 @@ else:
         self.git("commit", "-qm", "Remote update", cwd=clone)
         self.git("push", "-q", cwd=clone)
         self.git("branch", "origin/main")  # A local branch must not shadow the remote ref.
-        self.run_quill("create", "--branch", "new-feature", "--no-preview")
+        output = self.run_quill("create", "--branch", "new-feature", "--no-preview")
         target = self.repo / ".worktrees/new-feature"
-        self.assertEqual(self.git("rev-parse", "HEAD", cwd=target), self.git("rev-parse", "HEAD", cwd=clone))
+        remote_head = self.git("rev-parse", "HEAD", cwd=clone)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=target), remote_head)
         self.assertEqual(self.git("for-each-ref", "--format=%(upstream)", "refs/heads/new-feature"), "")
+        self.assertIn("Base: main", output.splitlines())
+        self.assertEqual(self.git("config", "--local", "--get", "branch.new-feature.quill-base"), "main")
+        self.assertEqual(self.git("config", "--local", "--get", "branch.new-feature.quill-start"), remote_head)
+
+    def test_local_branch_refs_and_attached_head_record_the_base_and_start(self):
+        self.git("branch", "selected/base")
+        current = self.root / "current"
+        self.git("worktree", "add", "-q", "-b", "current/base", str(current))
+        self.git("commit", "-qm", "Current work", "--allow-empty", cwd=current)
+        for ref, base, branch in (
+            ("selected/base", "selected/base", "feature/short-ref"),
+            ("refs/heads/selected/base", "selected/base", "feature/full-ref"),
+            ("HEAD", "current/base", "feature/attached-head"),
+        ):
+            with self.subTest(ref=ref):
+                output = self.run_quill("create", "--branch", branch, "--from", ref, cwd=current)
+                start = self.git("rev-parse", "refs/heads/" + base)
+                self.assertIn(f"Base: {base}", output.splitlines())
+                self.assertEqual(self.git("config", "--local", "--get", f"branch.{branch}.quill-base"), base)
+                self.assertEqual(self.git("config", "--local", "--get", f"branch.{branch}.quill-start"), start)
+                self.assertEqual(self.git("rev-parse", "refs/heads/" + branch), start)
+
+    def test_commit_tag_and_detached_head_print_no_base_and_write_no_record(self):
+        commit = self.git("rev-parse", "HEAD")
+        self.git("tag", "snapshot")
+        self.git("switch", "-q", "--detach")
+        for ref, branch in ((commit, "from-commit"), ("snapshot", "from-tag"), ("HEAD", "from-detached")):
+            with self.subTest(ref=ref):
+                output = self.run_quill("create", "--branch", branch, "--from", ref)
+                self.assertIn(f"No base recorded: {ref} is not a branch.", output.splitlines())
+                self.assertNotIn("Base:", output)
+                self.assertEqual(self.git("rev-parse", "refs/heads/" + branch), commit)
+                config = self.git("config", "--local", "--list").splitlines()
+                self.assertFalse(any(line.startswith(f"branch.{branch}.quill-") for line in config), config)
+
+    def test_failed_base_write_keeps_the_worktree_without_a_partial_record(self):
+        branch = "feature/kept"
+        target = self.repo / ".worktrees" / branch
+        config = self.git("config", "--local", "--list")
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f"""
+if 'config' in sys.argv and 'branch.{branch}.quill-base' in sys.argv:
+    (root / 'base-write-failed').touch()
+    sys.exit(1)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+""")
+        output = self.run_quill("create", "--branch", branch, "--from", "HEAD", ok=False)
+        self.assertTrue((self.root / "base-write-failed").exists())
+        self.assertEqual(self.git("config", "--local", "--list"), config)
+        self.assertEqual(sorted(path.name for path in (self.repo / ".git").glob("config*")), ["config"])
+        self.assertEqual(self.git("symbolic-ref", "HEAD", cwd=target), f"refs/heads/{branch}")
+        self.assertIn(
+            f"Creation blocked: could not write the base record. Kept worktree {target} on branch {branch}. Check the repository Git config.",
+            output.splitlines(),
+        )
+
+    def test_base_record_respects_an_existing_git_config_lock(self):
+        lock = self.repo / ".git/config.lock"
+        lock.touch()
+        config = self.root / "shell.config"
+        config.write_text("setopt clobber_empty\n")
+        output = self.run_quill("create", "--branch", "feature/locked", "--from", "HEAD",
+                                "--config", str(config), ok=False)
+        self.assertIn("could not write the base record", output)
+        self.assertEqual(lock.read_bytes(), b"")
+        self.assertNotIn("branch.feature/locked.quill-", self.git("config", "--local", "--list"))
+        self.assertTrue((self.repo / ".worktrees/feature/locked").is_dir())
 
     def test_local_repo_requires_explicit_base(self):
         output = self.run_quill("create", "--branch", "feature", "--no-preview", ok=False)
@@ -152,7 +288,7 @@ else:
         self.assertFalse((self.repo / ".gitignore").exists())
 
     def test_invalid_proposals_and_provider_failure_do_not_mutate_repo(self):
-        for response in ("", "Branch: ../../escape\nExisting: -\nReason: invalid\n", "Branch: safe\nExisting: invented\nReason: invalid\n"):
+        for response in ("", "Branch: ../../escape\nExisting: -\nReason: invalid\n", "Branch: feature/safe\nExisting: invented\nReason: invalid\n"):
             with self.subTest(response=response):
                 (self.root / "proposal").write_text(response)
                 self.run_quill("create", "some task", "--from", "HEAD", "--no-preview", ok=False)
@@ -190,14 +326,14 @@ else:
         self.preview(["Cancel"], "some task", "--from", "HEAD")
         self.assertFalse((self.repo / ".worktrees").exists())
         existing = self.create("existing")
-        (self.root / "proposal").write_text("Branch: new-task\nExisting: existing\nReason: Related task.\n")
+        (self.root / "proposal").write_text("Branch: feature/new-task\nExisting: existing\nReason: Related task.\n")
         self.preview(["Use existing worktree"], "some task", "--from", "HEAD")
         self.assertTrue(existing.is_dir())
-        self.assertFalse((self.repo / ".worktrees/new-task").exists())
+        self.assertFalse((self.repo / ".worktrees/feature/new-task").exists())
 
     def test_preview_edit_and_approval(self):
         self.preview(["esc", "Create worktree"], "first task", "--from", "HEAD", edit="revised task")
-        self.assertTrue((self.repo / ".worktrees/fix/retries").is_dir())
+        self.assertTrue((self.repo / ".worktrees/issue/retries").is_dir())
         self.assertIn("Task: revised task", (self.root / "prompt").read_text())
         self.assertIn("Path:", (self.root / "previews").read_text())
 
@@ -270,10 +406,39 @@ else:
         self.create()
         (self.bin / "codex").unlink()
         (self.package / ".deps/fzf/fzf").unlink()
+        self.env["PATH"] = os.defpath
         output = self.run_quill("list")
         self.assertIn("[main]", output)
         self.assertIn("[linked] feature", output)
         self.assertIn("no remote", output)
+
+    def test_list_rejects_unknown_provider_and_invalid_model(self):
+        for args, error in (
+            (("--provider", "bogus"), "Unknown provider: bogus"),
+            (("--model", "bogus model"), "Settings commands cannot be combined with execution commands or a repository."),
+        ):
+            with self.subTest(args=args):
+                output = self.run_quill("list", *args, ok=False)
+                self.assertEqual(output.strip(), error)
+
+    def test_list_and_remove_validate_provider_settings_without_using_the_cli(self):
+        target = self.create()
+        config = self.root / "invalid.config"
+        config.write_text("DEFAULT_PROVIDER=codex\nCODEX_MAX_PROMPT_BYTES=invalid\n")
+        for args in (("list",), ("remove", "feature")):
+            with self.subTest(args=args):
+                output = self.run_quill(*args, "--config", str(config), ok=False)
+                self.assertIn("Invalid CODEX_MAX_PROMPT_BYTES: invalid", output)
+                self.assertFalse((self.root / "prompt").exists())
+                self.assertTrue(target.is_dir())
+
+    def test_list_and_remove_reject_topic(self):
+        target = self.create()
+        for args in (("list",), ("remove", "feature")):
+            with self.subTest(args=args):
+                output = self.run_quill(*args, "--topic", "retry", ok=False)
+                self.assertEqual(output.strip(), "Worktree command blocked: --kind, --prefix and --topic apply only to create. Use quill worktree create.")
+                self.assertTrue(target.is_dir())
 
     def test_empty_repo_cannot_create_a_worktree(self):
         empty = self.root / "empty"

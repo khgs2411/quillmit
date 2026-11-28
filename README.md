@@ -37,8 +37,8 @@ The project is Quillmit. The executable is `quill`.
 | Remove a safe worktree and keep its branch | `quill worktree remove [branch-or-path]` |
 
 `quill -f` commits and pushes without an approval prompt. Review your changes
-before running it. PR and worktree creation show an approval preview unless you
-pass `--no-preview`.
+before running it. PR creation and AI-named worktree creation show an approval
+preview unless you pass `--no-preview`.
 
 ## Features
 
@@ -67,7 +67,7 @@ at least one provider CLI:
 - Gemini CLI for `--gemini`.
 
 Quillmit does not install or authenticate provider CLIs for you. Worktree listing,
-removal, and creation with `--branch` do not require an AI CLI.
+removal, and creation with `--topic` or `--branch` do not require an AI CLI.
 
 Claude uses your existing Claude Code login; no `ANTHROPIC_API_KEY` is required.
 Calls use [safe mode](https://code.claude.com/docs/en/cli-reference) to exclude
@@ -454,15 +454,15 @@ quill pr --create-from /absolute/path/to/QUILL_PR_EDITMSG
 Use `--no-preview` to create the generated PR immediately. Use the prepare and
 `--create-from` loop above when review is needed.
 
-Worktree creation from a task description needs a terminal. Agents should first
+Worktree creation from a task description needs a terminal for its preview. Agents should first
 list existing worktrees and reuse a suitable one. When a new worktree is needed,
-choose the branch name and skip preview:
+supply the topic or full branch name:
 
 ```sh
 quill worktree list
-quill worktree create --branch fix/retries --no-preview
+quill worktree create --kind issue --topic retries
 # For a local starting point without fetching:
-quill worktree create --branch fix/local-retries --from HEAD --no-preview
+quill worktree create --kind issue --topic local-retries --from HEAD
 ```
 
 Review the listed worktrees, branch name, and starting point before creation.
@@ -509,13 +509,14 @@ Describe the task to create a linked worktree:
 ```sh
 quill worktree create "fix retries when PR creation fails"
 quill worktree list
-quill worktree remove fix/pr-retries
+quill worktree remove issue/pr-retries
 # From inside a linked worktree:
 quill worktree remove
 ```
 
-Quillmit asks your configured AI provider to propose a branch name and explain
-its choice. It supplies branch names, registered worktrees, and the first 120
+Quillmit asks your configured AI provider to propose a branch kind and topic
+and explain its choice. With `--kind` or `--prefix`, the AI proposes only the
+topic. Quillmit supplies branch names, registered worktrees, and the first 120
 lines of the main root's `AGENTS.md`, when present. Ignored file contents are not
 collected. If an existing linked worktree looks relevant, the preview offers
 **Use existing worktree** and prints its path without changing it.
@@ -527,7 +528,7 @@ Cancel stops without changing `.gitignore` or creating a branch or worktree.
 Provider options such as `--claude`, `--provider`, and `--config` also apply.
 
 New worktrees live at `<main-worktree>/.worktrees/<branch>`. A branch such as
-`fix/retries` uses nested directories. Calls from a linked worktree still use
+`issue/retries` uses nested directories. Calls from a linked worktree still use
 the main checkout's directory. On creation, Quillmit adds `/.worktrees/` to the
 main root's `.gitignore`, creating that file when needed. Existing contents are
 preserved. The change is not staged or committed. Git manages all worktree links.
@@ -550,15 +551,57 @@ quill worktree create "extend parser" --from feature/parser
 `--from` resolves an existing local ref or commit without fetching it. The
 repository must have at least one commit. Bare repository layouts are not supported.
 
-For scripted creation, supply the branch name and approve with `--no-preview`:
+Create records the base under `branch.<branch>.quill-base` and the exact
+starting commit under `branch.<branch>.quill-start` in repository Git config.
+The base is the remote default branch's local name, the local branch named by
+`--from`, or the current branch for `--from HEAD`.
+
+Successful creation exits 0 and prints `Base: <base>` on stdout when it has
+recorded a base. For a commit, detached HEAD, or another ref that does not
+name a local branch, it writes neither key and prints
+`No base recorded: <ref> is not a branch.` A config write failure exits 1,
+leaves both keys unwritten, and reports the path and branch of the kept worktree.
+
+For scripted creation, supply the topic or full branch name:
 
 ```sh
-quill worktree create --branch fix/import --from HEAD --no-preview
+quill worktree create --kind issue --topic import --from HEAD
+quill worktree create --prefix release/0.8.0 --topic notes --from HEAD
+quill worktree create --branch custom/import --from HEAD
 quill worktree list --repo /path/to/project
 ```
 
-`--branch` bypasses AI naming. `--no-preview` skips interactive approval; it can
-also be used with an AI task description. `--repo` selects the repository.
+`--kind` accepts `feature`, `issue`, `change-request` or `release`.
+`--prefix` accepts a custom prefix when the resulting branch name is valid
+in Git. Use either `--kind` or `--prefix`. For a versioned release, use a prefix
+such as `release/0.8.0`.
+
+`--topic` takes a kebab-case slug of lowercase letters and digits with single
+hyphens between words. Use it with `--kind` or `--prefix`. Quillmit joins the
+kind or prefix to the topic with a slash. `--branch` takes the full name and
+excludes `--kind`, `--prefix` and `--topic`.
+
+With `--topic` or `--branch`, create runs without AI, fzf or a terminal. With
+an AI task description, `--no-preview` skips interactive approval. `--repo`
+selects the repository. Naming validation failures exit 1 and print one
+blocked line to stderr.
+
+The naming and base-record diagnostics are:
+
+```text
+Creation blocked: <flag> requires a value. Pass a value after <flag>.
+Creation blocked: --branch cannot be combined with --kind, --prefix or --topic. Choose one naming method.
+Creation blocked: --kind cannot be combined with --prefix. Choose one.
+Creation blocked: unknown --kind. Choose feature, issue, change-request, release.
+Creation blocked: --topic requires a branch kind or prefix. Pass --kind or --prefix.
+Creation blocked: --topic must be a kebab-case slug. Use lowercase letters, digits and single hyphens between words.
+Creation blocked: invalid branch name. Supply a valid Git branch name.
+Creation blocked: the provider did not return a supported branch kind. Retry or supply --branch.
+Creation blocked: the provider did not return a kebab-case topic. Retry or supply --branch.
+Creation blocked: could not write the base record. Kept worktree <path> on branch <branch>. Check the repository Git config.
+Worktree command blocked: --kind, --prefix and --topic apply only to create. Use quill worktree create.
+```
+
 List and remove do not require AI or fzf. List shows cached push status; it does
 not fetch. Use Git to create a worktree for an existing branch; Quillmit creation
 requires a new branch and an unused destination.

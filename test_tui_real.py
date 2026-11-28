@@ -131,11 +131,11 @@ class RealWorktreeTerminal(TerminalSession, unittest.TestCase):
         return ["worktree", "create", "fix retry behavior", "--from", "HEAD", "--repo", str(self.fixture.repo)]
 
     def test_approve_creates_worktree(self):
-        target = self.fixture.repo / ".worktrees/fix/retries"
+        target = self.fixture.repo / ".worktrees/issue/retries"
         self.assertFalse(target.exists())
         self.send(b"\r")
         self.wait_file(str(target.relative_to(self.fixture.root) / ".git"))
-        self.assertEqual(self.fixture.git("branch", "--show-current", cwd=target), "fix/retries")
+        self.assertEqual(self.fixture.git("branch", "--show-current", cwd=target), "issue/retries")
 
     def test_escape_edits_intent_then_cancels(self):
         self.send(b"\x1b")

@@ -610,7 +610,8 @@ List and remove do not require AI or fzf. List shows cached push status; it does
 not fetch. Use Git to create a worktree for an existing branch; Quillmit creation
 requires a new branch and an unused destination.
 
-Removal accepts a branch name, directory name, or exact registered path. If you
+Removal accepts a branch name, directory name, or exact registered path, and
+with `--delete-branch` a local branch that no longer has a worktree. If you
 omit the target, Quillmit selects the linked worktree that contains the current
 directory. With `--repo`, it selects the linked worktree that contains that path.
 The main checkout remains protected. Removal:
@@ -647,6 +648,18 @@ be proven merged. A remote branch at the same no-commits tip blocks removal.
 Quillmit verifies the push destination and guards the deletion against changes
 to the remote tip. It deletes the remote branch first, so a rejected push
 leaves the local worktree and branch available for retry.
+
+A cleanup whose worktree is already gone can still finish. With
+`--delete-branch`, a name that matches no registered worktree but names a local
+branch selects that branch. This covers a partial removal, or a checkout a host
+removed with `git worktree remove`. The same base, proof, no-commits and
+remote-first rules apply, and the worktree checks are skipped because no
+checkout is left to check. Just before deleting, quill confirms the branch still has no
+registered worktree and its tip is unchanged. Nothing is removed, so there is
+no `Removed worktree:` or `Main worktree:` line, and `--discard-ignored` does
+nothing. A worktree that is still registered but whose directory is missing
+stays blocked: run `git worktree prune` first. Without `--delete-branch`, an
+unregistered name is refused as before.
 
 Ignored files can include `.env` and build directories. Quillmit lists blocking
 paths without reading their contents. Preserve or remove them explicitly, or

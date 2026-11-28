@@ -127,6 +127,8 @@ Create:
 Remove:
   Keep the local branch by default. Pass --delete-branch to delete it if
   it is merged into its recorded base or has no commits of its own.
+  With --delete-branch, a local branch name also works when no registered
+  worktree matches it.
   Omit the target from inside the linked worktree to select it.
 
 Land:

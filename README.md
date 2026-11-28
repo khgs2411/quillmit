@@ -535,7 +535,8 @@ New worktrees live at `<main-worktree>/.worktrees/<branch>`. A branch such as
 `issue/retries` uses nested directories. Calls from a linked worktree still use
 the main checkout's directory. On creation, Quillmit adds `/.worktrees/` to the
 main root's `.gitignore`, creating that file when needed. Existing contents are
-preserved. The change is not staged or committed. Git manages all worktree links.
+preserved. The change is not staged or committed, and only then does Quillmit print
+`The root .gitignore update is not staged or committed.` Git manages all worktree links.
 The worktree starts with committed files; local edits and ignored files are not copied.
 
 By default, Quillmit fetches the remote's default branch and starts from that
@@ -655,7 +656,7 @@ branch selects that branch. This covers a partial removal, or a checkout a host
 removed with `git worktree remove`. The same base, proof, no-commits and
 remote-first rules apply, and the worktree checks are skipped because no
 checkout is left to check. Just before deleting, quill confirms the branch still has no
-registered worktree and its tip is unchanged. Nothing is removed, so there is
+registered worktree and its tip is unchanged. No checkout is removed, so there is
 no `Removed worktree:` or `Main worktree:` line, and `--discard-ignored` does
 nothing. A worktree that is still registered but whose directory is missing
 stays blocked: run `git worktree prune` first. Without `--delete-branch`, an
@@ -668,7 +669,10 @@ before deleting those paths. This happens before Git removes the worktree, so
 the ignored files are already gone if that step later fails. All other
 removal checks apply. Remove runs
 without AI, fzf or a terminal. It exits 0 on success and 1 when blocked or
-when a step fails. The progress lines and note go to stdout:
+when a step fails. Without `--delete-branch` or `--discard-ignored`, Git's own
+stderr passes through instead. A command removal depends on also passes through
+its exit status; after a failed status, remote list, operation check or unpushed
+count, removal carries on. The progress lines and note go to stdout:
 
 ```text
 Note: gh not found; squash merges are not detected.
@@ -693,6 +697,15 @@ Removal blocked: <branch> is not merged into <base>.
 Removal blocked: the remote base could not be verified. Check the remote.
 Removal blocked: commit ancestry could not be verified. Check the repository history.
 Removal blocked: Git could not list remotes. Check the repository Git config.
+Removal blocked: Git could not list worktrees. Check the repository.
+Removal blocked: Git could not read branch configuration. Check the repository Git config.
+Removal blocked: Git could not read branch refs. Check the repository.
+Removal blocked: Git could not list ignored files. Check the worktree.
+Removal blocked: Git could not check for an operation in progress. Check the worktree.
+Removal blocked: Git could not read the worktree HEAD. Check the worktree.
+Removal blocked: Git could not read the worktree branch. Check the worktree.
+Removal blocked: Git could not read the upstream ref. Check the repository.
+Removal blocked: Git could not count unpushed commits. Check the repository history.
 Removal blocked: gh pr list exited <status>. Verify GitHub CLI access.
 Removal blocked: --delete-remote requires --delete-branch. Pass both flags.
 Removal blocked: no unambiguous remote for branch deletion. Configure a branch remote.
@@ -775,7 +788,9 @@ Already merged: <branch>
 Left untracked: <path>
 ```
 
-Landing diagnostics on stderr:
+Landing diagnostics on stderr. Retirement reports the removal diagnostics
+above, with their `Removal blocked:` prefix, except that a failed worktree listing
+just before retirement reports `Land blocked:`:
 
 ```text
 Use quill worktree create, list, remove, land, or sweep.
@@ -793,6 +808,9 @@ Land blocked: <branch> has no commits.
 Land blocked: <branch> is not proven merged into <base>.
 Land blocked: gh pr list exited <status>. Verify GitHub CLI access.
 Land blocked: Git could not list remotes. Check the repository Git config.
+Land blocked: Git could not list worktrees. Check the repository.
+Land blocked: Git could not read branch configuration. Check the repository Git config.
+Land blocked: Git could not check for an operation in progress. Check the worktree.
 Land blocked: commit ancestry could not be verified. Check the repository history.
 Land blocked: merge parents could not be verified. Check the repository history.
 In the way: <path>

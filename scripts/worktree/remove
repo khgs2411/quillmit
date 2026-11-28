@@ -1,0 +1,261 @@
+wt_worktree_changes() {
+  git -C "$1" status --porcelain=v1 --untracked-files=all --ignore-submodules=none
+}
+
+wt_operation_in_progress() {
+  local read_visible="$1" target="$2" state state_path
+  for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+    state_path="$("$read_visible" 'Git could not check for an operation in progress. Check the worktree.' optional \
+      git -C "$target" rev-parse --path-format=absolute --git-path "$state")" || exit 1
+    [[ ! -e "$state_path" ]] || return 0
+  done
+  return 1
+}
+
+wt_clean() {
+  local target="$1" changes
+  changes="$(wt_removal_status "$target")" || exit 1
+  [[ -z "$changes" ]] || wt_removal_keep 'staged, unstaged, or untracked changes exist' \
+    'Removal blocked: staged, unstaged, or untracked changes exist. Commit or preserve them first.'
+  wt_removal_visible_git_read 'Git could not list ignored files. Check the worktree.' required \
+    git -C "$target" ls-files --others --ignored --exclude-standard -z > "$TMP_DIR/ignored" || exit $?
+  if [[ -s "$TMP_DIR/ignored" && "$WT_DISCARD_IGNORED" -eq 0 ]]; then
+    wt_removal_ignored
+  fi
+  if wt_operation_in_progress wt_removal_visible_git_read "$target"; then
+    wt_removal_keep 'a Git operation is in progress' 'Removal blocked: a Git operation is in progress.'
+  fi
+}
+
+wt_discard_ignored() {
+  local target="$1" file
+  local failure='Removal blocked: ignored files could not be discarded. Preserve or remove them explicitly.'
+  while IFS= read -r -d '' file; do
+    print -r -- "Discarding ignored: $file"
+  done < "$TMP_DIR/ignored"
+  while IFS= read -r -d '' file; do
+    git --literal-pathspecs -C "$target" clean -q -f -X -- "$file" 2>/dev/null || wt_fail "$failure"
+  done < "$TMP_DIR/ignored"
+  git -C "$target" ls-files --others --ignored --exclude-standard -z > "$TMP_DIR/ignored" 2>/dev/null &&
+    [[ ! -s "$TMP_DIR/ignored" ]] || wt_fail "$failure"
+}
+
+wt_remove_remote_object() {
+  wt_fetch_ref "$1" "$2" || wt_fail 'Removal blocked: the remote branch could not be verified.'
+  print -r -- 1
+}
+
+wt_remote_deletion_tip() {
+  local branch="$1" base="$2" head="$3" proof="$4" remote="$5" endpoint remote_tip
+  local ref="refs/heads/$branch" head_available=1 WT_SWEEP_LOCAL_BASE WT_SWEEP_START
+  endpoint="$(git -C "$WT_MAIN" remote get-url --push --all "$remote" 2>/dev/null)" ||
+    wt_fail 'Removal blocked: the remote push destination could not be verified. Check the remote.'
+  [[ -n "$endpoint" && "$endpoint" != *$'\n'* ]] ||
+    wt_removal_keep 'no unambiguous remote for branch deletion' \
+      'Removal blocked: the remote push destination could not be verified. Check the remote.'
+  remote_tip="$(wt_remote_tip "$endpoint" "$ref")" ||
+    wt_fail 'Removal blocked: the remote branch could not be verified.'
+  [[ -n "$remote_tip" ]] || return 0
+  if [[ "$remote_tip" != "$head" ]]; then
+    head_available="$("$WT_REMOTE_OBJECT" "$endpoint" "$ref" "$remote_tip")" || exit 1
+  fi
+  if [[ "$proof" == merged && "$remote_tip" == "$head" ]] ||
+    { [[ "$remote_tip" != "$head" ]] && wt_merged "$branch" "$base" "$remote_tip" "$head_available"; }; then
+    WT_REMOTE_DELETE_TIP="$remote_tip"
+  else
+    wt_removal_keep "$remote/$branch is not merged into $base" "Removal blocked: $remote/$branch is not merged into $base."
+  fi
+}
+
+wt_removal_branch_matches() {
+  local target="$1" branch="$2" current_branch
+  current_branch="$(wt_removal_visible_git_read 'Git could not read the worktree branch. Check the worktree.' optional-missing \
+    git -C "$target" symbolic-ref --quiet HEAD)" || { [[ "$?" -eq 3 ]] && return 1; exit 1; }
+  [[ "$current_branch" == "refs/heads/$branch" ]]
+}
+
+wt_removal_head() {
+  wt_removal_visible_git_read 'Git could not read the worktree HEAD. Check the worktree.' "${2:-required}" \
+    git -C "$1" rev-parse HEAD
+}
+
+wt_recheck_removal() {
+  local target="$1" branch="$2" head="$3" index REPLY current_head=''
+  wt_inventory wt_removal_visible_git_read
+  wt_removal_recheck_base "$branch"
+  if [[ -z "$target" ]]; then
+    if wt_registered_worktree "$branch"; then
+      wt_removal_keep 'the worktree changed during verification' 'The worktree changed during verification. Retry.'
+    fi
+    current_head="$(wt_read_ref "refs/heads/$branch")" || exit 1
+    [[ "$current_head" == "$head" ]] ||
+      wt_removal_keep 'the branch changed during verification' 'The worktree changed during verification. Retry.'
+    return 0
+  fi
+  for ((index=1; index<=${#WT_PATHS}; index++)); do
+    [[ "${WT_PATHS[$index]:A}" != "$target" || "${WT_LOCKED[$index]}" -eq 0 ]] ||
+      wt_removal_keep 'the worktree is locked' 'Removal blocked: the worktree was locked.'
+  done
+  if wt_removal_branch_matches "$target" "$branch"; then
+    current_head="$(wt_removal_head "$target" optional)" || exit 1
+  fi
+  [[ "$current_head" == "$head" ]] ||
+    wt_removal_keep 'the worktree changed during verification' 'The worktree changed during verification. Retry.'
+  wt_clean "$target"
+}
+
+wt_removal_check_branch_tip() {
+  local branch="$1" head="$2" tip
+  local failure='the branch changed before deletion. Check its state.'
+  tip="$("$WT_GIT_READ" "$WT_LEGACY_PREFIX" "$failure" required \
+    git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$branch")" || exit 1
+  [[ "$tip" == "$head" ]] || wt_fail "Removal blocked: $failure"
+}
+
+wt_remove_local() {
+  local target="$1" branch="$2" head="$3" suffix="$4"
+  if [[ "$WT_DELETE_BRANCH" -eq 1 ]]; then wt_removal_check_branch_tip "$branch" "$head"; fi
+  if [[ -n "$target" ]]; then
+    if [[ "$WT_DISCARD_IGNORED" -eq 1 && -s "$TMP_DIR/ignored" ]]; then
+      wt_discard_ignored "$target"
+    fi
+    wt_remove_worktree "$target"
+    wt_removal_report "Removed worktree: $target"
+  fi
+  if [[ "$WT_DELETE_BRANCH" -eq 1 ]]; then
+    wt_removal_check_branch_tip "$branch" "$head"
+    git -C "$WT_MAIN" branch -D -- "$branch" >/dev/null 2>&1 ||
+      wt_fail 'Removal blocked: Git could not delete the local branch. Check its state.'
+    wt_removal_report "Deleted branch: $branch$suffix"
+  else
+    print -r -- "Preserved local branch: $branch"
+  fi
+}
+
+wt_remove_with_remote() (
+  local target="$1" branch="$2" head="$3" suffix="$4" remote="$5"
+  local ref="refs/heads/$branch"
+  git -C "$WT_MAIN" push --no-follow-tags --recurse-submodules=no --force-with-lease="$ref:$WT_REMOTE_DELETE_TIP" \
+    --delete -- "$remote" "$ref" >/dev/null 2>&1 ||
+    wt_fail "Removal blocked: Git could not delete $remote/$branch. Check the remote branch."
+
+  # Report the completed push after the local steps, even if one of them fails.
+  trap 'print -r -- "Deleted remote branch: $remote/$branch"' EXIT
+  wt_removal_recheck_after_push "$target" "$branch" "$head" "$remote"
+  wt_remove_local "$target" "$branch" "$head" "$suffix"
+)
+
+wt_check_upstream() {
+  local target="$1" branch="$2" head="$3" remotes upstream remote merge ahead
+  remotes="$(wt_removal_visible_git_read 'Git could not list remotes. Check the repository Git config.' optional \
+    git -C "$target" remote)" || exit 1
+  [[ -n "$remotes" ]] || return 0
+  upstream="$(wt_removal_visible_git_read 'Git could not read the upstream ref. Check the repository.' required \
+    git -C "$target" for-each-ref --format='%(upstream)' "refs/heads/$branch")" || exit $?
+  local config_failure='Git could not read branch configuration. Check the repository Git config.'
+  remote="$(wt_removal_visible_git_read "$config_failure" optional-missing \
+    git -C "$target" config --get "branch.$branch.remote")" || { [[ "$?" -eq 3 ]] || exit 1; remote=''; }
+  merge="$(wt_removal_visible_git_read "$config_failure" optional-missing \
+    git -C "$target" config --get "branch.$branch.merge")" || { [[ "$?" -eq 3 ]] || exit 1; merge=''; }
+  [[ "$upstream" == refs/remotes/* && -n "$remote" && "$remote" != . && "$merge" == refs/heads/* ]] ||
+    wt_fail 'Removal blocked: no remote upstream is configured. Push the branch with an upstream first.'
+  git -C "$target" fetch --no-tags "$remote" "+${merge}:$upstream" ||
+    wt_fail 'Removal blocked: the remote branch could not be verified.'
+  ahead="$(wt_removal_visible_git_read 'Git could not count unpushed commits. Check the repository history.' optional \
+    git -C "$target" rev-list --count "$upstream..$head")" || exit 1
+  [[ "$ahead" -eq 0 ]] || wt_fail 'Removal blocked: unpushed commits exist. Push them first.'
+}
+
+wt_remove() {
+  local target='' branch='' index match=0
+  local head='' remote='' base proof='' result suffix=''
+  local proven_base="${1:-}" proven_tip="${2:-}" proven_branch="${3:-}" proven_by="${4:-}" REPLY
+  local input="${WT_INPUT:-$REPO}"
+  if [[ -n "$proven_base" ]] && ! wt_registered_worktree "$proven_branch"; then
+    branch="$proven_branch"
+    head="$(wt_read_ref "refs/heads/$branch")" || exit 1
+  else
+    if [[ -n "$proven_base" ]]; then input="$REPLY"; fi
+    for ((index=1; index<=${#WT_PATHS}; index++)); do
+      if [[ "${WT_PATHS[$index]:A}" == "${input:A}" || "${WT_BRANCHES[$index]}" == "$input" || "${WT_PATHS[$index]:t}" == "$input" ]]; then
+        target="${WT_PATHS[$index]:A}"
+        branch="${WT_BRANCHES[$index]}"
+        match=$((match + 1))
+        [[ "$index" -ne 1 ]] ||
+          wt_removal_keep 'the main worktree cannot be removed' 'The main worktree cannot be removed.'
+        [[ "${WT_LOCKED[$index]}" -eq 0 ]] ||
+          wt_removal_keep 'the worktree is locked' 'Removal blocked: the worktree is locked.'
+      fi
+    done
+    if [[ "$match" -eq 0 && -n "$WT_INPUT" ]]; then
+      head="$(wt_removal_unregistered_head "$input")" || exit 1
+    fi
+    if [[ "$match" -eq 0 && -n "$head" ]]; then
+      branch="$input"
+    else
+      [[ "$match" -eq 1 ]] || wt_removal_keep 'the worktree match is ambiguous' 'Specify the exact path of one registered linked worktree.'
+      [[ -d "$target" && -n "$branch" ]] ||
+        wt_removal_keep 'the worktree is unavailable or detached' \
+          'Removal requires an available worktree attached to a local branch. Detached worktrees are not removed.'
+      head="$(wt_removal_head "$target")" || exit $?
+      wt_removal_branch_matches "$target" "$branch" ||
+        wt_removal_keep 'the worktree branch changed' 'The worktree branch changed. Retry after checking its state.'
+      wt_clean "$target"
+    fi
+  fi
+  if [[ "$WT_DELETE_BRANCH" -eq 1 ]]; then
+    if [[ -n "$proven_base" ]]; then
+      base="$proven_base"
+      [[ "$branch" == "$proven_branch" && "$head" == "$proven_tip" ]] ||
+        wt_removal_keep 'the branch changed during verification' 'The worktree changed during verification. Retry.'
+      if [[ "$proven_by" == pr ]]; then
+        wt_removal_visible_git_read 'Git could not read branch refs. Check the repository.' missing \
+          git -C "$WT_MAIN" show-ref --verify --quiet "refs/heads/$base" ||
+          wt_fail 'The worktree changed during verification. Retry.'
+      elif [[ "$proven_by" != sweep ]]; then
+        wt_ancestor "$head" "refs/heads/$base" ||
+          wt_fail 'The worktree changed during verification. Retry.'
+      fi
+      proof=merged
+    else
+      base="$(wt_base_of "$branch")" || {
+        [[ "$?" -eq 3 ]] || exit 1
+        wt_fail "Removal blocked: no base recorded for $branch."
+      }
+      if wt_merged "$branch" "$base" "$head"; then
+        proof=merged
+      else
+        result=$?
+        [[ "$result" -ne 3 ]] || wt_fail "Removal blocked: base $base not found."
+        [[ "$result" -eq 2 ]] || wt_fail "Removal blocked: $branch is not merged into $base."
+        proof=no-commits
+        suffix=' (no commits)'
+      fi
+    fi
+    if [[ "$WT_DELETE_REMOTE" -eq 1 ]]; then
+      remote="$(wt_branch_remote "$branch")" || {
+        [[ "$?" -eq 3 ]] || exit 1
+        wt_removal_keep 'no unambiguous remote for branch deletion' \
+          'Removal blocked: no unambiguous remote for branch deletion. Configure a branch remote.'
+      }
+      if [[ -n "$remote" ]]; then
+        wt_remote_deletion_tip "$branch" "$base" "$head" "$proof" "$remote"
+      fi
+    fi
+  else
+    wt_check_upstream "$target" "$branch" "$head"
+  fi
+  # Recheck after remote verification and before either deletion can happen.
+  wt_recheck_removal "$target" "$branch" "$head"
+  if wt_removal_preview "$remote" "$branch"; then return 0; fi
+  if [[ "$WT_DELETE_REMOTE" -eq 1 && -n "$WT_REMOTE_DELETE_TIP" ]]; then
+    wt_removal_check_branch_tip "$branch" "$head"
+    # Putting this call in a conditional would suppress errexit in its guards.
+    wt_remove_with_remote "$target" "$branch" "$head" "$suffix" "$remote"
+    result=$?
+    [[ "$result" -eq 0 ]] || exit "$result"
+  else
+    wt_remove_local "$target" "$branch" "$head" "$suffix"
+  fi
+  [[ -z "$target" ]] || wt_removal_report "Main worktree: $WT_MAIN"
+}

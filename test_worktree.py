@@ -26,7 +26,7 @@ class WorktreeContracts(unittest.TestCase):
         (self.package / "scripts").mkdir(parents=True)
         (self.package / ".deps/fzf").mkdir(parents=True)
         shutil.copy2(ROOT / "quill", self.package / "quill")
-        shutil.copy2(ROOT / "scripts/worktree", self.package / "scripts/worktree")
+        shutil.copytree(ROOT / "scripts/worktree", self.package / "scripts/worktree")
         shutil.copy2(ROOT / "scripts/filter-diff.py", self.package / "scripts/filter-diff.py")
         shutil.copy2(ROOT / "scripts/run-provider.py", self.package / "scripts/run-provider.py")
         (self.package / "quill.config").write_text("CODEX_FALLBACK_MODEL=\n")
@@ -67,10 +67,22 @@ else:
         return subprocess.check_output(["git", *args], cwd=cwd or self.repo, stderr=subprocess.PIPE).decode().strip()
 
     def run_quill(self, *args, ok=True, cwd=None):
-        result = subprocess.run([str(self.package / "quill"), "worktree", *args], cwd=cwd or self.repo,
-                                env=self.env, text=True, capture_output=True, timeout=20)
+        result = self.run_quill_process(*args, cwd=cwd)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result.stdout + result.stderr
+
+    def run_quill_process(self, *args, cwd=None):
+        return subprocess.run([str(self.package / "quill"), "worktree", *args], cwd=cwd or self.repo,
+                              env=self.env, text=True, capture_output=True, timeout=20)
+
+    def fail_git(self, condition, message, status):
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if {condition}:
+    print({message.rstrip()!r}, file=sys.stderr)
+    sys.exit({status})
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
 
     def create(self, name="feature", cwd=None):
         self.run_quill("create", "--branch", name, "--from", "HEAD", "--no-preview", cwd=cwd)
@@ -370,6 +382,51 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertFalse(target.exists())
         self.assertEqual(self.git("rev-parse", "feature"), head)
 
+    def test_plain_removal_warns_and_continues_after_optional_git_read_failures(self):
+        self.remote()
+        scenarios = (
+            ("feature/remote", 'sys.argv[-1:] == ["remote"]', "Simulated remote listing failure\n", 1),
+            ("feature/rev-list", '"rev-list" in sys.argv and "--count" in sys.argv',
+             "Simulated rev-list failure\n", 1),
+            ("feature/status", '"status" in sys.argv and "--porcelain=v1" in sys.argv',
+             "Simulated status failure\n", 2),
+        )
+        for branch, command, warning, occurrences in scenarios:
+            with self.subTest(branch=branch):
+                target = self.create(branch)
+                self.git("push", "-qu", "origin", branch, cwd=target)
+                head = self.git("rev-parse", branch)
+                self.fail_git(f"{command} and {str(target)!r} in sys.argv", warning, 47)
+
+                result = self.run_quill_process("remove", branch)
+
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, f"Removed worktree: {target}\nPreserved local branch: {branch}\nMain worktree: {self.repo}\n")
+                self.assertEqual(result.stderr, warning * occurrences)
+                self.assertFalse(target.exists())
+                self.assertEqual(self.git("rev-parse", branch), head)
+
+    def test_plain_removal_preserves_worktree_after_removal_and_ignore_read_failures(self):
+        scenarios = (
+            ("feature/worktree-remove", '"worktree" in sys.argv and "remove" in sys.argv and '
+             'sys.argv[-2:] == ["--", {target!r}]', 48, "Simulated worktree removal failure\n"),
+            ("feature/ignored-files", '"ls-files" in sys.argv and "--ignored" in sys.argv and '
+             '{target!r} in sys.argv', 47, "Simulated ignored-file listing failure\n"),
+        )
+        for branch, command, status, failure in scenarios:
+            with self.subTest(branch=branch):
+                target = self.create(branch)
+                head = self.git("rev-parse", branch)
+                self.fail_git(command.format(target=str(target)), failure, status)
+
+                result = self.run_quill_process("remove", branch)
+
+                self.assertEqual(result.returncode, status)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr, failure)
+                self.assertTrue(target.is_dir())
+                self.assertEqual(self.git("rev-parse", branch), head)
+
     def commit_worktree_change(self, target):
         (target / "file").write_text("branch work\n")
         self.git("commit", "-qam", "Branch work", cwd=target)
@@ -503,6 +560,29 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertNotIn("refs/heads/feature", self.git("show-ref", cwd=remote))
         self.assertTrue((self.root / "remote-write").exists())
         self.assertEqual((self.root / "fetches").read_text(), "fetch\nfetch\nfetch\n")
+
+    def test_sweep_dry_run_preserves_branches_when_preview_output_cannot_be_written(self):
+        remote = self.remote()
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.git("merge", "--ff-only", "feature")
+        self.git("push", "origin", "feature", cwd=target)
+
+        with (self.package / "quill.config").open("a") as config:
+            config.write("""
+print() {
+  [[ "$*" != *"Would delete remote branch:"* ]] || return 1
+  builtin print "$@"
+}
+""")
+
+        result = self.run_sweep("--dry-run", "--delete-remote",
+                                "--config", str(self.package / "quill.config"))
+
+        self.assertEqual(result.stdout, "would sweep feature\n")
+        self.assertTrue(target.is_dir())
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+        self.assertEqual(self.git("rev-parse", "feature", cwd=remote), tip)
 
     def test_sweep_reports_once_when_no_remote_can_be_selected_for_fetch(self):
         self.git("remote", "add", "backup", str(self.root / "missing-backup.git"))
@@ -691,6 +771,19 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "Sweep blocked: Git could not read the worktree branch. Check the worktree.\n")
         self.assertTrue(target.is_dir())
+
+    def test_sweep_preserves_worktree_when_branch_tip_read_fails(self):
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.git("merge", "--no-ff", "-m", "Merged feature", "feature")
+        self.fail_git('sys.argv[-4:] == ["show-ref", "--verify", "--hash", "refs/heads/feature"]',
+                      "fake tip read failure", 128)
+
+        result = self.run_sweep(status=1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Removal blocked: the branch changed before deletion. Check its state.\n")
+        self.assertTrue(target.is_dir())
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
 
     def test_sweep_fetch_respects_repository_remote_configuration(self):
         self.remote()
@@ -1029,6 +1122,41 @@ sys.exit(4)
         target = self.create_land_worktree()
         tip = self.commit_worktree_change(target)
         self.assert_land_uses_exact_squash_merge_proof(target, tip)
+
+    def test_land_blocks_cleanup_when_git_cannot_recheck_the_pr_base(self):
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.fake_merged_prs(tip)
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if sys.argv[-4:] == ["show-ref", "--verify", "--quiet", "refs/heads/main"]:
+    print("fake git ref failure", file=sys.stderr)
+    sys.exit(128)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        self.assert_land_blocked("Removal blocked: Git could not read branch refs. Check the repository.",
+                                 "feature", stdout="Already merged: feature\n")
+        self.assertTrue(target.is_dir())
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+
+    def test_land_replays_git_warning_when_rechecking_the_pr_base(self):
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.fake_merged_prs(tip)
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if sys.argv[-4:] == ["show-ref", "--verify", "--quiet", "refs/heads/main"]:
+    print("fake git ref warning", file=sys.stderr)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        result = self.run_land("feature")
+        self.assertEqual(result.stdout, "Already merged: feature\n"
+                         f"Removed worktree: {target}\nDeleted branch: feature\n"
+                         f"Main worktree: {self.repo}\n")
+        self.assertEqual(result.stderr, "fake git ref warning\n")
+        self.assert_branch_removed(target)
 
     def test_land_accepts_second_parent_proof_from_a_merge_reachable_through_another_merge(self):
         target = self.create_land_worktree()
@@ -1757,6 +1885,18 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),
                          "Specify the exact path of one registered linked worktree.\n")
 
+    def test_delete_branch_without_a_worktree_reports_ref_read_failure(self):
+        self.git("branch", "feature")
+        tip = self.git("rev-parse", "feature")
+        self.fail_git('"for-each-ref" in sys.argv and sys.argv[-1] == "refs/heads/feature"',
+                      "Simulated ref read failure\n", 47)
+
+        result = self.run_quill_process("remove", "feature", "--delete-branch")
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, "", "Removal blocked: Git could not read branch refs. Check the repository.\n"))
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+
     def test_delete_branch_keeps_ambiguous_worktree_matches(self):
         first = self.create("issue/shared")
         second = self.create("feature/shared")
@@ -1802,6 +1942,21 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertNotEqual(self.git("rev-parse", "main"), tip)
         self.assertEqual(self.git("rev-parse", "main", cwd=remote), tip)
         self.assertFalse((self.root / "gh-called").exists())
+
+    def test_delete_branch_ignores_inherited_sweep_git_dir(self):
+        target = self.create()
+        self.commit_worktree_change(target)
+        self.git("merge", "--ff-only", "feature")
+        sweep_git = self.root / "empty-sweep.git"
+        self.git("init", "--quiet", "--bare", str(sweep_git), cwd=self.root)
+        self.env["WT_SWEEP_GIT_DIR"] = str(sweep_git)
+
+        result = self.run_quill_process("remove", "feature", "--delete-branch")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, f"Removed worktree: {target}\nDeleted branch: feature\nMain worktree: {self.repo}\n")
+        self.assertEqual(result.stderr, "")
+        self.assert_branch_removed(target)
 
     def test_delete_squash_merged_branch_requires_a_pr_for_its_current_tip(self):
         self.remote()
@@ -1933,6 +2088,41 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assert_branch_removed(target)
         self.assertEqual(self.git("for-each-ref", "refs/heads/feature", cwd=remote), "")
 
+    def test_delete_remote_preserves_everything_when_branch_tip_read_fails(self):
+        remote = self.remote()
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "-qu", "origin", "feature", cwd=target)
+        self.git("merge", "--ff-only", "feature")
+        self.fail_git('sys.argv[-4:] == ["show-ref", "--verify", "--hash", "refs/heads/feature"]',
+                      "fake tip read failure", 128)
+
+        result = self.run_quill_process("remove", "feature", "--delete-branch", "--delete-remote")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Removal blocked: the branch changed before deletion. Check its state.\n")
+        self.assertTrue(target.is_dir())
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+        self.assertEqual(self.git("rev-parse", "feature", cwd=remote), tip)
+
+    def test_delete_remote_preserves_local_state_when_tip_read_fails_after_push(self):
+        remote = self.remote()
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "-qu", "origin", "feature", cwd=target)
+        self.git("merge", "--ff-only", "feature")
+        self.script(self.repo / ".git/hooks/pre-push", "(root / 'pushing').touch()\n")
+        self.fail_git('sys.argv[-4:] == ["show-ref", "--verify", "--hash", "refs/heads/feature"] and (root / "pushing").exists()',
+                      "fake tip read failure", 128)
+
+        result = self.run_quill_process("remove", "feature", "--delete-branch", "--delete-remote")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Removal blocked: the branch changed before deletion. Check its state.\n", result.stderr)
+        self.assertIn("Deleted remote branch: origin/feature\n", result.stdout)
+        self.assertTrue(target.is_dir())
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+        self.assertEqual(self.git("for-each-ref", "refs/heads/feature", cwd=remote), "")
+
     def test_delete_remote_can_retry_after_the_server_rejects_deletion(self):
         remote = self.remote()
         target = self.create()
@@ -1984,7 +2174,7 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
 ''')
 
         output = self.run_quill("remove", "feature", "--delete-branch", "--delete-remote", ok=False)
-        self.assertIn("fake git ignore check failure\n", output)
+        self.assertIn("Removal blocked: Git could not list ignored files. Check the worktree.\n", output)
         self.assertEqual(self.git("branch", "--list", "feature", cwd=remote), "")
         self.assertEqual(self.git("rev-parse", "feature"), tip)
         self.assertTrue(target.is_dir())
@@ -2059,6 +2249,49 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
                 self.assertEqual(ignored.read_text(), "keep")
                 self.git("restore", "--staged", "--worktree", "file", cwd=target)
                 (target / "untracked").unlink(missing_ok=True)
+
+    def test_strict_removal_blocks_when_git_cannot_read_operation_state(self):
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if "--git-path" in sys.argv and sys.argv[-1] == "MERGE_HEAD":
+    print("fake git failure", file=sys.stderr)
+    sys.exit(128)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+        for command in (("remove", "feature", "--delete-branch"),
+                        ("remove", "feature", "--discard-ignored"), ("land", "feature")):
+            with self.subTest(command=command):
+                result = subprocess.run([str(self.package / "quill"), "worktree", *command],
+                                        cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=20)
+                prefix = "Land" if command[0] == "land" else "Removal"
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr,
+                                 f"{prefix} blocked: Git could not check for an operation in progress. Check the worktree.\n")
+                self.assertTrue(target.is_dir())
+                self.assertEqual(self.git("rev-parse", "feature"), tip)
+
+    def test_strict_removal_preserves_git_warnings_on_success(self):
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if "--git-path" in sys.argv and sys.argv[-1] == "MERGE_HEAD":
+    print("warning: Git read succeeded", file=sys.stderr, flush=True)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+        for flag in ("--delete-branch", "--discard-ignored"):
+            with self.subTest(flag=flag):
+                branch = flag.removeprefix("--")
+                target = self.create(branch)
+                result = subprocess.run([str(self.package / "quill"), "worktree", "remove", branch, flag],
+                                        cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "warning: Git read succeeded\n" * 2)
+                disposition = (f"Deleted branch: {branch} (no commits)" if flag == "--delete-branch"
+                               else f"Preserved local branch: {branch}")
+                self.assertEqual(result.stdout,
+                                 f"Removed worktree: {target}\n{disposition}\nMain worktree: {self.repo}\n")
 
     def test_main_unknown_and_detached_removal_are_refused(self):
         self.run_quill("remove", str(self.repo), ok=False)

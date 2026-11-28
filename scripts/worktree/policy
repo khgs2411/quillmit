@@ -1,0 +1,160 @@
+wt_select_removal_policy() {
+  WT_GIT_READ=wt_plain_git_read
+  WT_VISIBLE_GIT_READ=wt_plain_git_read
+  WT_COMMAND_PREFIX=Removal
+  WT_LEGACY_PREFIX=Removal
+  WT_KEEP_RESULT=wt_remove_block
+  WT_REMOVAL_PREFIX=Removal
+  WT_IGNORED_RESULT=wt_remove_ignored
+  WT_RECORD_PROOF=wt_noop
+  WT_RECHECK_BASE=wt_noop
+  WT_RECHECK_AFTER_PUSH=wt_recheck_removal
+  WT_REPORT=wt_print_report
+  WT_PREVIEW=wt_no_preview
+  WT_PR_FAILURE=wt_remove_pr_failure
+  WT_SWEEP_GIT_DIR=''
+  WT_GH_NOTED=0
+  WT_GH_NOTICE_MARKER=''
+  WT_PROOF_REMOTE_BASE=wt_remove_remote_base
+  WT_REMOTE_OBJECT=wt_remove_remote_object
+  WT_UNREGISTERED_HEAD=wt_noop
+  case "$WT_ACTION" in
+    land)
+      WT_GIT_READ=wt_guarded_git_read
+      WT_VISIBLE_GIT_READ=wt_strict_visible_git_read
+      WT_COMMAND_PREFIX=Land ;;
+    remove)
+      if [[ "$WT_DELETE_BRANCH" -eq 1 ]]; then WT_UNREGISTERED_HEAD=wt_unregistered_head; fi
+      if [[ "$WT_DELETE_BRANCH$WT_DISCARD_IGNORED" != 00 ]]; then
+        WT_GIT_READ=wt_guarded_git_read
+        WT_VISIBLE_GIT_READ=wt_strict_visible_git_read
+      fi ;;
+    sweep)
+      WT_GIT_READ=wt_guarded_git_read
+      WT_VISIBLE_GIT_READ=wt_guarded_git_read
+      WT_COMMAND_PREFIX=Sweep
+      WT_REMOVAL_PREFIX=Sweep
+      WT_IGNORED_RESULT=wt_sweep_ignored
+      WT_RECORD_PROOF=wt_sweep_record_proof
+      WT_RECHECK_BASE=wt_sweep_recheck
+      WT_RECHECK_AFTER_PUSH=wt_sweep_recheck_after_push
+      WT_REPORT=wt_noop
+      WT_PREVIEW=wt_sweep_preview
+      WT_PR_FAILURE=wt_sweep_pr_failure
+      WT_KEEP_RESULT=wt_sweep_keep
+      WT_GH_NOTICE_MARKER="$TMP_DIR/sweep-gh-noted"
+      WT_PROOF_REMOTE_BASE=wt_sweep_remote_base
+      WT_REMOTE_OBJECT=wt_sweep_remote_object ;;
+  esac
+}
+
+wt_command_git_read() { "$WT_GIT_READ" "$WT_COMMAND_PREFIX" "$@"; }
+wt_command_visible_git_read() { "$WT_VISIBLE_GIT_READ" "$WT_COMMAND_PREFIX" "$@"; }
+wt_removal_git_read() { "$WT_GIT_READ" "$WT_REMOVAL_PREFIX" "$@"; }
+wt_removal_visible_git_read() { "$WT_VISIBLE_GIT_READ" "$WT_REMOVAL_PREFIX" "$@"; }
+wt_unregistered_head() { wt_read_ref "refs/heads/$1"; }
+wt_removal_unregistered_head() { "$WT_UNREGISTERED_HEAD" "$@"; }
+
+wt_plain_git_read() {
+  local on_failure="$3"
+  shift 3
+  if [[ "$on_failure" == optional* ]]; then
+    "$@" || true
+  else
+    "$@"
+  fi
+}
+
+wt_guarded_git_read() {
+  wt_guarded_git_read_to /dev/null "$@"
+}
+
+wt_strict_visible_git_read() {
+  wt_guarded_git_read_to "$TMP_DIR/removal-git-stderr" "$@"
+}
+
+# A status-1 miss must remain distinct from a blocked read in a substitution.
+wt_guarded_git_read_to() {
+  local stderr_file="$1" prefix="$2" failure="$3" on_failure="$4" result chunk
+  shift 4
+  if "$@" 2> "$stderr_file"; then
+    # Replay legacy warnings without requiring another executable on PATH.
+    if [[ -s "$stderr_file" ]]; then
+      {
+        while IFS= read -r -d '' chunk; do print -nr -u2 -- "$chunk"$'\0'; done
+        print -nr -u2 -- "$chunk"
+      } < "$stderr_file"
+    fi
+  else
+    result=$?
+    if [[ "$result" -eq 1 && "$on_failure" == *missing ]]; then return 3; fi
+    wt_fail "$prefix blocked: $failure"
+  fi
+}
+
+wt_squash_notice() {
+  if [[ "$WT_GH_NOTED" -eq 0 && ( -z "$WT_GH_NOTICE_MARKER" || ! -e "$WT_GH_NOTICE_MARKER" ) ]]; then
+    # Sweep proofs can also run inside the per-candidate removal subshell.
+    [[ -z "$WT_GH_NOTICE_MARKER" ]] || : > "$WT_GH_NOTICE_MARKER"
+    print -r -- "Note: $1; squash merges are not detected."
+    WT_GH_NOTED=1
+  fi
+}
+
+wt_remove_block() {
+  wt_fail "$2"
+}
+
+wt_sweep_keep() {
+  print -r -- "kept $WT_SWEEP_BRANCH: $1"
+  exit 2
+}
+
+wt_noop() { return 0; }
+
+wt_removal_status() {
+  "$WT_GIT_READ" "$WT_LEGACY_PREFIX" 'the worktree status could not be verified. Check the worktree.' optional \
+    wt_worktree_changes "$1"
+}
+
+wt_remove_ignored() {
+  print -u2 -- 'Removal blocked: ignored files exist. Preserve or remove them explicitly:'
+  local file
+  while IFS= read -r -d '' file; do print -u2 -r -- "  $file"; done < "$TMP_DIR/ignored"
+  exit 1
+}
+
+wt_sweep_ignored() { wt_removal_keep 'ignored files (pass --discard-ignored)'; }
+wt_removal_ignored() { "$WT_IGNORED_RESULT" "$@"; }
+wt_sweep_record_proof() { WT_SWEEP_LOCAL_BASE="$1" WT_SWEEP_START="$2"; }
+wt_removal_record_proof() { "$WT_RECORD_PROOF" "$@"; }
+wt_removal_recheck_base() { "$WT_RECHECK_BASE" "$@"; }
+
+wt_sweep_recheck_after_push() {
+  # The remote deletion has already happened, so no recheck failure is a keep.
+  (wt_recheck_removal "$1" "$2" "$3") >/dev/null 2>&1 ||
+    wt_fail "Sweep blocked: local removal checks failed after deleting $4/$2. Check the local branch and worktree, then retry."
+}
+wt_removal_recheck_after_push() { "$WT_RECHECK_AFTER_PUSH" "$@"; }
+wt_print_report() { print -r -- "$1"; }
+wt_removal_report() { "$WT_REPORT" "$@"; }
+
+wt_remove_worktree() {
+  "$WT_GIT_READ" "$WT_LEGACY_PREFIX" 'Git could not remove the worktree. Check its state.' required \
+    git -C "$WT_MAIN" worktree remove -- "$1"
+}
+
+wt_no_preview() { return 1; }
+wt_sweep_preview() {
+  [[ "$WT_DRY_RUN" -eq 1 ]] || return 1
+  if [[ -n "$WT_REMOTE_DELETE_TIP" ]]; then
+    print -r -- "Would delete remote branch: $1/$2"
+  fi
+  return 0
+}
+wt_removal_preview() { "$WT_PREVIEW" "$@"; }
+wt_removal_keep() { "$WT_KEEP_RESULT" "$@"; }
+wt_remove_pr_failure() { wt_fail "$1 blocked: gh pr list exited $2. Verify GitHub CLI access."; }
+wt_sweep_pr_failure() { wt_fail "Sweep failed: gh pr list exited $2."; }
+wt_command_pr_failure() { "$WT_PR_FAILURE" "$WT_COMMAND_PREFIX" "$@"; }
+wt_removal_pr_failure() { "$WT_PR_FAILURE" "$WT_REMOVAL_PREFIX" "$@"; }

@@ -79,8 +79,9 @@ quill worktree create [intent] [--kind K | --prefix P] [--topic TOPIC] [--branch
 - **I1.1 Kinds.** `--kind` takes `feature`, `issue`, `change-request` or
   `release`. `--prefix` takes any value that makes `<prefix>/<topic>` a valid
   ref. The two are mutually exclusive.
-- **I1.2 Topic.** `--topic` takes a kebab-case slug: lowercase letters, digits
-  and hyphens. `--branch` can't be combined with `--kind`, `--prefix` or
+- **I1.2 Topic.** `--topic` takes a kebab-case slug: words of lowercase
+  letters and digits joined by single hyphens, with no leading, trailing or
+  doubled hyphen. It requires `--kind` or `--prefix`. `--branch` can't be combined with `--kind`, `--prefix` or
   `--topic`. Without `--topic`, the AI proposes the topic, or the whole name
   when no kind or prefix is given.
 - **I1.3 Layout.** Unchanged: the worktree goes at `<main>/.worktrees/<branch>`,

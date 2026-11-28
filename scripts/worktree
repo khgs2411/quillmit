@@ -859,7 +859,7 @@ wt_land_preview() {
   local branch="$1" base="$2" base_path="$3" tip="$4" base_head="$5"
   local preview tree preview_status=0 file
   local failure="Land blocked: Git could not preview the merge of $branch into $base. Git 2.38 or later is required."
-  local -A obstructions
+  local -A obstructions tracked
   preview="$(git -C "$base_path" merge-tree --write-tree --no-messages "$base_head" "$tip" 2>/dev/null)" ||
     preview_status=$?
   (( preview_status <= 1 )) || wt_fail "$failure"
@@ -867,15 +867,17 @@ wt_land_preview() {
   tree="${preview%%$'\n'*}"
   git -C "$base_path" diff -z --name-only --no-renames --diff-filter=A "$base_head" "$tree" -- \
     > "$TMP_DIR/land-merge-additions" 2>/dev/null &&
-    wt_land_list_tree_obstructions "$base_path" "$tree" > "$TMP_DIR/land-obstructions" 2>/dev/null ||
+    wt_land_list_tree_obstructions "$base_path" "$tree" > "$TMP_DIR/land-obstructions" 2>/dev/null &&
+    git -C "$base_path" ls-tree -rz --name-only "$base_head" > "$TMP_DIR/land-base-files" 2>/dev/null ||
     wt_fail "$failure"
+  while IFS= read -r -d '' file; do tracked[$file]=1; done < "$TMP_DIR/land-base-files"
   while IFS= read -r -d '' file; do
-    [[ -e "$base_path/$file" || -L "$base_path/$file" ]] || continue
+    [[ -L "$base_path/$file" || ( -e "$base_path/$file" && ! -d "$base_path/$file" ) ]] || continue
     obstructions[$file]=1
     print -u2 -r -- "In the way: $file"
   done < "$TMP_DIR/land-merge-additions"
   while IFS= read -r -d '' file; do
-    [[ -n "${obstructions[$file]:-}" ]] && continue
+    [[ -n "${obstructions[$file]:-}" || -n "${tracked[$file]:-}" ]] && continue
     obstructions[$file]=1
     print -u2 -r -- "In the way: $file"
   done < "$TMP_DIR/land-obstructions"
@@ -895,7 +897,7 @@ wt_land_save_reset_obstructions() {
   git -C "$base_path" ls-files --others -z > "$TMP_DIR/land-before-reset" 2>/dev/null || wt_fail "$failure"
   while IFS= read -r -d '' file; do untracked[$file]=1; done < "$TMP_DIR/land-before-reset"
   while IFS= read -r -d '' file; do
-    [[ -n "${untracked[$file]:-}" ]] || continue
+    [[ -n "${untracked[$file]:-}" && -z "${additions[$file]:-}" ]] || continue
     if [[ -z "$recovery" ]]; then
       recovery="$(mktemp -d "$base_path/quill-verify-untracked.XXXXXX" 2>/dev/null)" || wt_fail "$failure"
     fi
@@ -922,8 +924,6 @@ wt_land_check_verify_state() {
 
 wt_land_clear_merge_additions() {
   local base_path="$1" file
-  local -A additions
-  while IFS= read -r -d '' file; do additions[$file]=1; done < "$TMP_DIR/land-merge-additions"
   [[ ${#additions} -gt 0 ]] || return 0
   # Include ignored files and match exact paths without traversing symlinks.
   git -C "$base_path" ls-files --others -z > "$TMP_DIR/land-untracked" 2>/dev/null || return 1
@@ -937,6 +937,10 @@ wt_land_rollback() {
   local base_path="$1" base_head="$2" partial_merge="${3:-0}" file
   local failure='Land blocked: could not restore the base after verification. Check its state.'
   local -a recovery_exclude=()
+  local -A additions
+  if (( partial_merge )); then
+    while IFS= read -r -d '' file; do additions[$file]=1; done < "$TMP_DIR/land-merge-additions"
+  fi
   wt_land_save_reset_obstructions "$base_path" "$base_head"
   git -C "$base_path" reset --hard --no-recurse-submodules "$base_head" >/dev/null 2>&1 ||
     wt_fail "$failure"

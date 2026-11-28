@@ -1091,6 +1091,37 @@ sys.exit(4)
         self.assertEqual(self.git("rev-parse", "feature"), unrelated)
         self.assertTrue(target.is_dir())
 
+    def test_land_replaces_a_tracked_file_with_a_directory(self):
+        (self.repo / "foo").write_text("base file\n")
+        self.git("add", "foo")
+        self.git("commit", "-qm", "Add file")
+        target = self.create_land_worktree()
+        (target / "foo").unlink()
+        (target / "foo").mkdir()
+        (target / "foo/bar").write_text("branch file\n")
+        self.git("add", "-A", cwd=target)
+        self.git("commit", "-qm", "Replace file with directory", cwd=target)
+
+        self.run_land("feature")
+
+        self.assertEqual((self.repo / "foo/bar").read_text(), "branch file\n")
+
+    def test_land_replaces_a_tracked_directory_with_a_file(self):
+        (self.repo / "foo").mkdir()
+        (self.repo / "foo/x").write_text("base file\n")
+        self.git("add", "foo/x")
+        self.git("commit", "-qm", "Add directory")
+        target = self.create_land_worktree()
+        (target / "foo/x").unlink()
+        (target / "foo").rmdir()
+        (target / "foo").write_text("branch file\n")
+        self.git("add", "-A", cwd=target)
+        self.git("commit", "-qm", "Replace directory with file", cwd=target)
+
+        self.run_land("feature")
+
+        self.assertEqual((self.repo / "foo").read_text(), "branch file\n")
+
     def test_land_blocks_ignored_files_in_the_way_of_the_merge(self):
         (self.repo / ".gitignore").write_text(".env\nfolder\nnode/\n")
         target = self.create_land_worktree()
@@ -1109,8 +1140,7 @@ sys.exit(4)
         result = self.run_land("feature", status=1)
 
         *paths, blocked = result.stderr.splitlines()
-        self.assertCountEqual(paths, ["In the way: .env", "In the way: node",
-                                      "In the way: folder", "In the way: node/child"])
+        self.assertCountEqual(paths, ["In the way: .env", "In the way: folder", "In the way: node/child"])
         self.assertEqual(blocked, "Land blocked: merging feature would overwrite ignored files in main's worktree.")
         self.assertEqual(result.stdout, "")
         self.assertEqual(self.base_state(), before)
@@ -1150,6 +1180,37 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertFalse((self.repo / "new file").exists())
         self.assertEqual((self.repo / "ignored").read_text(), "keep this\n")
         self.assertFalse((self.repo / ".git/MERGE_HEAD").exists())
+        self.assertTrue(target.is_dir())
+
+    def test_land_restores_file_after_partial_merge_replaces_it_with_directory(self):
+        (self.repo / "foo").write_text("base file\n")
+        self.git("add", "foo")
+        self.git("commit", "-qm", "Add file")
+        target = self.create_land_worktree()
+        (target / "foo").unlink()
+        (target / "foo").mkdir()
+        (target / "foo/bar").write_text("branch file\n")
+        self.git("add", "-A", cwd=target)
+        self.git("commit", "-qm", "Replace file with directory", cwd=target)
+        before = self.base_state()
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if len(sys.argv) > 3 and sys.argv[1] == '-C' and sys.argv[3] == 'merge':
+    base = Path(sys.argv[2])
+    (base / 'foo').unlink()
+    (base / 'foo').mkdir()
+    (base / 'foo/bar').write_text('branch file\\n')
+    sys.exit(1)
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        result = self.run_land("feature", status=1)
+
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Land blocked: Git could not merge feature into main. Check the base worktree.\n")
+        self.assertEqual(self.base_state(), before)
+        self.assertEqual((self.repo / "foo").read_text(), "base file\n")
+        self.assertEqual(list(self.repo.glob("quill-verify-untracked.*")), [])
         self.assertTrue(target.is_dir())
 
     def test_land_restores_incomplete_merge_when_git_fails(self):

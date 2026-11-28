@@ -103,8 +103,9 @@ and that the merged check matches ADR 0004.
 
 ### Checkpoint: complete, shipped the quillmit way
 
-quillmit has no PRs and no merge commits. `master` is linear, with one commit
-per feature, and it releases through `./deploy`, as set out in
+Each ticket is one commit on the working branch, which reaches `master` as a
+`--no-ff` merge or through a PR merged properly, never a fast-forward. quillmit
+releases through `./deploy`, as set out in
 [docs/releasing.md](../../releasing.md). This effort follows that, not the
 tenet effort-close route:
 
@@ -115,8 +116,8 @@ tenet effort-close route:
    - All tickets are closed, and `./scripts/check` passes on the working
      branch.
    - The effort review runs on Opus over the whole branch against `master`.
-   - The working branch is rebased onto `origin/master`, if `master` has
-     moved, and fast-forwarded into `master`.
+   - The working branch is merged into `master` with `git merge --no-ff`, or
+     through a PR that is merged properly. `master` is never fast-forwarded.
 3. **Release.** From the main checkout on `master`, run `./deploy --minor`,
    which releases 0.8.0. It:
    - runs `./scripts/check --live`

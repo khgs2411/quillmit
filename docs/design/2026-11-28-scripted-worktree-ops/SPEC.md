@@ -124,6 +124,9 @@ either the local base or its fetched remote. Failing that, it's merged when
 head is the branch's current tip, which covers squash merges. A branch that
 gained commits after its PR merged is not merged: those commits are unproven. Without `gh`, only the ancestry check runs, and the
 command prints `Note: gh not found; squash merges are not detected.` once.
+A repository with no GitHub remote is treated the same way, with a note that
+says so. A `gh` failure (auth, network) on a GitHub remote stays fatal, the
+same in `land`, `sweep` and `remove` (amended after the effort review).
 
 ### I3 `remove` extensions
 
@@ -224,7 +227,7 @@ Actors: Caller, Sweep (wt_sweep), Git, GitHub (gh), Remove (wt_remove)
    writes nothing and the real origin/* refs are left as they were.
 4. Sweep -> Git merge-base --is-ancestor feature/parser-retries master: merged
 5. Sweep -> GitHub pr list --head mst-ctrl/battle-choice --base master --state merged: #12, squash-merged   => network
-   5a. gh fails: fails "Sweep failed: gh pr list exited 1." and changes nothing further
+   5a. gh fails on a GitHub remote: fails "Sweep failed: gh pr list exited 1." and changes nothing further
 6. Sweep -> Remove.run(each merged branch, delete_branch): prints "swept feature/parser-retries", "swept mst-ctrl/battle-choice"
    6a. blocked: prints "kept mst-ctrl/battle-choice: ignored files (pass --discard-ignored)" and goes on
    6b. a merged branch with no worktree: deletes the branch only, as land's 8b, and prints "swept <branch>"
@@ -236,8 +239,8 @@ Actors: Caller, Sweep (wt_sweep), Git, GitHub (gh), Remove (wt_remove)
 - **I5.2** A `kept` line never fails a sweep. Only a git or `gh` failure exits 1.
 - **I5.3** `--dry-run` prints the same lines with `would sweep` in place of
   `swept`, and changes nothing.
-- **I5.4** Repeatable: a second run finds nothing left to sweep and prints
-  `Nothing to sweep.`
+- **I5.4** Repeatable: whenever a run sweeps nothing, it prints
+  `Nothing to sweep.` after any `kept` lines.
 
 ### I6 Output and exit codes
 

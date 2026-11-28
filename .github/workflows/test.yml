@@ -10,11 +10,30 @@ jobs:
   shell-tests:
     strategy:
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        include:
+          - os: macos-latest
+            gitleaks-platform: darwin_arm64
+          - os: ubuntu-latest
+            gitleaks-platform: linux_x64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Install Gitleaks
+        env:
+          GITLEAKS_VERSION: '8.30.1'
+          GITLEAKS_PLATFORM: ${{ matrix.gitleaks-platform }}
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_${GITLEAKS_PLATFORM}.tar.gz"
+          install_dir="$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXX")"
+          curl --fail --silent --show-error --location --output "$install_dir/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
+          tar -xzf "$install_dir/$archive" -C "$install_dir" gitleaks
+          echo "$install_dir" >> "$GITHUB_PATH"
+
+      - name: Scan for secrets
+        run: gitleaks dir . --redact --no-banner
 
       - name: Install zsh on Linux
         if: runner.os == 'Linux'

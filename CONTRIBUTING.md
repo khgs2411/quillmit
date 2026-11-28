@@ -79,7 +79,7 @@ zsh test_quill.sh
 python3 test_large_context.py
 zsh test_release.sh
 python3 test_tui.py
-python3 test_worktree.py
+python3 test_worktree.py  # Scripted naming, base recording, land, sweep and removal
 python3 test_tui_real.py
 python3 test_worktree_live.py
 ```
@@ -99,8 +99,9 @@ The staged-repository check compares the index, HEAD, and working-tree status
 before and after generation. Provider calls and logs remain in its temporary
 test directory.
 
-The worktree failure tests cover concurrent file and commit changes during fetch,
-diverged history, active Git operations with clean files, and setup failures.
+The worktree suite covers the scripted commands with temporary repositories and
+local bare remotes. It checks branch kinds and topics, base and start recording,
+merge verification and retry, sweep previews and merge proof, and removal guards.
 Also check layout in your own terminal when changing the TUI. Terminal smoke tests
 do not prove visual quality in every terminal.
 
@@ -132,7 +133,8 @@ Keep the downloaded binary out of Git. Commit the lock file and license.
 | Path | Responsibility |
 | --- | --- |
 | `quill` | CLI parsing, provider calls, commit and PR workflows |
-| `scripts/worktree` | Worktree creation, inspection, and removal checks |
+| `scripts/worktree` | Worktree creation and base recording, listing, landing, sweeping, and guarded removal |
+| `test_worktree.py` | Scripted worktree command contracts with disposable Git repositories |
 | `quill.config` | Packaged provider defaults |
 | `QUILLMIT.md` | Packaged Agent Guide, refreshed beside existing Global Instructions Files |
 | `scripts/setup-deps`, `third-party/` | Pinned TUI binary and license |

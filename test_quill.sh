@@ -1424,7 +1424,7 @@ settings.parent.mkdir()
 # Ordinary unattended installation does not depend on Python; an explicit request warns and succeeds.
 no_python_bin = target / 'no-python-bin'
 no_python_bin.mkdir()
-for name in ('zsh', 'dirname', 'tr', 'cp', 'mkdir', 'chmod', 'awk', 'uname', 'mktemp', 'shasum', 'sha256sum', 'tar', 'rm', 'mv', 'cmp', 'diff', 'cat', 'grep', 'readlink'):
+for name in ('zsh', 'dirname', 'tr', 'cp', 'mkdir', 'chmod', 'awk', 'uname', 'mktemp', 'shasum', 'sha256sum', 'tar', 'gzip', 'rm', 'mv', 'cmp', 'diff', 'cat', 'grep', 'readlink'):
     executable = shutil.which(name)
     if executable:
         (no_python_bin / name).symlink_to(executable)

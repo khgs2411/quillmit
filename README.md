@@ -510,7 +510,8 @@ Describe the task to create a linked worktree:
 ```sh
 quill worktree create "fix retries when PR creation fails"
 quill worktree list
-quill worktree remove issue/pr-retries
+# If the proposed branch was issue/retries:
+quill worktree remove issue/retries
 # From inside a linked worktree:
 quill worktree remove
 ```

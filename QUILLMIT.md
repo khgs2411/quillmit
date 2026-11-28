@@ -7,14 +7,90 @@ Use `quill` for commits and PRs instead of writing messages yourself.
 - `-p` only pushes a commit quill just made. To push existing commits, run `git push` (when allowed).
 - PR: `quill pr --base <branch> --no-preview`. Add `--closes 12,13` to close issues and `--prompt "<focus>"` to steer the description. Add `--remote <name>` if the repo has several remotes.
 - Never run plain `quill` or `quill pr` without these flags: they wait for a terminal prompt.
-- Worktree removal: `quill worktree remove [name|path]` keeps the branch. Add `--delete-branch` to delete a branch proven merged into its recorded base or one with no commits of its own. Add `--delete-remote` with it to delete a remote branch proven merged. Pass `--discard-ignored` to list and discard ignored paths. Staged, unstaged and untracked changes still block removal. See the README Worktrees section for output and exit codes.
-- Worktree landing: `quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote]` merges locally into the checked-out base. Pass `--into` to override the recorded base and quote `--verify` as one command run in that worktree before commit. Land never pushes the base. It retires the branch unless you pass `--keep`. A branch without a worktree prints `Deleted branch: <branch>` during cleanup. If removal is blocked, fix the block and run land again with the same base, even if Git already removed the worktree. Use `--discard-ignored` to list and discard ignored paths during cleanup. See the README Worktrees section for exact output and exit codes.
-- When land retires a branch, `--delete-remote` also deletes its proven merged remote branch and prints `Deleted remote branch: <remote>/<branch>`. `--keep` skips both local and remote retirement. For another worktree action, stderr reads `Worktree command blocked: --delete-remote applies only to remove, land, and sweep. Use the corresponding worktree command.`
-- A land verifier must not commit, switch branches, or change the pending merge. If it does, land stops without restoring the worktree. Otherwise, a failed verifier or an interrupt while the merge is open restores the base's HEAD, index and tracked files. `Left untracked: <path>` goes to stdout for files left by verify. The path can be in a `quill-verify-untracked.*` directory if the file obstructed restoration. `Land blocked: verify failed (exit <status>).` goes to stderr and land exits 1 on a failed verifier. INT, TERM and HUP exit 130, 143 and 129 respectively.
+
+## Worktrees
+
+### Create a worktree
+
+```sh
+quill worktree create --kind feature --topic parser-retries --from HEAD
+```
+
+Choose a branch kind (`feature`, `issue`, `change-request` or `release`) with
+`--kind`, or use `--prefix` for a custom prefix such as `release/0.8.0`.
+Supply `--topic` as lowercase letters and digits separated by single hyphens.
+This runs without AI, fzf or a terminal. The example creates
+`feature/parser-retries` under the main checkout's `.worktrees/` directory.
+Use the printed worktree path to enter it.
+
+Run the example on the branch you want as the base. `--from HEAD` records the
+current branch when attached. Use `--from` with a local branch to name the base
+explicitly, or omit it to use the remote default branch. Create records the
+starting commit alongside the base and prints `Base: <base>`. For a commit or
+detached HEAD it prints `No base recorded: <ref> is not a branch.`
+
+### Land a reviewed branch
+
+```sh
+quill worktree land feature/parser-retries --verify './scripts/check'
+```
+
+Land merges into the clean, checked-out base on this machine. Commit the work
+and leave its worktree clean before landing. Use `--into` to supply or override
+the base. Quote `--verify` as one command to run in the base worktree before
+committing the merge. Land keeps the merge local and retires the branch by
+default. Use `--keep` to skip retirement. With retirement enabled,
+`--delete-remote` also deletes the proven merged remote branch and prints
+`Deleted remote branch: <remote>/<branch>`. For a branch without a worktree,
+local retirement prints `Deleted branch: <branch>`. If retirement is blocked,
+the merge stays committed. Resolve the block and rerun land with the same base,
+even if Git already removed the worktree.
+
+### Sweep merged branches
+
+```sh
+quill worktree sweep
+```
+
+Sweep checks branches with a recorded base and retires those proven merged.
+It keeps branches with no commits of their own. A legacy branch without a
+recorded start requires a merged PR for its exact tip. Use `--dry-run` to
+preview without changes. Use `--delete-remote` to delete proven merged remote
+branches too.
+
+### Remove a worktree and its branch
+
+```sh
+quill worktree remove feature/parser-retries --delete-branch
+```
+
+Use `--delete-branch` to delete the local branch after removing the worktree
+when the branch is proven merged into its recorded base or has no commits of
+its own. Omit the flag to keep the branch. Use `--delete-remote` together with
+`--delete-branch` to delete the proven merged remote branch too. Pass the
+branch name or worktree path, or omit the target from inside the worktree.
+
+Staged, unstaged and untracked changes block worktree removal, including during
+land and sweep. To discard ignored paths during retirement or removal, pass
+`--discard-ignored`. Quill lists those paths before deleting them.
+
+### Worktree output and recovery
+
+Use `quill worktree --help` and the README Worktrees section for exact output and
+exit codes. Land, sweep and remove run without AI, fzf or a terminal. Use
+`--repo` to select a repository explicitly.
+
+**Land**
+
+
+- A land verifier must not commit, switch branches, or change the pending merge. If it does, land stops without restoring the worktree. A failed verifier or an interrupt while the merge is open, while the original commit, branch and merge state are still in place, restores the base's HEAD, index and tracked files. `Left untracked: <path>` goes to stdout for files left by verify. The path can be in a `quill-verify-untracked.*` directory if the file obstructed restoration. `Land blocked: verify failed (exit <status>).` goes to stderr and land exits 1 on a failed verifier. INT, TERM and HUP exit 130, 143 and 129 respectively.
 - If Git refuses to start the merge, stderr reads `Land blocked: Git could not merge <branch> into <base>. Check the base worktree.`
 - Rollback errors on stderr are `Land blocked: the base worktree changed during verification. Check its state.` `Land blocked: could not preserve untracked files before restoring the base. Check the worktree.` `Land blocked: could not restore the base after verification. Check its state.` `Land blocked: could not list untracked files after verification. Check the worktree.`
 - Land accepts a merged PR for the exact branch tip. For a branch without `quill-start`, land also accepts a merge in the base's history whose second parent is the branch tip. A retry with that proof prints `Already merged: <branch>` and skips verification. If Git cannot check merge parents, stderr reads `Land blocked: merge parents could not be verified. Check the repository history.`
-- Worktree sweep: `quill worktree sweep [--dry-run] [--delete-remote] [--discard-ignored] [--repo path]` checks recorded-base branches and retires those proven merged. A legacy branch without a recorded start requires an exact-tip merged PR. Use `--dry-run` to preview without changes, `--discard-ignored` to list and discard ignored paths, and `--delete-remote` to delete the proven merged remote branch too. Sweep needs no AI, fzf or terminal.
+- For an action other than remove, land or sweep, stderr reads `Worktree command blocked: --delete-remote applies only to remove, land, and sweep. Use the corresponding worktree command.`
+
+**Sweep**
+
 - Sweep stdout includes `swept <branch>`, `would sweep <branch>`, `kept <branch>: <reason>` and `Nothing to sweep.` The optional lines are `Note: several remotes and no origin; merge ancestry is checked against local refs only.`, `Note: gh not found; squash merges are not detected.`, `Discarding ignored: <path>` and `Deleted remote branch: <remote>/<branch>`. Kept branches exit 0. Git or gh failure exits 1 and stops further retirement. A failed recheck after remote deletion also exits 1 and preserves the local branch and worktree for retry. A PR lookup failure prints `Sweep failed: gh pr list exited <status>.` to stderr.
 - Sweep can report these reasons in `kept` lines.
   `no commits yet`, `no start recorded; merge unconfirmed`, `base <base> not found`, `not merged into <base>`, `ignored files (pass --discard-ignored)`.

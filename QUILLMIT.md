@@ -7,3 +7,5 @@
 - Add `--closes 12,13` to close issues or `--prompt "<focus>"` to steer the PR description.
 
 For worktree commands and recovery, see `quill worktree --help` and the [README](https://github.com/khgs2411/quillmit#worktrees).
+
+Auto mode may block removal with `--discard-ignored`; never discard secrets or local config. `./install --auto-mode-cleanup` allows it in Claude Code, but only the user may choose that.

@@ -439,7 +439,7 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
 
         result = self.run_sweep()
         self.assertEqual(result.stdout, "kept fresh: no commits yet\n"
-                         "kept legacy: not merged into main\nkept missing: base gone not found\n"
+                         "kept legacy: no start recorded; merge unconfirmed\nkept missing: base gone not found\n"
                          "Nothing to sweep.\n")
         self.assertEqual(result.stderr, "")
         self.assertTrue(all(path.is_dir() for path in (fresh, legacy, missing)))
@@ -619,6 +619,19 @@ subprocess.run(["git", "worktree", "lock", {str(target)!r}], check=True)
                          "kept legacy-a: no start recorded; merge unconfirmed\n"
                          "kept legacy-b: no start recorded; merge unconfirmed\nNothing to sweep.\n")
         self.assertEqual(result.stderr, "")
+
+    def test_sweep_reports_unconfirmed_merge_when_gh_finds_no_pr(self):
+        self.remote()
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("merge", "--no-ff", "-m", "Merged feature", "feature")
+        self.git("config", "--unset", "branch.feature.quill-start")
+        self.fake_merged_prs()
+
+        result = self.run_sweep()
+        self.assertEqual(result.stdout, "kept feature: no start recorded; merge unconfirmed\nNothing to sweep.\n")
+        self.assertEqual(result.stderr, "")
+        self.assertTrue(target.is_dir())
 
     def test_sweep_keeps_dirty_and_locked_worktrees_then_continues(self):
         dirty = self.create_land_worktree("a")

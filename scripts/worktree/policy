@@ -117,14 +117,22 @@ wt_removal_status() {
     wt_worktree_changes "$1"
 }
 
-wt_remove_ignored() {
-  print -u2 -- 'Removal blocked: ignored files exist. Preserve or remove them explicitly:'
+wt_print_ignored() {
   local file
   while IFS= read -r -d '' file; do print -u2 -r -- "  $file"; done < "$TMP_DIR/ignored"
+}
+
+wt_remove_ignored() {
+  print -u2 -- 'Removal blocked: ignored files exist. Preserve or remove them explicitly:'
+  wt_print_ignored
   exit 1
 }
 
-wt_sweep_ignored() { wt_removal_keep 'ignored files (pass --discard-ignored)'; }
+wt_sweep_ignored() {
+  print -u2 -r -- "Ignored files in $WT_SWEEP_BRANCH:"
+  wt_print_ignored
+  wt_removal_keep 'ignored files (pass --discard-ignored)'
+}
 wt_removal_ignored() { "$WT_IGNORED_RESULT" "$@"; }
 wt_sweep_record_proof() { WT_SWEEP_LOCAL_BASE="$1" WT_SWEEP_START="$2"; }
 wt_removal_record_proof() { "$WT_RECORD_PROOF" "$@"; }

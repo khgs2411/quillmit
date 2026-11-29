@@ -530,6 +530,81 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual(self.git("rev-parse", "main"), tip)
         self.assert_branch_removed(target)
 
+    def test_sweep_pull_uses_its_own_fetch_when_another_fetch_runs(self):
+        self.remote()
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "origin", "feature:main")
+        tree = self.git("rev-parse", "main^{tree}")
+        other = self.git("commit-tree", tree, "-p", "main", "-m", "Other")
+        self.git("push", "origin", f"{other}:refs/heads/other")
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+import subprocess
+args = sys.argv[1:]
+if len(args) >= 4 and args[:3] == ["-C", {str(self.repo)!r}, "fetch"] and any(
+    arg.lstrip("+") == "refs/heads/main" or arg.lstrip("+").startswith("refs/heads/main:") for arg in args
+):
+    result = subprocess.run([{real_git!r}, *args])
+    if result.returncode == 0:
+        for arg in args:
+            if arg.lstrip("+").startswith("refs/heads/main:"):
+                (root / "pull-ref").write_text(arg.split(":", 1)[1])
+        subprocess.run([{real_git!r}, "-C", {str(self.repo)!r}, "fetch", "-q", "origin", "refs/heads/other"], check=True)
+        (root / "concurrent-fetch").touch()
+    sys.exit(result.returncode)
+os.execv({real_git!r}, [{real_git!r}, *args])
+''')
+        self.run_sweep("--pull")
+        self.assertTrue((self.root / "concurrent-fetch").exists())
+        self.assertEqual(self.git("rev-parse", "main"), tip)
+        self.assert_branch_removed(target)
+        ref = (self.root / "pull-ref").read_text()
+        self.assertNotEqual(subprocess.run([real_git, "show-ref", "--verify", "--quiet", ref], cwd=self.repo).returncode, 0)
+
+    def test_sweep_pull_removes_temporary_ref_after_failed_merge(self):
+        self.remote()
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("push", "origin", "feature:main")
+        (self.repo / "file").write_text("uncommitted\n")
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+for arg in sys.argv[1:]:
+    if arg.lstrip("+").startswith("refs/heads/main:refs/worktree/quill-pull/"):
+        (root / "pull-ref").write_text(arg.split(":", 1)[1])
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+        self.run_sweep("--pull", status=1)
+        ref = (self.root / "pull-ref").read_text()
+        self.assertNotEqual(subprocess.run([real_git, "show-ref", "--verify", "--quiet", ref], cwd=self.repo).returncode, 0)
+
+    def test_sweep_does_not_remove_an_inherited_temporary_ref(self):
+        ref = "refs/worktree/quill-pull/unrelated"
+        self.git("update-ref", ref, "HEAD")
+        self.env["WT_PULL_REF"] = ref
+        self.run_sweep()
+        self.assertEqual(self.git("rev-parse", ref), self.git("rev-parse", "HEAD"))
+
+    def test_sweep_pull_does_not_remove_a_ref_reserved_by_another_invocation(self):
+        self.remote()
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+import subprocess
+args = sys.argv[1:]
+refs = [arg for arg in args if arg.startswith("refs/worktree/quill-pull/")]
+if refs and ("show-ref" in args or ("update-ref" in args and "-d" not in args)):
+    ref = refs[0]
+    (root / "raced-ref").write_text(ref)
+    subprocess.run([{real_git!r}, "-C", {str(self.repo)!r}, "update-ref", ref, "HEAD"], check=True)
+    if "show-ref" in args: sys.exit(1)
+os.execv({real_git!r}, [{real_git!r}, *args])
+''')
+        result = self.run_quill_process("sweep", "--pull")
+        self.assertNotEqual(result.returncode, 0)
+        ref = (self.root / "raced-ref").read_text()
+        self.assertEqual(self.git("rev-parse", ref), self.git("rev-parse", "HEAD"))
+
     def test_sweep_pull_up_to_date_and_missing_cached_tracking_ref(self):
         self.remote()
         self.git("tag", "main")
@@ -555,7 +630,8 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
 
     def test_sweep_pull_accepts_an_upstream_outside_heads(self):
         self.remote()
-        self.git("push", "origin", "main:refs/tags/upstream")
+        self.git("tag", "-a", "upstream", "-m", "Upstream")
+        self.git("push", "origin", "refs/tags/upstream")
         self.git("config", "branch.main.merge", "refs/tags/upstream")
         result = self.run_sweep("--pull")
         self.assertEqual(result.stdout, "main is up to date with origin/refs/tags/upstream.\nNothing to sweep.\n")
@@ -602,6 +678,13 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
             self.assertIn("Sweep blocked:", result.stderr)
             self.assertEqual(result.stdout, "")
             self.assertTrue(target.is_dir())
+
+    def test_sweep_pull_reports_malformed_upstream_without_git_usage(self):
+        self.remote()
+        self.git("config", "branch.main.merge", "--branch")
+        result = self.run_sweep("--pull", status=1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "Sweep blocked: main has no single configured upstream. Configure an upstream before pulling.\n")
 
     def test_sweep_pull_and_dry_run_refuses_before_any_effects(self):
         self.remote()

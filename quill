@@ -200,6 +200,7 @@ WT_DELETE_BRANCH=0
 WT_DELETE_REMOTE=0
 WT_DRY_RUN=0
 WT_PULL=0
+WT_PULL_REF=''
 WT_REMOTE_DELETE_TIP=""
 
 DEFAULT_PROVIDER=codex
@@ -866,6 +867,9 @@ stop_supervised_command() {
 cleanup() {
   trap '' INT TERM HUP
   stop_supervised_command
+  if [[ -n "${WT_PULL_REF:-}" ]]; then
+    wt_sweep_pull_drop_ref >/dev/null 2>&1 || true
+  fi
   if [[ -n "$PROGRESS_PID" ]]; then
     kill -TERM "$PROGRESS_PID" 2>/dev/null || true
     wait "$PROGRESS_PID" 2>/dev/null || true

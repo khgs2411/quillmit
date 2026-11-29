@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import shlex
 import shutil
 import signal
 import subprocess
@@ -337,10 +338,10 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
     def test_base_record_respects_an_existing_git_config_lock(self):
         lock = self.repo / ".git/config.lock"
         lock.touch()
-        config = self.root / "shell.config"
+        config = Path(self.env["XDG_CONFIG_HOME"]) / "quillmit/quill.config"
+        config.parent.mkdir(parents=True)
         config.write_text("setopt clobber_empty\n")
-        output = self.run_quill("create", "--branch", "feature/locked", "--from", "HEAD",
-                                "--config", str(config), ok=False)
+        output = self.run_quill("create", "--branch", "feature/locked", "--from", "HEAD", ok=False)
         self.assertIn("could not write the base record", output)
         self.assertEqual(lock.read_bytes(), b"")
         self.assertNotIn("branch.feature/locked.quill-", self.git("config", "--local", "--list"))
@@ -786,7 +787,7 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual((self.root / "fetches").read_text(), "fetch\nfetch\n")
 
         removed = self.run_sweep("--delete-remote", "--discard-ignored")
-        self.assertIn("Discarding ignored: cache\n", removed.stdout)
+        self.assertIn("Discarding ignored: 1 files in cache\n", removed.stdout)
         self.assertIn("Deleted remote branch: origin/feature\n", removed.stdout)
         self.assertTrue(removed.stdout.endswith("swept feature\n"), removed.stdout)
         self.assert_branch_removed(target)
@@ -801,16 +802,16 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.git("merge", "--ff-only", "feature")
         self.git("push", "origin", "feature", cwd=target)
 
-        with (self.package / "quill.config").open("a") as config:
-            config.write("""
+        config = Path(self.env["XDG_CONFIG_HOME"]) / "quillmit/quill.config"
+        config.parent.mkdir(parents=True)
+        config.write_text((self.package / "quill.config").read_text() + """
 print() {
   [[ "$*" != *"Would delete remote branch:"* ]] || return 1
   builtin print "$@"
 }
 """)
 
-        result = self.run_sweep("--dry-run", "--delete-remote",
-                                "--config", str(self.package / "quill.config"))
+        result = self.run_sweep("--dry-run", "--delete-remote")
 
         self.assertEqual(result.stdout, "would sweep feature\n")
         self.assertTrue(target.is_dir())
@@ -1945,7 +1946,7 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertTrue((target / "cache/data").is_file())
 
         result = self.run_land("feature", "--discard-ignored", "--verify", "exit 7")
-        self.assertEqual(result.stdout, f"Already merged: feature\nDiscarding ignored: cache/data\n"
+        self.assertEqual(result.stdout, f"Already merged: feature\nDiscarding ignored: 1 files in cache/\n"
                          f"Removed worktree: {target}\nDeleted branch: feature\nMain worktree: {self.repo}\n")
         self.assertEqual(result.stderr, "")
         self.assertEqual(self.git("rev-parse", "main"), merged)
@@ -2450,13 +2451,15 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual(self.git("rev-parse", "feature"), tip)
         self.assertTrue(target.exists())
 
-    def test_discard_ignored_lists_paths_and_preserves_the_branch(self):
+    def test_discard_ignored_prints_summary_and_preserves_the_branch(self):
         target = self.create()
         (self.repo / ".git/info/exclude").write_text("*.cache\n")
-        (target / "-first.cache").touch()
-        (target / "second file.cache").touch()
+        (target / "-first\nline.cache").touch()
+        (target / "second file").mkdir()
+        (target / "second file/one.cache").touch()
+        (target / "second file/two.cache").touch()
         self.assertEqual(self.run_quill("remove", "feature", "--discard-ignored"),
-                         "Discarding ignored: -first.cache\nDiscarding ignored: second file.cache\n"
+                         "Discarding ignored: 3 files in -first\\nline.cache, second file/\n"
                          f"Removed worktree: {target}\nPreserved local branch: feature\nMain worktree: {self.repo}\n")
         self.assertFalse(target.exists())
         self.assertTrue(self.git("rev-parse", "feature"))
@@ -2591,6 +2594,66 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertIn("[linked] feature", output)
         self.assertIn("no remote", output)
 
+    def test_protected_worktree_commands_reject_config_before_sourcing_it(self):
+        config = self.root / "external.config"
+        marker = self.root / "external-config-ran"
+        config.write_text(f"touch {shlex.quote(str(marker))}\n")
+        command_args = (
+            ("create", "--config", str(config), "--branch", "feature/reject-create-leading", "--from", "HEAD", "--no-preview"),
+            ("create", "--branch", "feature/reject-create-trailing", "--from", "HEAD", "--no-preview", "--config", str(config)),
+            ("create", "--help", "--config", str(config)),
+            ("remove", "--config", str(config), "feature"),
+            ("remove", "feature", "--config", str(config)),
+            ("remove", "--version", "--config", str(config)),
+            ("land", "--config", str(config), "feature"),
+            ("land", "feature", "--config", str(config)),
+            ("sweep", "--config", str(config), "--dry-run"),
+            ("sweep", "--dry-run", "--config", str(config)),
+        )
+
+        for args in command_args:
+            with self.subTest(args=args):
+                marker.unlink(missing_ok=True)
+                result = self.run_quill_process(*args)
+                self.assertFalse(marker.exists())
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("--config", result.stderr)
+                self.assertIn("available only with quill worktree list", result.stderr)
+
+    def test_worktree_help_and_version_do_not_source_personal_config(self):
+        marker = self.root / "personal-config-ran"
+        config = Path(self.env["XDG_CONFIG_HOME"]) / "quillmit/quill.config"
+        config.parent.mkdir(parents=True)
+        config.write_text(f"touch {shlex.quote(str(marker))}\n")
+
+        for args, expected in (
+            (("create", "--help"), "Usage:"),
+            (("remove", "--version"), "quill "),
+        ):
+            with self.subTest(args=args):
+                marker.unlink(missing_ok=True)
+                result = self.run_quill_process(*args)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(result.stdout.startswith(expected), result.stdout)
+                self.assertEqual(result.stderr, "")
+                self.assertFalse(marker.exists())
+
+    def test_worktree_help_treats_verify_value_as_data(self):
+        result = self.run_quill_process("land", "--verify", "--config", "--help")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(result.stdout.startswith("Usage:"), result.stdout)
+        self.assertEqual(result.stderr, "")
+
+    def test_worktree_help_explains_config_scope(self):
+        result = self.run_quill_process("--help")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("quill worktree list [--config file] [--repo path]", result.stdout)
+        self.assertIn("--config is supported only by list", result.stdout)
+        self.assertIn("personal quill.config", result.stdout)
+
     def test_list_rejects_unknown_provider_and_invalid_model(self):
         for args, error in (
             (("--provider", "bogus"), "Unknown provider: bogus"),
@@ -2604,9 +2667,17 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         target = self.create()
         config = self.root / "invalid.config"
         config.write_text("DEFAULT_PROVIDER=codex\nCODEX_MAX_PROMPT_BYTES=invalid\n")
+        output = self.run_quill("list", "--config", str(config), ok=False)
+        self.assertIn("Invalid CODEX_MAX_PROMPT_BYTES: invalid", output)
+        self.assertFalse((self.root / "prompt").exists())
+        self.assertTrue(target.is_dir())
+
+        personal_config = Path(self.env["XDG_CONFIG_HOME"]) / "quillmit/quill.config"
+        personal_config.parent.mkdir(parents=True)
+        personal_config.write_text(config.read_text())
         for args in (("list",), ("remove", "feature")):
             with self.subTest(args=args):
-                output = self.run_quill(*args, "--config", str(config), ok=False)
+                output = self.run_quill(*args, ok=False)
                 self.assertIn("Invalid CODEX_MAX_PROMPT_BYTES: invalid", output)
                 self.assertFalse((self.root / "prompt").exists())
                 self.assertTrue(target.is_dir())

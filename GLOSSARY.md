@@ -9,7 +9,7 @@ agents hand that work to one tool instead of doing it themselves.
 ### Agent instructions
 
 **Agent Guide**:
-Quillmit's short usage guide for AI agents, linked from each Global Instructions File.
+Quillmit's short usage guide for AI agents, which each Global Instructions File imports or tells its agent to read.
 _Avoid_: agent instructions, Quillmit block
 
 **Global Instructions File**:
@@ -17,7 +17,7 @@ An AI agent's user-wide instructions file, such as Claude Code's `CLAUDE.md` or 
 _Avoid_: global prompt, agent config
 
 **Auto mode cleanup allowance**:
-The Quillmit-owned settings in Claude Code that let auto mode run Quillmit's worktree commands without a block: permission rules for them, and a guidance entry for removals that also delete the branch, its remote branch and ignored files. Installing it needs the user's consent.
+The Quillmit-owned settings in Claude Code that let auto mode run Quillmit's worktree commands without a block: permission rules for them, and a guidance entry for removals that also delete the branch, its remote branch and ignored files. Installing it needs the user's consent. A permission rule for Land takes its own consent and is not part of it.
 _Avoid_: cleanup permission, auto mode rule
 
 ### Worktree branches

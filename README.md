@@ -1057,9 +1057,13 @@ no unambiguous remote for branch deletion
 ```
 
 Sweep-specific diagnostics go to stderr alongside the applicable shared
-worktree and removal errors documented above.
+worktree and removal errors documented above. When ignored files keep a branch,
+sweep lists their paths on stderr under `Ignored files in <branch>:` with two
+spaces before each path.
 
 ```text
+Ignored files in <branch>:
+  <path>
 Worktree command blocked: --dry-run applies only to sweep. Use quill worktree sweep.
 Sweep blocked: creation flags cannot be used with sweep. Use quill worktree create.
 Worktree command blocked: --pull applies only to sweep. Use quill worktree sweep.

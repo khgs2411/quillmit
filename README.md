@@ -756,7 +756,10 @@ The main checkout remains protected. Removal:
 - Refuses staged, unstaged and untracked changes, and active Git operations.
 - Refuses ignored files by default.
 - Fetches and verifies the branch's remote upstream when any remote is configured.
-  A missing upstream, missing remote branch, failed fetch, or unpushed commit blocks removal.
+  A missing upstream, missing remote branch, failed fetch, or unpushed commit blocks removal,
+  except when the branch has no configured upstream, has commits of its own, and its
+  tree exactly matches its recorded local `quill-base` branch. Plain removal still
+  preserves the branch in that case.
 - Allows removal without a remote when the worktree is clean and attached to a local branch.
 - Uses `git worktree remove` and preserves the local branch and its commits by default.
 

@@ -160,6 +160,28 @@ wt_remove_with_remote() (
   wt_remove_local "$target" "$branch" "$head" "$suffix"
 )
 
+# Only an entirely unconfigured upstream and identical local trees prove this case.
+wt_local_landed_tree() {
+  local target="$1" branch="$2" head="$3" base start start_commit base_tip head_tree base_tree value result
+  for value in remote merge; do
+    git -C "$target" config --get-all "branch.$branch.$value" >/dev/null 2>&1
+    result=$?
+    [[ "$result" -eq 1 ]] || return 1
+  done
+  base="$(git -C "$WT_MAIN" config --get-all "branch.$branch.quill-base" 2>/dev/null)" || return 1
+  start="$(git -C "$WT_MAIN" config --get-all "branch.$branch.quill-start" 2>/dev/null)" || return 1
+  [[ -n "$base" && "$base" != "$branch" && "$base" != *$'\n'* &&
+     -n "$start" && "$start" != *$'\n'* && "$head" != "$start" ]] || return 1
+  start_commit="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT_MAIN" rev-parse --verify --quiet --end-of-options "$start^{commit}" 2>/dev/null)" || return 1
+  [[ "$start_commit" == "$start" ]] || return 1
+  base_tip="$(git -C "$WT_MAIN" show-ref --verify --hash "refs/heads/$base" 2>/dev/null)" || return 1
+  head_tree="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT_MAIN" rev-parse --verify --quiet "$head^{tree}" 2>/dev/null)" || return 1
+  base_tree="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WT_MAIN" rev-parse --verify --quiet "$base_tip^{tree}" 2>/dev/null)" || return 1
+  [[ "$head_tree" == "$base_tree" ]] || return 1
+  WT_PLAIN_PROOF_BASE="$base"
+  WT_PLAIN_PROOF_TIP="$base_tip"
+}
+
 wt_check_upstream() {
   local target="$1" branch="$2" head="$3" remotes upstream remote merge ahead
   remotes="$(wt_removal_visible_git_read 'Git could not list remotes. Check the repository Git config.' optional \
@@ -172,6 +194,9 @@ wt_check_upstream() {
     git -C "$target" config --get "branch.$branch.remote")" || { [[ "$?" -eq 3 ]] || exit 1; remote=''; }
   merge="$(wt_removal_visible_git_read "$config_failure" optional-missing \
     git -C "$target" config --get "branch.$branch.merge")" || { [[ "$?" -eq 3 ]] || exit 1; merge=''; }
+  if [[ -z "$upstream" && -z "$remote" && -z "$merge" ]] && wt_local_landed_tree "$target" "$branch" "$head"; then
+    return 0
+  fi
   [[ "$upstream" == refs/remotes/* && -n "$remote" && "$remote" != . && "$merge" == refs/heads/* ]] ||
     wt_fail 'Removal blocked: no remote upstream is configured. Push the branch with an upstream first.'
   git -C "$target" fetch --no-tags "$remote" "+${merge}:$upstream" ||
@@ -183,7 +208,8 @@ wt_check_upstream() {
 
 wt_remove() {
   local target='' branch='' index match=0
-  local head='' remote='' base proof='' result suffix=''
+  local head='' remote='' base proof='' result suffix='' WT_PLAIN_PROOF_BASE='' WT_PLAIN_PROOF_TIP=''
+  local checked_base checked_tip
   local proven_base="${1:-}" proven_tip="${2:-}" proven_branch="${3:-}" proven_by="${4:-}" REPLY
   local input="${WT_INPUT:-$REPO}"
   if [[ -n "$proven_base" ]] && ! wt_registered_worktree "$proven_branch"; then
@@ -262,6 +288,12 @@ wt_remove() {
   fi
   # Recheck after remote verification and before either deletion can happen.
   wt_recheck_removal "$target" "$branch" "$head"
+  if [[ -n "$WT_PLAIN_PROOF_BASE" ]]; then
+    checked_base="$WT_PLAIN_PROOF_BASE" checked_tip="$WT_PLAIN_PROOF_TIP"
+    wt_local_landed_tree "$target" "$branch" "$head" &&
+      [[ "$WT_PLAIN_PROOF_BASE" == "$checked_base" && "$WT_PLAIN_PROOF_TIP" == "$checked_tip" ]] ||
+      wt_fail 'Removal blocked: no remote upstream is configured. Push the branch with an upstream first.'
+  fi
   if wt_removal_preview "$remote" "$branch"; then return 0; fi
   if [[ "$WT_DELETE_REMOTE" -eq 1 && -n "$WT_REMOTE_DELETE_TIP" ]]; then
     wt_removal_check_branch_tip "$branch" "$head"

@@ -129,6 +129,8 @@ Remove:
   it is merged into its recorded base or has no commits of its own.
   With --delete-branch, a local branch name also works when no registered
   worktree matches it.
+  Plain remove also works without a configured upstream when the branch has
+  commits of its own and its tree exactly matches its recorded local quill-base.
   Omit the target from inside the linked worktree to select it.
 
 Land:

@@ -1651,16 +1651,12 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
   cat > "$target/expected-guide" <<'GUIDE'
 # Quillmit Agent Guide
 
-Run git yourself, without a subagent.
+- **Commit:** `quill -c` (staged) or `quill -a -c` (all). `-p` also pushes; `quill -f` stages, commits and pushes.
+- **Review first:** `quill --prepare` writes the message without committing.
+- **Pull request:** after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
+- **Worktrees:** `create`, `list`, `remove`, `land` (merges locally, never pushes), `sweep` (retires merged branches); `--repo <path>` picks the repository. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
 
-- **quill commits:** `quill -c` (staged) or `quill -a -c` (all). When authorized to push, add `-p` or use `quill -f`.
-- **quill opens PRs:** `git push -u <remote> <branch>`, then `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
-- **quill runs worktrees:** `quill worktree create|list|land|sweep|remove`. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
-- **git does the rest,** including `git push` of existing commits. **`gh` merges PRs.**
-
-Permissions match commands as typed: bare `quill`, one per call, inside the repository. Report a block; never skip or work around it.
-
-`--discard-ignored` deletes `.env` too: never discard secrets or local config. Only the user may run `./install --auto-mode-cleanup`.
+`--discard-ignored` deletes ignored files, `.env` included. Plain `quill` needs a terminal. `quill --help` lists every option.
 GUIDE
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" >/dev/null 2>&1
   print -- stale > "$CODEX_HOME/QUILLMIT.md"

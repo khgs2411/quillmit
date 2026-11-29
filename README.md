@@ -127,7 +127,8 @@ By default, install links the Agent Guide into existing Claude Code and Codex
 Global Instructions Files. Use `./install --no-agent-guide` to opt out; this
 choice is remembered across reinstalls and upgrades. In a terminal, install also
 asks once whether to add the [auto mode cleanup allowance](#auto-mode-cleanup-allowance)
-to Claude Code; the default is no.
+to Claude Code, and while it is on, whether to add the [land rule](#land-rule);
+the default for both is no.
 
 Install a published version from the [releases page](https://github.com/khgs2411/quillmit/releases/latest).
 For version `0.5.0`:
@@ -323,6 +324,11 @@ Also add a permission rule for quill worktree land? Land merges into the base br
 All three errors exit `1` and change nothing.
 
 ## Uninstall or return to an older release
+
+To take Quillmit out of your agents, first run
+`./install --no-agent-guide --no-auto-mode-cleanup`: it removes the Agent Guide
+lines and the `settings.json` entry and rules, which removing the files below
+leaves in place.
 
 For the default locations, first confirm that the following paths contain your
 Quillmit launcher and packages. Then remove them:

@@ -355,6 +355,14 @@ installer does not retain previous packages for offline rollback.
 Use `./quill` to run the source checkout. Changes in the checkout do not update
 an installed copy. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and checks.
 
+Use `./scripts/check --quick` for fast feedback while working. It runs all
+shell syntax checks and the CLI, release, large-context, and simulated TUI
+suites. It leaves the many Git-heavy worktree cases and the real terminal
+tests to the full gate, so quick mode needs neither the fzf download nor a
+pseudo-terminal. On success it prints `Quick subset checks passed.`. Run
+`./scripts/check` before handing back a change.
+Combining `--quick` with `--live` is a usage error (exit 1).
+
 Maintainers use `./deploy` to commit and publish all working-tree changes.
 It runs all tests, including live AI smoke tests, verifies an isolated install,
 waits for CI, publishes the release, then

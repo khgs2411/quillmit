@@ -273,7 +273,51 @@ contains "$(cat "$CASE/output")" 'Another deploy may be running'
 [[ "$(cat "$CASE/repo/VERSION")" == 1.2.3 ]] || fail 'competing release bumped version'
 }
 
+test_check_quick() {
+  local repo="$TMP_ROOT/check-fixture" file args output
+  mkdir -p "$repo/scripts/worktree"
+  cp "$ROOT/scripts/check" "$ROOT/scripts/check_offline.ts" "$repo/scripts/"
+  for file in quill install deploy scripts/version scripts/setup-deps scripts/worktree/stub scripts/test-case-dispatch test_quill.sh test_release.sh; do
+    print -rl -- '#!/bin/zsh' 'if [[ "${1:-}" == --list-cases ]]; then print -- fixture; else touch "$0.ran"; fi' > "$repo/$file"
+    chmod +x "$repo/$file"
+  done
+  for file in test_large_context.ts test_tui.ts test_worktree.ts test_tui_real.ts; do
+    print -r -- 'if (process.argv.includes("--list-cases")) console.log("fixture"); else await Bun.write(import.meta.path + ".ran", "");' > "$repo/$file"
+  done
+  cp "$ROOT/scripts/check_offline_worker.ts" "$repo/scripts/"
+  print -r -- 'export class CaseSkipped extends Error {}' 'export const cleanupSeed = () => {};' 'export const cases = { fixture: async () => { await Bun.write("test_worktree.ts.ran", ""); } };' 'if (import.meta.main && process.argv.includes("--list-cases")) console.log("fixture");' > "$repo/test_worktree.ts"
+
+  (cd "$repo" && ./scripts/check --quick) > "$repo/output" 2>&1 || { cat "$repo/output"; fail 'quick check failed'; }
+  output="$(cat "$repo/output")"
+  contains "$output" 'Quick subset checks passed.'
+  [[ "$output" != *'All requested checks passed.'* ]] || fail 'quick claimed full checks passed'
+  for file in test_quill.sh test_large_context.ts test_release.sh test_tui.ts; do
+    [[ -f "$repo/$file.ran" ]] || fail "quick omitted $file"
+  done
+  for file in scripts/setup-deps test_worktree.ts test_tui_real.ts; do
+    [[ ! -f "$repo/$file.ran" ]] || fail "quick ran $file"
+  done
+  (cd "$repo" && bun --no-env-file --config=/dev/null scripts/check_offline.ts --quick) > "$repo/output" 2>&1 || fail 'direct quick runner failed'
+  contains "$(cat "$repo/output")" 'Quick subset checks passed.'
+  (cd "$repo" && ./scripts/check) > "$repo/output" 2>&1 || { cat "$repo/output"; fail 'full fixture check failed'; }
+  contains "$(cat "$repo/output")" 'All requested checks passed.'
+  for file in scripts/setup-deps test_worktree.ts test_tui_real.ts; do
+    [[ -f "$repo/$file.ran" ]] || fail "full check omitted $file"
+  done
+  for args in '--quick --live' '--live --quick'; do
+    if (cd "$repo" && ./scripts/check ${=args}) > "$repo/output" 2>&1; then fail "accepted $args"; fi
+    contains "$(cat "$repo/output")" 'Usage:'
+  done
+  if (cd "$repo" && bun --no-env-file --config=/dev/null scripts/check_offline.ts --bad) > "$repo/output" 2>&1; then fail 'runner accepted bad option'; fi
+  contains "$(cat "$repo/output")" 'Usage:'
+  (cd "$repo" && ./scripts/check --help) > "$repo/output" 2>&1
+  contains "$(cat "$repo/output")" '--quick'
+  print -- 'if then' > "$repo/quill"
+  if (cd "$repo" && ./scripts/check --quick) > "$repo/output" 2>&1; then fail 'quick skipped syntax checks'; fi
+}
+
 CASES=(
+  test_check_quick
   test_prepared
   test_committed_version
   test_clean_committed_version

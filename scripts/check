@@ -3,19 +3,26 @@ set -euo pipefail
 ROOT="${0:A:h:h}"
 cd "$ROOT"
 live=0
+quick=0
+usage='Usage: scripts/check [--live | --quick]'
 case "${1:-}" in
   '') ;;
   --live) live=1 ;;
+  --quick) quick=1 ;;
   -h|--help)
-    print -- 'Usage: scripts/check [--live]'
+    print -- "$usage"
     print -- 'Run offline suites and real terminal tests. --live also calls the configured AI provider.'
+    print -- '--quick runs the faster offline subset without the scripted worktree and real terminal suites.'
     exit 0 ;;
-  *) print -u2 -- 'Usage: scripts/check [--live]'; exit 1 ;;
+  *) print -u2 -- "$usage"; exit 1 ;;
 esac
-[[ $# -le 1 ]] || { print -u2 -- 'Use only --live.'; exit 1; }
+[[ $# -le 1 ]] || { print -u2 -- "$usage"; exit 1; }
 for script in quill install deploy scripts/version scripts/setup-deps scripts/worktree/* scripts/check scripts/test-case-dispatch test_quill.sh test_release.sh; do
   zsh -n "$script"
 done
+if [[ "$quick" -eq 1 ]]; then
+  exec bun --no-env-file --config=/dev/null scripts/check_offline.ts --quick
+fi
 bun --no-env-file --config=/dev/null scripts/check_offline.ts
 if [[ "$live" -eq 1 ]]; then bun --no-env-file --config=/dev/null test_worktree_live.ts; fi
 print -- 'All requested checks passed.'

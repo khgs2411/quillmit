@@ -35,9 +35,10 @@ async function runCommand(command: string[]): Promise<Outcome> {
   return { passed: status === 0, skipped: false, output };
 }
 
-async function discoverSuites() {
+async function discoverSuites(quick: boolean) {
   const suites = new Map<string, Case[]>();
   for (const [suite, command] of suiteCommands) {
+    if (quick && (suite === worktreeSuite || suite === realSuite)) continue;
     const result = await commandOutput([...command, "--list-cases"]);
     if (result.status) throw new Error(`${suite} case discovery exited with status ${result.status}\n${result.stdout}${result.stderr}`);
     const names = result.stdout.split(/\r?\n/).filter(Boolean);
@@ -68,8 +69,8 @@ function reportSuite(suite: string, cases: Case[], results: TimedOutcome[]) {
   return failed === 0;
 }
 
-async function main() {
-  const suites = await discoverSuites();
+async function main(quick: boolean) {
+  const suites = await discoverSuites(quick);
   const queue: Case[] = [];
   const lists = [...suites.values()];
   for (let index = 0; index < Math.max(...lists.map(cases => cases.length)); index++) {
@@ -79,7 +80,7 @@ async function main() {
   const results = new Map(queue.map(test => [test, Promise.withResolvers<TimedOutcome>()]));
   let resolveSetup!: (result: TimedOutcome) => void;
   const setup = new Promise<TimedOutcome>(resolve => { resolveSetup = resolve; });
-  let next = -1;
+  let next = quick ? 0 : -1;
   async function slot() {
     let worker: Worker | undefined;
     const message = (value: string | null) => new Promise<Outcome | null>((resolve, reject) => {
@@ -112,21 +113,30 @@ async function main() {
   }
   const slots = Array.from({ length: poolWidth }, () => slot());
   async function reportSuites() {
-    const setupResult = await setup;
-    console.log(`scripts/setup-deps: ${((setupResult.finished - setupResult.started) / 1000).toFixed(2)}s`);
-    console.log(setupResult.outcome.output.trimEnd());
-    let passed = setupResult.outcome.passed;
+    const setupResult = quick ? undefined : await setup;
+    if (setupResult) {
+      console.log(`scripts/setup-deps: ${((setupResult.finished - setupResult.started) / 1000).toFixed(2)}s`);
+      console.log(setupResult.outcome.output.trimEnd());
+    }
+    let passed = setupResult?.outcome.passed ?? true;
     for (const [suite, cases] of suites) {
-      if (suite === realSuite && !setupResult.outcome.passed) console.log(`${suite}: blocked by scripts/setup-deps failure`);
+      if (suite === realSuite && setupResult && !setupResult.outcome.passed) console.log(`${suite}: blocked by scripts/setup-deps failure`);
       else {
         const outcomes = await Promise.all(cases.map(test => results.get(test)!.promise));
         if (!reportSuite(suite, cases, outcomes)) passed = false;
       }
     }
+    if (quick && passed) console.log("Quick subset checks passed.");
     return passed ? 0 : 1;
   }
   const [status] = await Promise.all([reportSuites(), Promise.all(slots)]);
   return status;
 }
 
-if (import.meta.main) process.exitCode = await main();
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  if (args.length > 0 && !(args.length === 1 && args[0] === "--quick")) {
+    console.error("Usage: bun scripts/check_offline.ts [--quick]");
+    process.exitCode = 1;
+  } else process.exitCode = await main(args.length === 1);
+}

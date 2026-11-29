@@ -40,6 +40,13 @@ and real fzf terminal tests. It downloads the pinned private fzf binary. It need
 Bun 1.4.4, Python 3.9 or later, and pseudo-terminal access. AI and GitHub commands
 are fake in these suites. Git repositories, worktrees, and local bare remotes are real.
 
+For fast feedback while working, run `./scripts/check --quick`. It keeps all
+shell syntax checks and the CLI, release, large-context, and simulated TUI
+suites. The scripted worktree suite accounts for most cases and creates many
+Git fixtures. The real TUI suite needs the pinned fzf download and
+pseudo-terminals. Both suites run in the full offline gate required before
+handing back a change. `--quick` and `--live` are mutually exclusive.
+
 For the complete release gate, including real AI usage:
 
 ```sh

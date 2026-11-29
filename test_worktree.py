@@ -94,7 +94,8 @@ class WorktreeContracts(unittest.TestCase):
         self.package = self.root / "package"
         self.bin = self.root / "bin"
         self.env = dict(os.environ, WT_TEST_ROOT=str(self.root), PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
-                        XDG_CACHE_HOME=str(self.root / "cache"), FZF_DEFAULT_OPTS="--filter=Create")
+                        XDG_CACHE_HOME=str(self.root / "cache"), XDG_CONFIG_HOME=str(self.root / "config"),
+                        FZF_DEFAULT_OPTS="--filter=Create")
 
     def script(self, path, body):
         _write_script(path, body)

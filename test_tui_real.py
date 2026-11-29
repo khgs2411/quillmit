@@ -31,9 +31,8 @@ class TerminalSession:
         shutil.copy2(dependency, self.fixture.package / ".deps/fzf/fzf")
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            env = dict(os.environ, TERM="xterm-256color", FLOW_ROOT=str(self.fixture.root),
+            env = dict(self.fixture.env, TERM="xterm-256color", FLOW_ROOT=str(self.fixture.root),
                        WT_TEST_ROOT=str(self.fixture.root),
-                       PATH=str(self.fixture.bin) + os.pathsep + os.environ["PATH"],
                        FZF_DEFAULT_OPTS="--filter=stable --bind=start:accept")
             os.chdir(self.fixture.root)
             os.execve(str(self.fixture.package / "quill"),

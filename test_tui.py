@@ -22,6 +22,10 @@ class PullRequestFlow(unittest.TestCase):
         self.repo = self.root / "repo"
         self.package = self.root / "package"
         self.bin = self.root / "bin"
+        self.env = dict(os.environ, FLOW_ROOT=str(self.root),
+                        PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
+                        XDG_CACHE_HOME=str(self.root / "cache"),
+                        XDG_CONFIG_HOME=str(self.root / "config"))
         self.bin.mkdir()
         (self.package / ".deps/fzf").mkdir(parents=True)
         shutil.copy2(ROOT / "quill", self.package / "quill")
@@ -91,9 +95,7 @@ else:
 
     def run_flow(self, actions, *args, expected_success=True, workflow="pr", choices=()):
         (self.root / "actions").write_text("\n".join(actions))
-        env = dict(os.environ, FLOW_ROOT=str(self.root),
-                   PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
-                   XDG_CACHE_HOME=str(self.root / "cache"),
+        env = dict(self.env,
                    FZF_DEFAULT_OPTS="--filter=master --bind=start:accept",
                    FZF_DEFAULT_OPTS_FILE="/not/a/real/file")
         master, slave = pty.openpty()
@@ -171,10 +173,7 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_text("Title\n\nBody for " + base 
         result = subprocess.run(
             [str(self.package / "quill"), "pr", "--prepare", "--base", "master",
              "--closes", "3,4", str(linked)], stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            env=dict(os.environ, FLOW_ROOT=str(self.root),
-                     PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
-                     XDG_CACHE_HOME=str(self.root / "cache")))
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         draft = Path(result.stdout.decode().splitlines()[-1])
         expected = self.git("rev-parse", "--path-format=absolute", "--git-path",

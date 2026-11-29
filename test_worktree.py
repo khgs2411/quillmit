@@ -37,8 +37,8 @@ def _populate_fixture(root):
     (package / ".deps/fzf").mkdir(parents=True)
     shutil.copy2(ROOT / "quill", package / "quill")
     shutil.copytree(ROOT / "scripts/worktree", package / "scripts/worktree")
-    shutil.copy2(ROOT / "scripts/filter-diff.py", package / "scripts/filter-diff.py")
-    shutil.copy2(ROOT / "scripts/run-provider.py", package / "scripts/run-provider.py")
+    shutil.copy2(ROOT / "scripts/filter-diff.ts", package / "scripts/filter-diff.ts")
+    shutil.copy2(ROOT / "scripts/run-provider.ts", package / "scripts/run-provider.ts")
     (package / "quill.config").write_text("CODEX_FALLBACK_MODEL=\n")
 
     _git(repo, "init", "-q", "-b", "main", str(repo), cwd=root)

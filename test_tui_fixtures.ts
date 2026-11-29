@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const SOURCE = import.meta.dir;
 export class Fixture {
-  root = mkdtempSync(join(tmpdir(), "quill-tui-"));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "quill-tui-")));
   repo: string;
   package = join(this.root, "package");
   bin = join(this.root, "bin");
@@ -14,7 +14,7 @@ export class Fixture {
 
   constructor(public kind: "pr" | "worktree") {
     this.repo = join(this.root, kind === "pr" ? "repo" : "project with spaces");
-    this.env = { ...process.env, FLOW_ROOT: this.root, WT_TEST_ROOT: this.root, TUI_FIXTURE_KIND: kind,
+    this.env = { ...process.env, FLOW_ROOT: this.root, WT_TEST_ROOT: this.root, TUI_FIXTURE_KIND: kind, TUI_FIXTURE_SCRIPT: import.meta.path,
       PATH: `${this.bin}:${process.env.PATH}`, XDG_CACHE_HOME: join(this.root, "cache"),
       XDG_CONFIG_HOME: join(this.root, "config") };
     try {
@@ -43,7 +43,7 @@ export class Fixture {
       } else writeFileSync(join(this.root, "proposal"), "Branch: issue/retries\nExisting: -\nReason: A focused branch for retry behavior.\n");
       for (const name of kind === "pr" ? ["codex", "gh"] : ["codex"]) {
         const path = join(this.bin, name);
-        writeFileSync(path, `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "${import.meta.path}" --fake-${name} "$@"\n`);
+        writeFileSync(path, `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$TUI_FIXTURE_SCRIPT" --fake-${name} "$@"\n`);
         chmodSync(path, 0o755);
       }
     } catch (error) { this.cleanup(); throw error; }

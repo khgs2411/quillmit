@@ -64,8 +64,10 @@ def discover_suites():
     for script, interpreter in (("test_quill.sh", "zsh"),
                                 ("test_large_context.ts", "bun"),
                                 ("test_tui_real.ts", "bun"),
+                                ("test_tui.ts", "bun"),
                                 ("test_release.sh", "zsh")):
-        command = [interpreter, script]
+        command = ([interpreter, "--no-env-file", "--config=/dev/null", script]
+                   if script == "test_tui.ts" else [interpreter, script])
         listed = command_output([*command, "--list-cases"])
         if listed.returncode:
             raise RuntimeError(f"{script} case discovery exited with status {listed.returncode}\n"
@@ -73,7 +75,7 @@ def discover_suites():
         suites[script] = [(name, partial(run_command, [*command, "--case", name]))
                           for name in listed.stdout.splitlines()]
 
-    for module in ("test_tui", "test_worktree"):
+    for module in ("test_worktree",):
         tests = unittest.defaultTestLoader.loadTestsFromModule(import_module(module))
         cases = [(test.id(), partial(run_unittest, test)) for test in unittest_cases(tests)]
         suites[f"{module}.py"] = cases

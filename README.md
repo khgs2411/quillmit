@@ -217,7 +217,9 @@ parts, both written to `~/.claude/settings.json`:
   `--verify` runs any command you give it. `list` has none either. Quill's own safety
   checks still apply to each command. The rules are not limited to one repository:
   `--repo` points the worktree commands at any repository on disk, and
-  `--delete-remote` deletes a proven merged remote branch without asking.
+  `--delete-remote` deletes a proven merged remote branch without asking. The sweep
+  rule also covers `quill worktree sweep --pull`, which fetches, changes the main
+  checkout's files and runs that repository's Git hooks.
 - **One guidance entry** in `autoMode.allow` that tells the classifier when
   `quill worktree remove ... --discard-ignored` is acceptable: only when the
   branch is proven merged into its base, there are no pending tracked or
@@ -915,8 +917,17 @@ the main checkout afterward; Quillmit cannot change its parent shell's directory
 ### Sweep merged branches
 
 ```sh
-quill worktree sweep [--dry-run] [--delete-remote] [--discard-ignored] [--repo path]
+quill worktree sweep [--pull | --dry-run] [--delete-remote] [--discard-ignored] [--repo path]
 ```
+
+--pull first fast-forwards the branch checked out in the main worktree from its
+configured upstream, then sweeps, so starting a task is one command. It acts on
+the main worktree also when run from a linked worktree or with --repo. It never
+merges or rebases. It runs the repository's own Git hooks, some of them even when
+the branch is already up to date. A pull that fails exits 1 and sweeps nothing;
+Git may already have updated tracking refs, and a failure to remove the
+temporary ref is reported after the branch has advanced. --pull cannot be
+combined with --dry-run.
 
 Sweep retires local branches with a recorded base, including legacy drive-base
 records. It fetches once from origin or an available sole remote when there are
@@ -940,6 +951,8 @@ Sweep reports these lines on stdout. When no branch is swept or would be swept
 in a dry run, `Nothing to sweep.` follows any `kept` lines.
 
 ```text
+Pulled <branch> from <upstream>.
+<branch> is up to date with <upstream>.
 swept <branch>
 would sweep <branch>
 Would delete remote branch: <remote>/<branch>
@@ -981,6 +994,16 @@ worktree and removal errors documented above.
 ```text
 Worktree command blocked: --dry-run applies only to sweep. Use quill worktree sweep.
 Sweep blocked: creation flags cannot be used with sweep. Use quill worktree create.
+Worktree command blocked: --pull applies only to sweep. Use quill worktree sweep.
+Sweep blocked: --pull cannot be combined with --dry-run.
+Sweep blocked: the main worktree is detached. Check out a branch before pulling.
+Sweep blocked: <branch> has no single configured upstream. Configure an upstream before pulling.
+Sweep blocked: Git could not read the main worktree HEAD.
+Sweep blocked: Git could not reserve temporary ref <ref>. Check the repository and retry.
+Sweep blocked: Git could not fetch the upstream of <branch>. Check the remote.
+Sweep blocked: the upstream of <branch> is not a commit. Check the upstream.
+Sweep blocked: <branch> could not fast-forward from its upstream. Check the main worktree.
+Sweep blocked: Git could not remove temporary ref <ref>. Remove it before retrying.
 Sweep blocked: sweep does not accept a name. Omit the name.
 Sweep blocked: Git could not list worktrees. Check the repository.
 Sweep blocked: the main worktree is unavailable. Check the repository.

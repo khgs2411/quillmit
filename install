@@ -17,6 +17,9 @@ Link the Agent Guide into existing global instructions by default.
 --no-agent-guide removes it and remembers the opt-out; --agent-guide opts back in.
 --auto-mode-cleanup adds the auto mode entry and permission rules for
 quill -c, quill -a -c and quill worktree create, remove and sweep.
+The existing sweep permission also allows quill worktree sweep --pull,
+which fast-forwards the main checkout before retiring branches and runs
+repository hooks.
 --no-auto-mode-cleanup removes both and remembers the opt-out.
 TEXT
 }
@@ -292,10 +295,13 @@ rules = ['Bash(quill -c)', 'Bash(quill -a -c)'] + [
     f'Bash(quill worktree {command}{suffix})'
     for command in ('create', 'remove', 'sweep') for suffix in ('', ' *')]
 legacy_rules = ['Bash(quill worktree land)', 'Bash(quill worktree land *)']
+pull_disclosure = ('The existing sweep permission also allows quill worktree sweep --pull,'
+                   ' which fast-forwards the main checkout before retiring branches and runs repository hooks.')
 entry = (prefix + ' run quill worktree remove <branch> --delete-branch --delete-remote --discard-ignored'
          ' only when the branch is proven merged into its base, there are no pending tracked or untracked changes,'
          ' and all ignored files to be discarded are reinstallable dependencies or build output.'
-         ' Never discard secrets or local configuration.')
+         ' Never discard secrets or local configuration.'
+         ' ' + pull_disclosure)
 
 def invalid_constant(value):
     raise ValueError()
@@ -364,7 +370,9 @@ try:
         if owned:
             choice = '--auto-mode-cleanup'
         else:
-            print('Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? [y/N] ', end='', flush=True)
+            prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? '
+                      + pull_disclosure + ' [y/N] ')
+            print(prompt, end='', flush=True)
             reply = sys.stdin.readline()
             if reply:
                 choice = '--auto-mode-cleanup' if reply.strip().lower() in ('y', 'yes') else '--no-auto-mode-cleanup'

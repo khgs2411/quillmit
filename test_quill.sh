@@ -325,6 +325,8 @@ test_help_documents_non_interactive_workflows() {
   output="$("$ROOT/quill" worktree --help)"
   assert_contains "$output" 'quill worktree list'
   assert_contains "$output" 'quill worktree sweep --dry-run'
+  assert_contains "$output" 'sweep [--pull | --dry-run]'
+  assert_contains "$output" "  --pull first fast-forwards the main worktree's branch from its upstream;"
   assert_not_contains "$output" 'Commit message examples:'
   assert_not_contains "$output" 'Sweep blocked:'
 }
@@ -1377,7 +1379,15 @@ rules = ['Bash(quill -c)', 'Bash(quill -a -c)',
          'Bash(quill worktree sweep)', 'Bash(quill worktree sweep *)']
 legacy_rules = ['Bash(quill worktree land)', 'Bash(quill worktree land *)']
 old_worktree_rules = rules[2:]
-prompt = 'Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? [y/N]'
+pull_disclosure = ('The existing sweep permission also allows quill worktree sweep --pull,'
+                   ' which fast-forwards the main checkout before retiring branches and runs repository hooks.')
+prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? '
+          + pull_disclosure + ' [y/N]')
+entry = (prefix + ' run quill worktree remove <branch> --delete-branch --delete-remote --discard-ignored'
+         ' only when the branch is proven merged into its base, there are no pending tracked or untracked changes,'
+         ' and all ignored files to be discarded are reinstallable dependencies or build output.'
+         ' Never discard secrets or local configuration.'
+         ' ' + pull_disclosure)
 def run(*args, reply=None, extra=None, on_prompt=None):
     e = dict(env, **(extra or {}))
     if reply is None:
@@ -1427,6 +1437,8 @@ for flags, reply in [((), 'y'), (('--auto-mode-cleanup',), None), (('--no-auto-m
     assert out.count('Claude Code was not found') == (1 if flags == ('--auto-mode-cleanup',) else 0)
 # Start the remaining cases with an existing Claude directory.
 settings.parent.mkdir()
+out = ok(reply='EOF')
+assert prompt in out and not preference.exists() and not settings.exists()
 # Ordinary unattended installation does not depend on Python; an explicit request warns and succeeds.
 no_python_bin = target / 'no-python-bin'
 no_python_bin.mkdir()
@@ -1458,12 +1470,15 @@ os.chmod(settings, 0o640)
 out = ok(reply='n')
 assert '[y/N]' not in out and 'sentinel-private-value' not in out
 allow = read()['autoMode']['allow']
-assert allow[0] == 'first' and allow[2:] == ['$defaults', 'last'] and allow[1].startswith(prefix) and allow[1] != old
+assert allow[0] == 'first' and allow[2:] == ['$defaults', 'last'] and allow[1] == entry and allow[1] != old
 assert read()['permissions'] == {'allow': ['before'] + old_worktree_rules + ['after'], 'deny': ['keep']}
 help_text = subprocess.check_output([str(source / 'install'), '--help'], text=True, env=env)
 assert (
     '--auto-mode-cleanup adds the auto mode entry and permission rules for\n'
     'quill -c, quill -a -c and quill worktree create, remove and sweep.\n'
+    'The existing sweep permission also allows quill worktree sweep --pull,\n'
+    'which fast-forwards the main checkout before retiring branches and runs\n'
+    'repository hooks.\n'
     '--no-auto-mode-cleanup removes both and remembers the opt-out.'
 ) in help_text
 assert settings.stat().st_mode & 0o777 == 0o640
@@ -1654,7 +1669,7 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
 - **Commit:** `quill -c` (staged) or `quill -a -c` (all). `-p` also pushes; `quill -f` stages, commits and pushes.
 - **Review first:** `quill --prepare` writes the message without committing.
 - **Pull request:** after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
-- **Worktrees:** `create`, `list`, `remove`, `land` (merges locally, never pushes), `sweep` (retires merged branches); `--repo <path>` picks the repository. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
+- **Worktrees:** `create`, `list`, `remove`, `land` (merges locally, never pushes), `sweep` (retires merged branches; `--pull` fast-forwards the main checkout first); `--repo <path>` picks the repository. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
 
 `--discard-ignored` deletes ignored files, `.env` included. Plain `quill` needs a terminal. `quill --help` lists every option.
 GUIDE

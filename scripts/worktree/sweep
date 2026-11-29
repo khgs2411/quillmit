@@ -1,3 +1,47 @@
+wt_sweep_pull_drop_ref() {
+  git -C "$WT_MAIN" update-ref --no-deref -d "$WT_PULL_REF" 2>/dev/null || return 1
+  WT_PULL_REF=''
+}
+
+wt_sweep_pull() {
+  local branch remote merge before after upstream fetched pull_ref failure=''
+  branch="$(git -C "$WT_MAIN" symbolic-ref --quiet HEAD 2>/dev/null)" ||
+    wt_fail 'Sweep blocked: the main worktree is detached. Check out a branch before pulling.'
+  branch="${branch#refs/heads/}"
+  remote="$(git -C "$WT_MAIN" config --get "branch.$branch.remote" 2>/dev/null)" &&
+    merge="$(git -C "$WT_MAIN" config --get-all "branch.$branch.merge" 2>/dev/null)" &&
+    [[ -n "$remote" && "$merge" != *$'\n'* ]] && git check-ref-format "$merge" 2>/dev/null ||
+    wt_fail "Sweep blocked: $branch has no single configured upstream. Configure an upstream before pulling."
+  before="$(git -C "$WT_MAIN" rev-parse --verify HEAD 2>/dev/null)" ||
+    wt_fail 'Sweep blocked: Git could not read the main worktree HEAD.'
+  pull_ref="refs/worktree/quill-pull/${TMP_DIR:t}"
+  git -C "$WT_MAIN" update-ref --no-deref "$pull_ref" "$before" '' 2>/dev/null ||
+    wt_fail "Sweep blocked: Git could not reserve temporary ref $pull_ref. Check the repository and retry."
+  WT_PULL_REF="$pull_ref"
+  if git -C "$WT_MAIN" fetch --atomic --no-write-fetch-head --no-tags --no-recurse-submodules --no-auto-maintenance -- "$remote" "+$merge:$pull_ref" >/dev/null 2>&1; then
+    if fetched="$(git -C "$WT_MAIN" rev-parse --verify "$pull_ref^{commit}" 2>/dev/null)"; then
+      git -C "$WT_MAIN" merge --ff-only --no-squash --no-autostash "$fetched" >/dev/null 2>&1 ||
+        failure="Sweep blocked: $branch could not fast-forward from its upstream. Check the main worktree."
+    else
+      failure="Sweep blocked: the upstream of $branch is not a commit. Check the upstream."
+    fi
+  else
+    failure="Sweep blocked: Git could not fetch the upstream of $branch. Check the remote."
+  fi
+  wt_sweep_pull_drop_ref ||
+    wt_fail "Sweep blocked: Git could not remove temporary ref $WT_PULL_REF. Remove it before retrying."
+  [[ -z "$failure" ]] || wt_fail "$failure"
+  after="$(git -C "$WT_MAIN" rev-parse --verify HEAD 2>/dev/null)" ||
+    wt_fail 'Sweep blocked: Git could not read the main worktree HEAD.'
+  upstream="${merge#refs/heads/}"
+  [[ "$remote" == . ]] || upstream="$remote/$upstream"
+  if [[ "$before" == "$after" ]]; then
+    print -r -- "$branch is up to date with $upstream."
+  else
+    print -r -- "Pulled $branch from $upstream."
+  fi
+}
+
 wt_sweep_remote_base() {
   local base="$1" remote
   [[ -n "$WT_SWEEP_GIT_DIR" ]] || return 0
@@ -89,6 +133,7 @@ wt_sweep() {
   local -x GIT_OPTIONAL_LOCKS=0
   local -a candidates=()
   local -A recorded=()
+  [[ "$WT_PULL" -eq 0 ]] || wt_sweep_pull
   config="$(git -C "$WT_MAIN" config --name-only --get-regexp '^branch\..*\.(quill-base|drive-base)$' 2>/dev/null)" || {
     result=$?
     [[ "$result" -eq 1 ]] ||

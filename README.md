@@ -1019,6 +1019,7 @@ in a dry run, `Nothing to sweep.` follows any `kept` lines.
 ```text
 Pulled <branch> from <upstream>.
 <branch> is up to date with <upstream>.
+<branch> is ahead of <upstream>.
 swept <branch>
 would sweep <branch>
 Would delete remote branch: <remote>/<branch>

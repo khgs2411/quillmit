@@ -1064,6 +1064,24 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         f.runSweep();
         assert.equal(f.git(["rev-parse", ref]), f.git(["rev-parse", "HEAD"]));
       }),
+  "test_worktree.WorktreeContracts.test_sweep_pull_reports_ahead_and_retires_merged_branch":
+    () =>
+      worktree((f) => {
+        f.remote();
+        const target = f.createLandWorktree();
+        f.commitWorktreeChange(target);
+        f.git(["merge", "--no-ff", "-m", "Merged feature", "feature"]);
+        f.git(["push", "origin", "main"]);
+        writeFileSync(join(f.repo, "other"), "local\n");
+        f.git(["add", "other"]);
+        f.git(["commit", "-qm", "Local"]);
+        const before = f.git(["rev-parse", "main"]);
+        const result = f.runSweep(["--pull"]);
+        assert.equal(result.stdout, "main is ahead of origin/main.\nswept feature\n");
+        assert.equal(result.stderr, "");
+        assert.equal(f.git(["rev-parse", "main"]), before);
+        f.assertBranchRemoved(target);
+      }),
   "test_worktree.WorktreeContracts.test_sweep_pull_up_to_date_and_missing_cached_tracking_ref":
     () =>
       worktree((f) => {
@@ -1076,6 +1094,59 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
           "main is up to date with origin/main.\nNothing to sweep.\n",
         );
         assert.equal(result.stderr, "");
+      }),
+  "test_worktree.WorktreeContracts.test_sweep_pull_fetch_failure_preserves_merged_branch":
+    () =>
+      worktree((f) => {
+        f.remote();
+        const target = f.createLandWorktree(), tip = f.commitWorktreeChange(target);
+        f.git(["merge", "--no-ff", "-m", "Merged feature", "feature"]);
+        f.git(["push", "origin", "main"]);
+        f.git(["config", "branch.main.merge", "refs/heads/missing"]);
+        const result = f.runSweep(["--pull"], 1);
+        assert.equal(result.stdout, "");
+        assert.equal(result.stderr, "Sweep blocked: Git could not fetch the upstream of main. Check the remote.\n");
+        assert.equal(f.git(["rev-parse", "feature"]), tip);
+        assert(statSync(target).isDirectory());
+      }),
+  "test_worktree.WorktreeContracts.test_sweep_pull_noncommit_upstream_preserves_merged_branch":
+    () =>
+      worktree((f) => {
+        f.remote();
+        const target = f.createLandWorktree(), tip = f.commitWorktreeChange(target);
+        f.git(["merge", "--no-ff", "-m", "Merged feature", "feature"]);
+        f.git(["push", "origin", "main"]);
+        f.git(["tag", "tree", "HEAD^{tree}"]);
+        f.git(["push", "origin", "refs/tags/tree"]);
+        f.git(["config", "branch.main.merge", "refs/tags/tree"]);
+        const result = f.runSweep(["--pull"], 1);
+        assert.equal(result.stdout, "");
+        assert.equal(result.stderr, "Sweep blocked: the upstream of main is not a commit. Check the upstream.\n");
+        assert.equal(f.git(["rev-parse", "feature"]), tip);
+        assert(statSync(target).isDirectory());
+      }),
+  "test_worktree.WorktreeContracts.test_sweep_pull_fast_forward_failure_preserves_merged_branch":
+    () =>
+      worktree((f) => {
+        f.remote();
+        const target = f.createLandWorktree(), tip = f.commitWorktreeChange(target);
+        f.git(["merge", "--no-ff", "-m", "Merged feature", "feature"]);
+        const merged = f.git(["rev-parse", "main"]);
+        writeFileSync(join(f.repo, "remote-file"), "remote\n");
+        f.git(["add", "remote-file"]);
+        f.git(["commit", "-qm", "Remote"]);
+        f.git(["push", "origin", "main"]);
+        f.git(["reset", "--hard", merged]);
+        writeFileSync(join(f.repo, "local-file"), "local\n");
+        f.git(["add", "local-file"]);
+        f.git(["commit", "-qm", "Local"]);
+        const before = f.git(["rev-parse", "main"]);
+        const result = f.runSweep(["--pull"], 1);
+        assert.equal(result.stdout, "");
+        assert.equal(result.stderr, "Sweep blocked: main could not fast-forward from its upstream. Check the main worktree.\n");
+        assert.equal(f.git(["rev-parse", "main"]), before);
+        assert.equal(f.git(["rev-parse", "feature"]), tip);
+        assert(statSync(target).isDirectory());
       }),
   "test_worktree.WorktreeContracts.test_sweep_pull_refuses_dirty_worktree_without_autostashing":
     () =>

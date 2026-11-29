@@ -145,9 +145,9 @@ Sweep:
   it cannot be combined with --dry-run.
 
 Removal and retirement:
-  --discard-ignored lists and discards ignored paths. Pending changes still
-  block removal. --delete-remote also deletes a proven merged remote branch
-  and requires --delete-branch when used with remove.
+  --discard-ignored prints one summary line per worktree and discards ignored
+  files. Pending changes still block removal. --delete-remote also deletes
+  a proven merged remote branch and requires --delete-branch when used with remove.
   If gh is unavailable or there is no GitHub remote, squash-merge detection
   is unavailable and quill prints a note when it needs to check for a PR.
 

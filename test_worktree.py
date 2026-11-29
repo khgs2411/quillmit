@@ -787,7 +787,7 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual((self.root / "fetches").read_text(), "fetch\nfetch\n")
 
         removed = self.run_sweep("--delete-remote", "--discard-ignored")
-        self.assertIn("Discarding ignored: cache\n", removed.stdout)
+        self.assertIn("Discarding ignored: 1 files in cache\n", removed.stdout)
         self.assertIn("Deleted remote branch: origin/feature\n", removed.stdout)
         self.assertTrue(removed.stdout.endswith("swept feature\n"), removed.stdout)
         self.assert_branch_removed(target)
@@ -1946,7 +1946,7 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertTrue((target / "cache/data").is_file())
 
         result = self.run_land("feature", "--discard-ignored", "--verify", "exit 7")
-        self.assertEqual(result.stdout, f"Already merged: feature\nDiscarding ignored: cache/data\n"
+        self.assertEqual(result.stdout, f"Already merged: feature\nDiscarding ignored: 1 files in cache/\n"
                          f"Removed worktree: {target}\nDeleted branch: feature\nMain worktree: {self.repo}\n")
         self.assertEqual(result.stderr, "")
         self.assertEqual(self.git("rev-parse", "main"), merged)
@@ -2451,13 +2451,15 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual(self.git("rev-parse", "feature"), tip)
         self.assertTrue(target.exists())
 
-    def test_discard_ignored_lists_paths_and_preserves_the_branch(self):
+    def test_discard_ignored_prints_summary_and_preserves_the_branch(self):
         target = self.create()
         (self.repo / ".git/info/exclude").write_text("*.cache\n")
-        (target / "-first.cache").touch()
-        (target / "second file.cache").touch()
+        (target / "-first\nline.cache").touch()
+        (target / "second file").mkdir()
+        (target / "second file/one.cache").touch()
+        (target / "second file/two.cache").touch()
         self.assertEqual(self.run_quill("remove", "feature", "--discard-ignored"),
-                         "Discarding ignored: -first.cache\nDiscarding ignored: second file.cache\n"
+                         "Discarding ignored: 3 files in -first\\nline.cache, second file/\n"
                          f"Removed worktree: {target}\nPreserved local branch: feature\nMain worktree: {self.repo}\n")
         self.assertFalse(target.exists())
         self.assertTrue(self.git("rev-parse", "feature"))

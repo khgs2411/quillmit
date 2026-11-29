@@ -28,11 +28,26 @@ wt_clean() {
 }
 
 wt_discard_ignored() {
-  local target="$1" file
+  local target="$1" file top_entry display_entry
   local failure='Removal blocked: ignored files could not be discarded. Preserve or remove them explicitly.'
+  local LC_ALL=C count=0
+  local -A seen_top_entries=()
+  local -a top_entries=() display_entries=()
   while IFS= read -r -d '' file; do
-    print -r -- "Discarding ignored: $file"
+    count=$((count + 1))
+    top_entry="${file%%/*}"
+    [[ "$file" != */* ]] || top_entry+='/'
+    if [[ -z "${seen_top_entries["$top_entry"]:-}" ]]; then
+      seen_top_entries["$top_entry"]=1
+      top_entries+=("$top_entry")
+    fi
   done < "$TMP_DIR/ignored"
+  top_entries=("${(@o)top_entries}")
+  for top_entry in "${top_entries[@]}"; do
+    display_entry="${top_entry//$'\n'/\\n}"
+    display_entries+=("$display_entry")
+  done
+  print -r -- "Discarding ignored: $count files in ${(j:, :)display_entries}"
   while IFS= read -r -d '' file; do
     git --literal-pathspecs -C "$target" clean -q -f -X -- "$file" 2>/dev/null || wt_fail "$failure"
   done < "$TMP_DIR/ignored"

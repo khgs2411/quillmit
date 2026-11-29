@@ -2573,6 +2573,109 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertFalse(target.exists())
         self.assertTrue(self.git("rev-parse", "feature"))
 
+    def test_plain_remove_accepts_local_squash_landed_tree_and_preserves_branch(self):
+        self.remote()
+        self.run_quill("create", "--branch", "feature", "--from", "main", "--no-preview")
+        target = self.repo / ".worktrees/feature"
+        tip = self.commit_worktree_change(target)
+        self.git("merge", "--squash", "feature")
+        self.git("commit", "-qm", "Squash branch")
+        self.assertNotEqual(tip, self.git("rev-parse", "main"))
+        self.assertEqual(self.git("rev-parse", "feature^{tree}"), self.git("rev-parse", "main^{tree}"))
+
+        result = self.run_quill("remove", "feature")
+
+        self.assertEqual(result, f"Removed worktree: {target}\nPreserved local branch: feature\nMain worktree: {self.repo}\n")
+        self.assertFalse(target.exists())
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+
+    def test_plain_remove_keeps_unproven_or_configured_upstream_branches(self):
+        self.remote()
+        for scenario in ("different-tree", "fresh", "missing-start", "missing-base", "self-base",
+                         "partial-upstream", "local-upstream", "missing-remote", "worktree-upstream"):
+            with self.subTest(scenario=scenario):
+                branch = "feature-" + scenario
+                self.run_quill("create", "--branch", branch, "--from", "main", "--no-preview")
+                target = self.repo / ".worktrees" / branch
+                if scenario != "fresh":
+                    (target / "file").write_text(branch + "\n")
+                    self.git("commit", "-qam", "Branch work", cwd=target)
+                    if scenario != "different-tree":
+                        self.git("merge", "--squash", branch)
+                        self.git("commit", "-qm", "Squash branch")
+                if scenario == "missing-start": self.git("config", "--unset", f"branch.{branch}.quill-start")
+                if scenario == "missing-base": self.git("config", f"branch.{branch}.quill-base", "absent")
+                if scenario == "self-base": self.git("config", f"branch.{branch}.quill-base", branch)
+                if scenario == "partial-upstream": self.git("config", f"branch.{branch}.remote", "origin")
+                if scenario == "local-upstream":
+                    self.git("config", f"branch.{branch}.remote", ".")
+                    self.git("config", f"branch.{branch}.merge", "refs/heads/main")
+                if scenario == "worktree-upstream":
+                    self.git("config", "extensions.worktreeConfig", "true")
+                    self.git("config", "--worktree", f"branch.{branch}.remote", "", cwd=target)
+                if scenario == "missing-remote":
+                    self.git("config", f"branch.{branch}.remote", "absent")
+                    self.git("config", f"branch.{branch}.merge", "refs/heads/branch")
+                result = self.run_quill_process("remove", branch)
+                self.assertEqual(result.returncode, 1, scenario)
+                self.assertEqual(result.stderr, "Removal blocked: no remote upstream is configured. Push the branch with an upstream first.\n")
+                self.assertTrue(target.exists(), scenario)
+                self.git("worktree", "remove", str(target))
+                self.git("branch", "-D", branch)
+
+    def test_plain_remove_does_not_use_replacement_objects_to_prove_trees(self):
+        self.remote()
+        self.run_quill("create", "--branch", "feature", "--from", "main", "--no-preview")
+        target = self.repo / ".worktrees/feature"
+        self.commit_worktree_change(target)
+        self.git("replace", "main", "feature")
+
+        result = self.run_quill_process("remove", "feature")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, "Removal blocked: no remote upstream is configured. Push the branch with an upstream first.\n")
+        self.assertTrue(target.exists())
+
+    def test_plain_remove_does_not_prove_landing_when_upstream_config_read_fails(self):
+        self.remote()
+        self.run_quill("create", "--branch", "feature", "--from", "main", "--no-preview")
+        target = self.repo / ".worktrees/feature"
+        self.commit_worktree_change(target)
+        self.git("merge", "--squash", "feature")
+        self.git("commit", "-qm", "Squash branch")
+        self.fail_git('"--get-all" in sys.argv and sys.argv[-1] == "branch.feature.remote"', "config error", 128)
+
+        result = self.run_quill_process("remove", "feature")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, "Removal blocked: no remote upstream is configured. Push the branch with an upstream first.\n")
+        self.assertTrue(target.exists())
+
+    def test_plain_remove_rechecks_the_base_before_removal(self):
+        self.remote()
+        self.run_quill("create", "--branch", "feature", "--from", "main", "--no-preview")
+        target = self.repo / ".worktrees/feature"
+        self.commit_worktree_change(target)
+        self.git("merge", "--squash", "feature")
+        self.git("commit", "-qm", "Squash branch")
+        original_base = self.git("rev-parse", "main^")
+        real_git = shutil.which("git")
+        self.script(self.bin / "git", f'''
+if "show-ref" in sys.argv and sys.argv[-1] == "refs/heads/main":
+    marker = root / "base-checked"
+    if marker.exists():
+        subprocess = __import__("subprocess")
+        subprocess.check_call([{real_git!r}, "-C", {str(self.repo)!r}, "update-ref", "refs/heads/main", {original_base!r}])
+    marker.touch()
+os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
+''')
+
+        result = self.run_quill_process("remove", "feature")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, "Removal blocked: no remote upstream is configured. Push the branch with an upstream first.\n")
+        self.assertTrue(target.exists())
+
     def test_missing_remote_branch_or_fetch_failure_blocks_removal(self):
         remote = self.remote()
         target = self.create()

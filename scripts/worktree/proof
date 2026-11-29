@@ -69,41 +69,59 @@ wt_ancestor() {
 }
 
 wt_has_github_remote() {
-  local read_git="$1"
-  local remotes line url host has_network_remote=0 MATCH MBEGIN MEND
+  local read_git="$1" base="$2"
+  local remote remotes line url host repo_path scheme separator resolved result=0 MATCH MBEGIN MEND
   local -a match mbegin mend
+  remote="$(wt_branch_remote "$base")" || { [[ "$?" -eq 3 ]] || exit 1; return 1; }
+  [[ -n "$remote" ]] || return 1
   remotes="$("$read_git" 'Git could not list remotes. Check the repository Git config.' required \
     git -C "$WT_MAIN" remote -v)" || exit 1
   for line in "${(@f)remotes}"; do
+    [[ "$line" == "$remote"$'\t'*' (fetch)' ]] || continue
     url="${${line#*$'\t'}% \(*\)}"
-    if [[ "$url" =~ '^([a-zA-Z][a-zA-Z0-9+.-]*://)?([^/@[:space:]]+@)?([^:/[:space:]]+)(:[0-9]+)?([:/])[^/[:space:]]+/[^/[:space:]]+/?$' &&
-          ( -n "${match[1]}" || "${match[5]}" == : ) ]]; then
-      host="${(L)match[3]}"
-      host="${host#www.}"
-      [[ "$host" == github.com || "$host" == ssh.github.com || "$host" == github.localhost ||
-         "$host" == *.ghe.com || "$host" == "${(L)${GH_HOST:-}}" ]] && return 0
-      has_network_remote=1
+    [[ "$url" =~ '^((https|http|ssh|git)://)?([^/@[:space:]]+@)?([a-zA-Z0-9._-]+)(:[0-9]+)?([:/])([a-zA-Z0-9._-]+)/([a-zA-Z0-9._-]+)/?$' &&
+       ( ( -n "${match[1]}" && "${match[6]}" == / ) ||
+         ( -z "${match[1]}${match[5]}" && "${match[6]}" == : ) ) ]] || return 1
+    scheme="${match[1]}" host="${(L)match[4]}" separator="${match[6]}"
+    repo_path="${match[7]}/${match[8]}"
+    repo_path="${repo_path%.git}"
+    host="${host#www.}"
+    if [[ "$scheme" == ssh:// || ( -z "$scheme" && "$separator" == : ) ]]; then
+      resolved="$(ssh -G -- "$host" 2>/dev/null | awk '$1 == "hostname" { print $2 }')" || resolved=''
+      [[ -z "$resolved" ]] || host="${(L)resolved}"
     fi
+    [[ "$host" != ssh.github.com ]] || host=github.com
+    if [[ "$host" != github.com && "$host" != github.localhost && "$host" != *.ghe.com &&
+          "$host" != "${(L)${GH_HOST:-}}" ]]; then
+      (cd "$WT_MAIN" && GH_HOST= GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 gh repo set-default --view) >/dev/null 2>&1 || result=$?
+      [[ "$result" -ne 4 ]] || return 4
+      # The probe can succeed for another remote. Check stored credentials for this host locally.
+      GH_TOKEN= GITHUB_TOKEN= GH_ENTERPRISE_TOKEN= GITHUB_ENTERPRISE_TOKEN= GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 \
+        gh config get oauth_token --host "$host" >/dev/null 2>&1 || return 1
+    fi
+    REPLY="$host/$repo_path"
+    return 0
   done
-  # Let gh recognize configured Enterprise hosts and SSH aliases locally.
-  [[ "$has_network_remote" -eq 1 ]] || return 1
-  (cd "$WT_MAIN" && GH_HOST= GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 gh repo set-default --view) >/dev/null 2>&1
+  return 1
 }
 
 # A missing PR is status 1. An unavailable PR lookup is status 2.
 wt_merged_pr_has_tip() {
-  local branch="$1" base="$2" head="$3" read_git="$4" pr_failure="$5" pr_tips unavailable=''
+  local branch="$1" base="$2" head="$3" read_git="$4" pr_failure="$5" pr_tips REPLY result unavailable=''
   if ! command -v gh >/dev/null 2>&1; then
     unavailable='gh not found'
-  elif ! wt_has_github_remote "$read_git"; then
-    unavailable='no GitHub remote'
+  else
+    wt_has_github_remote "$read_git" "$base" || {
+      result=$?
+      if [[ "$result" -eq 4 ]]; then unavailable='gh not authenticated'; else unavailable='no GitHub remote'; fi
+    }
   fi
   if [[ -n "$unavailable" ]]; then
     wt_squash_notice "$unavailable"
     return 2
   fi
   # A merged PR for an earlier use of this branch name cannot prove this tip.
-  if pr_tips="$(cd "$WT_MAIN" && GH_PROMPT_DISABLED=1 gh pr list --head "$branch" --base "$base" --state merged \
+  if pr_tips="$(cd "$WT_MAIN" && GH_PROMPT_DISABLED=1 gh pr list -R "$REPLY" --head "$branch" --base "$base" --state merged \
       --json headRefOid --jq '.[].headRefOid' 2>/dev/null)"; then
     local -a tips=("${(@f)pr_tips}")
     [[ ${tips[(I)${(b)head}]} -gt 0 ]]

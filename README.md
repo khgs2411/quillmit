@@ -778,9 +778,15 @@ proof. Quillmit blocks if it cannot find the recorded base. A branch whose
 tip equals `quill-start` can be deleted locally because it has no commits of
 its own. Both cases skip the feature branch's upstream and unpushed-commit
 checks, so a merged branch can be removed even if its remote branch is gone.
-When PR proof is needed and `gh` is missing or the repository has no GitHub
-remote, quill uses ancestry alone and prints the applicable note once per
-command. A `gh pr list` failure on a GitHub remote stops remove, land, or
+When PR proof is needed, remove, land and sweep pin `gh pr list -R` to the
+GitHub repository in the base remote's fetch URL. Quill uses the base's configured
+remote, falling back to `origin` or the sole remote for a base without a
+configured remote or one that tracks a local branch. For hosts Quill does not
+recognize directly, it uses `gh repo set-default --view` as a local probe. Exit
+4 from this probe means `gh` is unauthenticated. Quill prints the applicable
+note once per command when the probe returns 4, `gh` is missing, or the remote
+cannot be identified as GitHub. In those cases, it relies on the other proof
+described for each command. A `gh pr list` failure stops remove, land, or
 sweep with exit 1 and reports the `gh` exit status.
 
 `--delete-remote` requires `--delete-branch`. It targets the same branch name
@@ -819,6 +825,7 @@ count, removal carries on. The progress lines and note go to stdout:
 ```text
 Note: gh not found; squash merges are not detected.
 Note: no GitHub remote; squash merges are not detected.
+Note: gh not authenticated; squash merges are not detected.
 Discarding ignored: <count> files in <top-level entries>
 Removed worktree: <path>
 Preserved local branch: <branch>
@@ -902,9 +909,8 @@ and reports its saved path. Land runs without AI, fzf or a terminal.
 Land accepts a merged PR that matches the branch's current tip. For a branch
 without `quill-start`, land also accepts a merge in the base's history whose
 second parent is its current tip. If such a tip is already an ancestor of
-the base and Quill lacks either proof, land blocks. If `gh` is missing or
-there is no GitHub remote when checking for a merged PR, land prints the
-applicable removal note above.
+the base and Quill lacks either proof, land blocks. When PR proof is unavailable,
+land prints the applicable removal note above.
 
 Land runs the removal checks and retires the branch by default. A branch
 without a worktree produces `Deleted branch: <branch>` with no worktree lines.
@@ -1000,7 +1006,8 @@ remote branch: <remote>/<branch>` precedes `would sweep <branch>` when the
 remote branch would be deleted. A branch with no worktree is
 retired through the same checks. No AI, fzf or terminal is required.
 When several remotes are configured and none is origin, sweep skips the fetch.
-If a GitHub remote is configured, sweep can still use `gh` for PR proof.
+Sweep can still use `gh` for PR proof when the selected base remote identifies
+a GitHub repository, as described under removal above.
 Sweep exits 0 even when it keeps branches. A Git or gh failure exits 1 and
 stops further retirement. If the post-push recheck fails after a remote branch
 was deleted, sweep exits 1 and preserves the local branch and worktree for retry.
@@ -1019,6 +1026,7 @@ Nothing to sweep.
 Note: several remotes and no origin; merge ancestry is checked against local refs only.
 Note: gh not found; squash merges are not detected.
 Note: no GitHub remote; squash merges are not detected.
+Note: gh not authenticated; squash merges are not detected.
 Discarding ignored: <count> files in <top-level entries>
 Deleted remote branch: <remote>/<branch>
 ```

@@ -475,9 +475,26 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
             self.git("remote", "add", "github", "git@github.com:quill-tests/example.git")
 
     def fake_merged_prs(self, *tips, base="main", branch="feature"):
-        self.github_remote()
+        remotes = self.git("remote").splitlines()
+        try:
+            selected = self.git("config", "--get", f"branch.{base}.remote")
+        except subprocess.CalledProcessError:
+            selected = "origin" if "origin" in remotes else (remotes[0] if len(remotes) == 1 else "")
+        if not selected:
+            selected = "github"
+            self.github_remote()
+        else:
+            url = self.git("remote", "get-url", selected)
+            if not url.startswith("git@github.com:"):
+                self.git("remote", "set-url", selected, "git@github.com:quill-tests/example.git")
+                self.script(self.bin / "ssh", f'''
+command = sys.argv[-1].split()[0]
+os.execvp(command, [command, {url!r}])
+''')
         response = "\n".join(tips)
         self.script(self.bin / "gh", f'''
+if sys.argv[1:] == ["repo", "set-default", "--view"]:
+    sys.exit(0)
 assert sys.argv[1:3] == ["pr", "list"]
 for flag, value in {{"--head": {branch!r}, "--base": {base!r}, "--state": "merged"}}.items():
     assert sys.argv[sys.argv.index(flag) + 1] == value
@@ -889,7 +906,7 @@ subprocess.run(["git", "worktree", "lock", {str(target)!r}], check=True)
         later = self.create("z")
         self.git("commit", "--allow-empty", "-qm", "Later work", cwd=later)
         self.git("merge", "--no-ff", "-m", "Merged later", "z")
-        self.github_remote()
+        self.fake_merged_prs()
         self.script(self.bin / "gh", "sys.exit(1)\n")
 
         result = self.run_sweep(status=1)
@@ -1270,7 +1287,7 @@ assert subprocess.check_output(['git', 'rev-parse', 'MERGE_HEAD']).decode().stri
     def test_land_stops_on_gh_failure_before_merging(self):
         target = self.create_land_worktree()
         tip = self.commit_worktree_change(target)
-        self.github_remote()
+        self.fake_merged_prs()
         self.script(self.bin / "gh", "sys.exit(4)\n")
 
         self.assert_land_blocked("Land blocked: gh pr list exited 4. Verify GitHub CLI access.", "feature")
@@ -1296,7 +1313,10 @@ assert subprocess.check_output(['git', 'rev-parse', 'MERGE_HEAD']).decode().stri
         self.script(self.bin / "gh", '''
 if sys.argv[1:] == ["repo", "set-default", "--view"]:
     sys.exit(0)
+if sys.argv[1:] == ["config", "get", "oauth_token", "--host", "code.example.com"]:
+    sys.exit(0)
 assert sys.argv[1:3] == ["pr", "list"]
+assert sys.argv[sys.argv.index("-R") + 1] == "code.example.com/quill-tests/example"
 sys.exit(4)
 ''')
 
@@ -2269,11 +2289,75 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
                          f"Removed worktree: {target}\nDeleted branch: feature\nMain worktree: {self.repo}\n")
         self.assert_branch_removed(target)
 
+    def test_land_reports_unauthenticated_gh_without_accepting_pr_proof(self):
+        self.remote()
+        self.git("remote", "set-url", "origin", "https://code.example.com/team/project.git")
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.git("merge", "--ff-only", "feature")
+        self.git("config", "--unset", "branch.feature.quill-start")
+        self.script(self.bin / "gh", f'''
+if sys.argv[1:] == ["repo", "set-default", "--view"]:
+    sys.exit(4)
+(root / "pr-called").touch()
+print({tip!r})
+''')
+
+        self.assert_land_blocked("Land blocked: feature is not proven merged into main.", "feature",
+                                 stdout="Note: gh not authenticated; squash merges are not detected.\n")
+        self.assertFalse((self.root / "pr-called").exists())
+        self.assertTrue(target.is_dir())
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+
+    def test_land_queries_the_bases_remote_for_the_exact_tip(self):
+        self.remote()
+        self.git("remote", "rename", "origin", "central")
+        self.git("remote", "set-url", "central", "https://github.com/base-owner/base-repo.git")
+        self.git("remote", "add", "upstream", "https://github.com/third-owner/third-repo.git")
+        self.git("remote", "add", "origin", "https://github.com/other-owner/other-repo.git")
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.git("merge", "--squash", "feature")
+        self.git("commit", "-qm", "Squashed branch")
+        self.script(self.bin / "gh", f'''
+if sys.argv[1:] == ["repo", "set-default", "--view"]:
+    print("github.com/other-owner/other-repo")
+    sys.exit(0)
+assert sys.argv[1:3] == ["pr", "list"]
+if "-R" in sys.argv and sys.argv[sys.argv.index("-R") + 1] == "github.com/base-owner/base-repo":
+    print({tip!r})
+''')
+
+        before = self.base_state()
+        result = self.run_land("feature", "--verify", "exit 7")
+        self.assertIn("Already merged: feature\n", result.stdout)
+        self.assertEqual(self.base_state(), before)
+        self.assert_branch_removed(target)
+
+    def test_delete_branch_does_not_use_an_unrelated_github_remote_as_proof(self):
+        self.remote()
+        self.github_remote()
+        target = self.create()
+        tip = self.commit_worktree_change(target)
+        self.git("merge", "--squash", "feature")
+        self.git("commit", "-qm", "Squashed branch")
+        self.script(self.bin / "gh", f'''
+(root / "pr-called").touch()
+print({tip!r})
+''')
+
+        self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),
+                         "Note: no GitHub remote; squash merges are not detected.\n"
+                         "Removal blocked: feature is not merged into main.\n")
+        self.assertFalse((self.root / "pr-called").exists())
+        self.assertTrue(target.is_dir())
+        self.assertEqual(self.git("rev-parse", "feature"), tip)
+
     def test_delete_branch_stops_on_gh_failure(self):
         self.remote()
         target = self.create()
         tip = self.commit_worktree_change(target)
-        self.github_remote()
+        self.fake_merged_prs()
         self.script(self.bin / "gh", "sys.exit(4)\n")
 
         self.assertEqual(self.run_quill("remove", "feature", "--delete-branch", ok=False),

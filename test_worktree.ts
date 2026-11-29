@@ -44,9 +44,10 @@ const quotedGitPath = () => shellQuote(realGitPath());
 function wrapGit(f: WorktreeFixture, body: string) {
   shellScript(join(f.bin, "git"), `${body}\nexec ${quotedGitPath()} "$@"\n`);
 }
-class CaseSkipped extends Error {}
+export class CaseSkipped extends Error {}
 let seed: Fixture | undefined;
-process.on("exit", () => seed?.cleanup());
+export function cleanupSeed() { seed?.cleanup(); seed = undefined; }
+process.on("exit", cleanupSeed);
 
 class WorktreeFixture {
   root = realpathSync(mkdtempSync(join(tmpdir(), "quill-worktree-")));

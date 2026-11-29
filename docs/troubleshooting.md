@@ -34,8 +34,10 @@ and configuration before resolving the conflict. It does not overwrite them.
 ## Provider generation fails
 
 Run the selected provider CLI directly to check authentication and model access.
-Confirm the configuration with `--config /absolute/path/to/quill.config`.
-Source and installed configurations are separate copies.
+For commands that accept `--config`, confirm the configuration with
+`--config /absolute/path/to/quill.config`. Worktree create does not accept
+`--config`; check the personal `quill.config` instead. Source and installed
+configurations are separate copies.
 
 Use `quill --verbose` to show provider output. The error message gives the log
 path. Logs normally use `${XDG_CACHE_HOME:-$HOME/.cache}/quill/last.log`, with

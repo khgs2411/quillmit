@@ -27,7 +27,7 @@ claude_pipeline()             # its output sits under "Claude Code:"
 
 codex_pipeline()              # its output sits under "Codex:"
     guide: copy $CODEX_HOME/QUILLMIT.md
-    replace "@QUILLMIT.md" or "@/…/QUILLMIT.md" in AGENTS.md with the read line
+    replace "@QUILLMIT.md" or the absolute path to the guide next to AGENTS.md with the read line
     warn when AGENTS.override.md hides it (unchanged)
 ```
 
@@ -37,7 +37,7 @@ A provider whose instructions file is absent is skipped, as today.
 ### Codex read line
 
 ```text
-Quillmit Agent Guide: read <absolute CODEX_HOME>/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree.
+Quillmit Agent Guide: read <absolute CODEX_HOME>/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees.
 ```
 
 Install owns every line that starts with `Quillmit Agent Guide: read `: it
@@ -90,18 +90,18 @@ Quillmit worktree cleanup is allowed: run quill worktree remove or sweep with --
 
 ## Agent Guide
 
-`QUILLMIT.md`, within its 900-byte budget (this text is 854 bytes):
+`QUILLMIT.md`, within its 900-byte budget:
 
 ```markdown
 # Quillmit Agent Guide
 
-- **Run `quill` alone:** one command per call, no `cd`, pipe, `&&` or `;`.
-- **Commit:** `quill -c` (staged) or `quill -a -c` (all). `-p` also pushes; `quill -f` stages, commits and pushes.
-- **Review first:** `quill --prepare` writes the message only.
+- **Run `quill` alone:** one per call; no `cd`, pipe, `&&`, `;`.
+- **Commit:** `quill -c` (staged), `quill -a -c` (all), or `quill -c <path>` for another checkout. `-p` also pushes; `quill -f` stages, commits and pushes.
+- **Review:** `quill --prepare` writes only the message.
 - **Pull request:** after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
-- **Worktrees:** `create`, `list`, `remove`, `land` (local merge, no push), `sweep` (retires merged branches; `--pull` fast-forwards main first). Pass `--discard-ignored` to `remove`, `land` and `sweep`: it deletes ignored files, `.env` included. `--repo <path>` picks the repository. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
+- **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`; also `list`, `remove`, `land` (local merge), `sweep` (retires merged; `--pull` fast-forwards main). For `remove`, `land`, `sweep`, `--discard-ignored` deletes ignored files, `.env` too. `--repo <path>` picks a repo. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
 
-Plain `quill` needs a terminal. `quill --help` lists every option.
+Plain `quill` needs a terminal; see `quill --help`.
 ```
 
 ## tenet

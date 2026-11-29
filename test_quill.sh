@@ -337,7 +337,8 @@ test_agent_guide_keeps_commit_and_pr_basics_within_budget() {
   (( bytes <= 900 )) || fail "Agent Guide exceeds the 900-byte budget: $bytes bytes"
   assert_contains "$guide" '`quill -c`'
   assert_contains "$guide" '`quill -a -c`'
-  assert_contains "$guide" '`quill -c <path>`'
+  assert_contains "$guide" '`cd` there in one call and run `quill -c` alone in the next. The shell keeps its directory.'
+  assert_contains "$guide" '`quill -c <path>` is accepted. Claude Code prompts since the exact `Bash(quill -c)` rule misses it.'
   assert_contains "$guide" '`quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`'
   assert_contains "$guide" '`-p`'
   assert_contains "$guide" '`quill -f`'
@@ -348,7 +349,7 @@ test_agent_guide_keeps_commit_and_pr_basics_within_budget() {
   assert_contains "$guide" '`--prompt '
 
   local worktree_pointer
-  worktree_pointer=$(grep -i 'worktree' "$ROOT/QUILLMIT.md") || fail 'Agent Guide is missing the Worktree pointer'
+  worktree_pointer=$(grep -F -- '- **Worktrees:**' "$ROOT/QUILLMIT.md") || fail 'Agent Guide is missing the Worktree pointer'
   assert_not_contains "$worktree_pointer" $'\n'
   assert_contains "$worktree_pointer" '`quill worktree --help`'
   assert_contains "$worktree_pointer" 'https://github.com/khgs2411/quillmit#worktrees'
@@ -1809,11 +1810,13 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
   cat > "$target/expected-guide" <<'GUIDE'
 # Quillmit Agent Guide
 
-- **Run `quill` alone:** no `cd`, pipe, `&&`, `;`.
-- **Commit:** `quill -c` (staged), `quill -a -c` (all), or `quill -c <path>` for another checkout. `-p` pushes; `quill -f` stages, commits, pushes.
-- **Review:** `quill --prepare` writes message.
-- **Pull request:** after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
-- **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`; `list`, `remove`, `land` (local merge), `sweep` (retires merged; `--pull` fast-forwards). PR proof: base remote. `remove` keeps the branch; no upstream needed if tree equals `quill-base`. `--discard-ignored` (`remove`, `land`, `sweep`) deletes ignored files, `.env` too. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
+- Run `quill` alone per call.
+- **Commit:** `quill -c` (staged), `quill -a -c` (all). `-p` pushes. `quill -f` stages, commits, pushes.
+- To commit in another worktree, `cd` there in one call and run `quill -c` alone in the next. The shell keeps its directory.
+- `quill -c <path>` is accepted. Claude Code prompts since the exact `Bash(quill -c)` rule misses it.
+- `quill --prepare` writes the message only.
+- **PR:** after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
+- **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`. `list`, `remove`, `land` (local), `sweep`. `--discard-ignored` (remove/land/sweep) deletes ignored files, even `.env`. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
 
 Plain `quill` needs a terminal.
 GUIDE

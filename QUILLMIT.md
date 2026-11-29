@@ -1,11 +1,12 @@
 # Quillmit Agent Guide
 
-- Stage the intended changes, then run `quill -c`. Use `quill -a -c` to stage everything first.
-- When authorized to push a new commit, add `-p`. Use `quill -f` to stage everything, commit and push.
-- To push existing commits when authorized, use `git push`.
-- Open a PR with `quill pr --base <branch> --no-preview`. Add `--remote <name>` when several remotes exist.
-- Add `--closes 12,13` to close issues or `--prompt "<focus>"` to steer the PR description.
+Run git yourself, without a subagent.
 
-For worktree commands and recovery, see `quill worktree --help` and the [README](https://github.com/khgs2411/quillmit#worktrees).
+- **quill commits:** `quill -c` (staged) or `quill -a -c` (all). When authorized to push, add `-p` or use `quill -f`.
+- **quill opens PRs:** `git push -u <remote> <branch>`, then `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
+- **quill runs worktrees:** `quill worktree create|list|land|sweep|remove`. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
+- **git does the rest,** including `git push` of existing commits. **`gh` merges PRs.**
 
-Auto mode may block removal with `--discard-ignored`; never discard secrets or local config. `./install --auto-mode-cleanup` allows it in Claude Code, but only the user may choose that.
+Permissions match commands as typed: bare `quill`, one per call, inside the repository. Report a block; never skip or work around it.
+
+`--discard-ignored` deletes `.env` too: never discard secrets or local config. Only the user may run `./install --auto-mode-cleanup`.

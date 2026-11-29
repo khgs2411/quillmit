@@ -21,8 +21,9 @@ quill -c, quill -a -c and quill worktree create, remove and sweep.
 The existing sweep permission also allows quill worktree sweep --pull,
 which fast-forwards the main checkout before retiring branches and runs
 repository hooks.
---no-auto-mode-cleanup removes both and remembers the opt-out.
---land-rule adds the land permission rules; --no-land-rule removes them.
+--no-auto-mode-cleanup removes both and the land rules, and remembers the opt-out.
+--land-rule adds the land permission rules, allowing land --verify to run any
+command without a prompt. --no-land-rule removes the land rules.
 TEXT
 }
 
@@ -171,8 +172,6 @@ if choice == '--auto-mode-cleanup' and was_opted_out and not fresh_land_yes:
     stale_land_cleared = update_preference(land_enabled, False)
 if choice == '--no-auto-mode-cleanup':
     decline_allowance()
-if land_choice == '--no-land-rule':
-    decline_land()
 try:
     if settings.is_symlink() or settings.parent.is_symlink():
         raise ValueError()
@@ -218,8 +217,6 @@ try:
             if reply:
                 land_choice = '--land-rule' if reply.strip().lower() in ('y', 'yes') else '--no-land-rule'
                 fresh_land_yes = land_choice == '--land-rule'
-    if land_choice == '--no-land-rule' and sys.argv[3] != '--no-land-rule':
-        decline_land()
     if choice == '--no-auto-mode-cleanup':
         updated = [item for item in allow if not item.startswith(prefix)]
     elif choice == '--auto-mode-cleanup':
@@ -280,6 +277,8 @@ except (OSError, ValueError, UnicodeError):
     if explicit_choice:
         print('Could not update Claude Code auto mode settings; existing settings were preserved.', file=warning)
 else:
+    if land_choice == '--no-land-rule':
+        decline_land()
     if choice == '--auto-mode-cleanup' and fresh_land_yes:
         update_preference(land_enabled, True)
         update_preference(land_disabled, False)
@@ -446,7 +445,7 @@ guide_pipeline() {
   if [[ "$provider" == codex ]]; then
     guide_dir="${instructions:h}"
     [[ "$guide_dir" == /* ]] || guide_dir="$PWD/$guide_dir"
-    guide_link="Quillmit Agent Guide: read $guide_dir/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree."
+    guide_link="Quillmit Agent Guide: read $guide_dir/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees."
   fi
   guide_found=0
   guide_tmp="$(mktemp "${TMPDIR:-/tmp}/quill-agent-guide.XXXXXX")"
@@ -458,7 +457,7 @@ guide_pipeline() {
       IFS= read -r guide_line || guide_newline=0
       [[ "$guide_newline" == 1 || -n "$guide_line" ]] || break
       guide_text="${guide_line%"${guide_line##*[![:space:]]}"}"
-      if [[ "$guide_text" == '@QUILLMIT.md' || ( "$provider" == codex && ( "$guide_text" == @/*/QUILLMIT.md || "$guide_line" == 'Quillmit Agent Guide: read '* ) ) ]]; then
+      if [[ "$guide_text" == '@QUILLMIT.md' || ( "$provider" == codex && ( "$guide_text" == "@$guide_dir/QUILLMIT.md" || "$guide_line" == 'Quillmit Agent Guide: read '* ) ) ]]; then
         [[ "$guide_found" == 1 && "$provider" == codex ]] && continue
         guide_found=1
         [[ "$AGENT_GUIDE" == --no-agent-guide ]] && continue

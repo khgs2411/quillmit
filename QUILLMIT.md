@@ -1,11 +1,9 @@
 # Quillmit Agent Guide
 
-- Run one `quill` per call. Omit `cd`, pipes, `&&` or `;`.
-- Commit staged changes with `quill -c` or all with `quill -a -c`. `-p` also pushes. `quill -f` stages, commits and pushes.
-- `quill --prepare` only writes the message.
-- After `git push`, run `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
-- Worktrees support create, list, remove, land (local merge, no push) and sweep (retires merged branches). `--pull` first fast-forwards main. On remove, land or sweep, `--discard-ignored` deletes ignored files including `.env`. `--repo <path>` selects the repo. PR proof uses the base remote. See `quill worktree --help` and [README](https://github.com/khgs2411/quillmit#worktrees).
+- **Run `quill` alone:** no `cd`, pipe, `&&`, `;`.
+- **Commit:** `quill -c` (staged), `quill -a -c` (all), or `quill -c <path>` for another checkout. `-p` pushes; `quill -f` stages, commits, pushes.
+- **Review:** `quill --prepare` writes message.
+- **Pull request:** after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
+- **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`; `list`, `remove`, `land` (local merge), `sweep` (retires merged; `--pull` fast-forwards). PR proof: base remote. `remove` keeps the branch; no upstream needed if tree equals `quill-base`. `--discard-ignored` (`remove`, `land`, `sweep`) deletes ignored files, `.env` too. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
 
-PR proof may report `Note: gh not authenticated; squash merges are not detected.`
-
-Plain `quill` needs a terminal. See `quill --help`.
+Plain `quill` needs a terminal.

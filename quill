@@ -1028,7 +1028,7 @@ write_diff() {
     else
       git -C "$REPO" diff --no-ext-diff "$@"
     fi
-  } | python3 "$SCRIPT_DIR/scripts/filter-diff.py"
+  } | bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/filter-diff.ts"
 }
 
 write_changed_file_names() {
@@ -1382,7 +1382,7 @@ stop_progress() {
 
 run_supervised_command() {
   # Wait explicitly so shell signal traps can cancel the supervised process group.
-  python3 "$SCRIPT_DIR/scripts/run-provider.py" "$@" <&0 &
+  bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/run-provider.ts" "$@" <&0 &
   ACTIVE_COMMAND_PID="$!"
   local result=0
   wait "$ACTIVE_COMMAND_PID" || result=$?
@@ -1790,7 +1790,7 @@ if [[ "$WORKFLOW" == "pr" ]]; then
   if [[ -n "$PR_CREATE_FROM" ]]; then
     command -v gh >/dev/null 2>&1 || { print -u2 -- "GitHub CLI not found in PATH: gh"; exit 1; }
     PR_HEAD_BRANCH="$(git -C "$REPO" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
-    python3 "$SCRIPT_DIR/scripts/parse-pr-draft.py" "$PR_CREATE_FROM" "$PR_HEAD_BRANCH" "$TMP_DIR"
+    bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/parse-pr-draft.ts" "$PR_CREATE_FROM" "$PR_HEAD_BRANCH" "$TMP_DIR"
     PR_TITLE="$(<"$TMP_DIR/pr-title")"
     PR_BASE_REPO="$(<"$TMP_DIR/pr-repo")"
     PR_BASE_URL="$PR_BASE_REPO"

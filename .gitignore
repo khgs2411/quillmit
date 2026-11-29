@@ -4,6 +4,7 @@
 tmp/
 coverage/
 .deps/
+node_modules/
 
 __pycache__/
 /.worktrees/

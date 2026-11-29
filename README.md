@@ -57,12 +57,13 @@ preview unless you pass `--no-preview`.
 - Keeps provider transcripts hidden unless `--verbose` is enabled.
 - Avoids noisy conventional commit prefixes like `feat(scope):` and `chore:`.
 - Proposes worktree branches with AI and checks Git state before removal.
-- Includes shell and Python tests, real terminal checks, and optional live AI smoke tests.
+- Includes shell and TypeScript tests, real terminal checks, and optional live AI smoke tests.
 
 ## Requirements
 
-Use `zsh` and Git on macOS or Linux. For AI generation, install and authenticate
-at least one provider CLI:
+Use `zsh` and Git on macOS or Linux. Provider-backed flows and `quill pr
+--create-from` require Bun 1.4.4. For AI generation, install and authenticate at
+least one provider CLI:
 
 - Codex CLI for the default provider.
 - Claude Code CLI with `--safe-mode` support for `--claude` (verified with 2.1.311).

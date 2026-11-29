@@ -15,4 +15,5 @@ Status: supersedes [ADR 0008](0008-installer-writes-permission-rules-for-worktre
 - `land` goes to Claude Code's classifier each time, which sees the verify command it is approving.
 - The commit rules match `quill -c` and `quill -a -c` exactly; any other spelling or extra argument goes to the classifier. The agent guide names these forms.
 - Removing the `land` rules needs no consent, since it only narrows what is approved. Adding the commit rules does: a plain install adds nothing.
-- `remove` and `sweep` stay approved with any flags, `--discard-ignored` included. Quill's own checks are the guard there.
+- `remove` and `sweep` stay approved with any flags, `--discard-ignored` included. Quill's own checks are the guard there. That includes `--delete-remote`, a remote change accepted because quill only deletes a branch it proves merged, and `--repo`, so the rules reach any repository on disk.
+- An opt-out removes the rules by exact text, so an identical rule the user wrote goes too.

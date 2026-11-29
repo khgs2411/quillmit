@@ -215,7 +215,9 @@ parts, both written to `~/.claude/settings.json`:
   approved only when every part is. The two commit rules match those exact commands,
   so nothing that pushes is approved. `quill worktree land` has no rule, because its
   `--verify` runs any command you give it. `list` has none either. Quill's own safety
-  checks still apply to each command.
+  checks still apply to each command. The rules are not limited to one repository:
+  `--repo` points the worktree commands at any repository on disk, and
+  `--delete-remote` deletes a proven merged remote branch without asking.
 - **One guidance entry** in `autoMode.allow` that tells the classifier when
   `quill worktree remove ... --discard-ignored` is acceptable: only when the
   branch is proven merged into its base, there are no pending tracked or
@@ -226,21 +228,22 @@ parts, both written to `~/.claude/settings.json`:
 It applies to Claude Code only. Auto mode reads `autoMode` from the user file
 alone, so install never writes project or local settings.
 
-Install asks first, and nothing changes without consent:
+Install asks first, and approves nothing without consent:
 
 ```text
 Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? [y/N]
 ```
 
 - The prompt appears only when both stdin and stdout are terminals and no flag
-  is given. Without a terminal, install changes nothing.
+  is given. Without a terminal, install adds nothing.
 - Anything other than `y` or `yes` is a no. A no removes the Quillmit entry and
   rules and is remembered in `auto-mode-cleanup-disabled` under the install root, so later
   plain installs do not ask again.
 - `./install --auto-mode-cleanup` adds the entry and the permission rules
   without asking and clears the remembered no. `./install --no-auto-mode-cleanup`
   removes the entry and those rules, and remembers the no. Your other rules are
-  untouched. Neither needs a terminal.
+  untouched. Install owns those rules by their exact text, so one you wrote yourself
+  with the same text is removed too. Neither needs a terminal.
 - The two flags cannot be combined: install prints
   `--auto-mode-cleanup and --no-auto-mode-cleanup are mutually exclusive.` and
   exits `1`.

@@ -16,7 +16,7 @@ Install the current Quillmit version as a copied, versioned package.
 Link the Agent Guide into existing global instructions by default.
 --no-agent-guide removes it and remembers the opt-out; --agent-guide opts back in.
 --auto-mode-cleanup adds the auto mode entry and permission rules for
-quill worktree create, remove, land and sweep.
+quill -c, quill -a -c and quill worktree create, remove and sweep.
 --no-auto-mode-cleanup removes both and remembers the opt-out.
 TEXT
 }
@@ -287,8 +287,11 @@ choice = sys.argv[2]
 explicit_choice = choice
 warning = os.fdopen(3, 'w')
 prefix = 'Quillmit worktree cleanup is allowed:'
-rules = [f'Bash(quill worktree {command}{suffix})'
-         for command in ('create', 'remove', 'land', 'sweep') for suffix in ('', ' *')]
+# These grants are narrower than the legacy land rules, which can run arbitrary verification commands.
+rules = ['Bash(quill -c)', 'Bash(quill -a -c)'] + [
+    f'Bash(quill worktree {command}{suffix})'
+    for command in ('create', 'remove', 'sweep') for suffix in ('', ' *')]
+legacy_rules = ['Bash(quill worktree land)', 'Bash(quill worktree land *)']
 entry = (prefix + ' run quill worktree remove <branch> --delete-branch --delete-remote --discard-ignored'
          ' only when the branch is proven merged into its base, there are no pending tracked or untracked changes,'
          ' and all ignored files to be discarded are reinstallable dependencies or build output.'
@@ -337,8 +340,7 @@ def remember_opt_out():
     except OSError:
         print('Could not update Claude Code auto mode preference.', file=warning)
 
-if not choice and opt_out.exists():
-    sys.exit(0)
+remembered_no = not choice and opt_out.exists()
 if choice == '--no-auto-mode-cleanup':
     remember_opt_out()
 try:
@@ -358,22 +360,21 @@ try:
     grant_rules = choice == '--auto-mode-cleanup'
     # This prefix is a permanent ownership contract for Quillmit entries.
     owned = [item for item in allow if item.startswith(prefix)]
-    if not choice:
+    if not choice and not remembered_no:
         if owned:
             choice = '--auto-mode-cleanup'
         else:
-            print('Add the auto mode entry and permission rules for quill worktree create, remove, land and sweep to ~/.claude/settings.json? [y/N] ', end='', flush=True)
+            print('Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? [y/N] ', end='', flush=True)
             reply = sys.stdin.readline()
-            if not reply:
-                sys.exit(0)
-            choice = '--auto-mode-cleanup' if reply.strip().lower() in ('y', 'yes') else '--no-auto-mode-cleanup'
-            if choice == '--no-auto-mode-cleanup':
-                remember_opt_out()
-            else:
-                grant_rules = True
+            if reply:
+                choice = '--auto-mode-cleanup' if reply.strip().lower() in ('y', 'yes') else '--no-auto-mode-cleanup'
+                if choice == '--no-auto-mode-cleanup':
+                    remember_opt_out()
+                else:
+                    grant_rules = True
     if choice == '--no-auto-mode-cleanup':
         updated = [item for item in allow if not item.startswith(prefix)]
-    else:
+    elif choice == '--auto-mode-cleanup':
         updated = []
         inserted = False
         for item in allow:
@@ -387,12 +388,12 @@ try:
             updated.append(entry)
         if not allow:
             updated.insert(0, '$defaults')
-    if choice == '--no-auto-mode-cleanup':
-        updated_permissions = [item for item in permission_allow if item not in rules]
-    elif grant_rules:
-        updated_permissions = permission_allow + [rule for rule in rules if rule not in permission_allow]
     else:
-        updated_permissions = permission_allow
+        updated = allow
+    removed_rules = rules + legacy_rules if choice == '--no-auto-mode-cleanup' else legacy_rules
+    updated_permissions = [item for item in permission_allow if item not in removed_rules]
+    if grant_rules:
+        updated_permissions += [rule for rule in rules if rule not in updated_permissions]
     if updated != allow or updated_permissions != permission_allow:
         if updated != allow:
             auto['allow'] = updated

@@ -72,7 +72,9 @@ if (import.meta.main) {
       writeFileSync(join(root, "prompt"), prompt);
       const { existsSync } = await import("node:fs");
       if (existsSync(join(root, "fail-provider"))) process.exit(1);
-      writeFileSync(args[args.indexOf("-o") + 1], readFileSync(join(root, "proposal")));
+      const outputIndex = args.indexOf("-o");
+      assert(outputIndex >= 0 && outputIndex + 1 < args.length);
+      writeFileSync(args[outputIndex + 1], readFileSync(join(root, "proposal")));
     }
   } else if (mode === "--fake-gh") {
     if (args[0] === "repo" && args[1] === "view") console.log("test/repo");

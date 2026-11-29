@@ -3,15 +3,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
-from importlib import import_module
-from io import StringIO
 from itertools import zip_longest
 import os
 import subprocess
 import sys
 from time import monotonic
 import traceback
-import unittest
 
 
 REAL_TUI = "test_tui_real"
@@ -43,20 +40,19 @@ def run_command(command):
     return Outcome(result.returncode == 0, output)
 
 
-def run_unittest(case):
-    stream = StringIO()
-    result = unittest.TextTestRunner(stream=stream).run(unittest.TestSuite([case]))
-    succeeded = result.wasSuccessful()
-    skipped = succeeded and bool(result.skipped)
-    return Outcome(succeeded and not skipped, stream.getvalue(), skipped)
-
-
-def unittest_cases(suite):
-    for test in suite:
-        if isinstance(test, unittest.TestSuite):
-            yield from unittest_cases(test)
-        else:
-            yield test
+def run_worktree_case(command, name):
+    result = command_output(command)
+    output = result.stdout + result.stderr
+    filesystem_cases = {
+        "test_worktree.WorktreeContracts.test_land_accepts_a_case_only_rename",
+        "test_worktree.WorktreeContracts.test_land_blocks_an_ignored_case_variant",
+    }
+    marker = f"SKIP {name}: fixture filesystem is case-sensitive\n"
+    if name in filesystem_cases and result.returncode == 77 and result.stdout == "" and result.stderr == marker:
+        return Outcome(False, output, skipped=True)
+    if result.returncode:
+        output += f"\nCommand exited with status {result.returncode}: {' '.join(command)}\n"
+    return Outcome(result.returncode == 0, output)
 
 
 def discover_suites():
@@ -65,20 +61,20 @@ def discover_suites():
                                 ("test_large_context.ts", "bun"),
                                 ("test_tui_real.ts", "bun"),
                                 ("test_tui.ts", "bun"),
+                                ("test_worktree.ts", "bun"),
                                 ("test_release.sh", "zsh")):
         command = ([interpreter, "--no-env-file", "--config=/dev/null", script]
-                   if script == "test_tui.ts" else [interpreter, script])
+                   if script in ("test_tui.ts", "test_worktree.ts") else [interpreter, script])
         listed = command_output([*command, "--list-cases"])
         if listed.returncode:
             raise RuntimeError(f"{script} case discovery exited with status {listed.returncode}\n"
                                f"{listed.stdout}{listed.stderr}")
-        suites[script] = [(name, partial(run_command, [*command, "--case", name]))
-                          for name in listed.stdout.splitlines()]
-
-    for module in ("test_worktree",):
-        tests = unittest.defaultTestLoader.loadTestsFromModule(import_module(module))
-        cases = [(test.id(), partial(run_unittest, test)) for test in unittest_cases(tests)]
-        suites[f"{module}.py"] = cases
+        suites[script] = [
+            (name, partial(run_worktree_case, [*command, "--case", name], name))
+            if script == "test_worktree.ts" else
+            (name, partial(run_command, [*command, "--case", name]))
+            for name in listed.stdout.splitlines()
+        ]
 
     for suite, cases in suites.items():
         if not cases:

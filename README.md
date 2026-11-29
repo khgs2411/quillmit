@@ -775,12 +775,13 @@ checks, so a merged branch can be removed even if its remote branch is gone.
 When PR proof is needed, remove, land and sweep pin `gh pr list -R` to the
 GitHub repository in the base remote's fetch URL. Quill uses the base's configured
 remote, falling back to `origin` or the sole remote for a base without a
-configured remote or one that tracks a local branch. PR proof is unavailable
-when Quill cannot recognize that remote as GitHub, `gh` is missing, or the local
-`gh repo set-default --view` check exits 4 (not authenticated). Quill prints
-the applicable note once per command and relies on
-the other proof described for each command. A `gh pr list` failure stops
-remove, land, or sweep with exit 1 and reports the `gh` exit status.
+configured remote or one that tracks a local branch. For hosts Quill does not
+recognize directly, it uses `gh repo set-default --view` as a local probe. Exit
+4 from this probe means `gh` is unauthenticated. Quill prints the applicable
+note once per command when the probe returns 4, `gh` is missing, or the remote
+cannot be identified as GitHub. In those cases, it relies on the other proof
+described for each command. A `gh pr list` failure stops remove, land, or
+sweep with exit 1 and reports the `gh` exit status.
 
 `--delete-remote` requires `--delete-branch`. It targets the same branch name
 on its configured remote, or uses `origin` or the sole remote. A missing

@@ -41,7 +41,11 @@ These rules have no command. The reviewer checks the diff for them:
 
 ## Measured, not yet enforced
 
-None yet.
+- **Gate speed:** `./scripts/check` (offline) finishes in 30 seconds or less on
+  a 14-core maintainer machine (27s after #34, from 280s). Measured by
+  `time ./scripts/check`; nothing fails the build over it yet, so a change that
+  slows it past 30s is a regression to report in its handoff. Speed never
+  comes from skipping, deleting or loosening a test.
 
 ## Exceptions
 

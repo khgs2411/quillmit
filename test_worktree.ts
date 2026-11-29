@@ -36,9 +36,9 @@ function shellScript(path: string, body: string) {
   chmodSync(path, 0o755);
 }
 function realGitPath() {
-  const result = spawnSync("which", ["git"], { encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim();
+  const path = Bun.which("git", { PATH: process.env.PATH });
+  assert(path, "git not found in PATH");
+  return path;
 }
 const quotedGitPath = () => shellQuote(realGitPath());
 function wrapGit(f: WorktreeFixture, body: string) {
@@ -128,8 +128,7 @@ class WorktreeFixture {
   }
   remote() {
     const remote = join(this.root, "remote.git");
-    this.git(["init", "-q", "--bare", remote]);
-    this.git(["symbolic-ref", "HEAD", "refs/heads/main"], remote);
+    this.git(["init", "-q", "--bare", "-b", "main", remote]);
     this.git(["remote", "add", "origin", remote]);
     this.git(["push", "-qu", "origin", "main"]);
     return remote;
@@ -146,9 +145,9 @@ class WorktreeFixture {
       "rm",
       "tr",
     ]) {
-      const result = spawnSync("which", [tool], { encoding: "utf8" });
-      assert.equal(result.status, 0, result.stderr);
-      symlinkSync(result.stdout.trim(), join(bin, tool));
+      const path = Bun.which(tool, { PATH: process.env.PATH });
+      assert(path, `${tool} not found in PATH`);
+      symlinkSync(path, join(bin, tool));
     }
     this.env.PATH = bin;
   }
@@ -2631,9 +2630,7 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         f.git(["merge", "--squash", "feature"]);
         f.git(["commit", "-qm", "Squash branch"]);
         const originalBase = f.git(["rev-parse", "main^"]),
-          realGit = spawnSync("which", ["git"], {
-            encoding: "utf8",
-          }).stdout.trim(),
+          realGit = realGitPath(),
           marker = join(f.root, "base-checked");
         wrapGit(
           f,
@@ -2653,9 +2650,7 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         f.remote();
         const target = f.create();
         f.git(["push", "-qu", "origin", "feature"], target);
-        const realGit = spawnSync("which", ["git"], {
-          encoding: "utf8",
-        }).stdout.trim();
+        const realGit = realGitPath();
         for (const mode of ["file", "commit"]) {
           shellScript(
             join(f.bin, "git"),
@@ -3770,9 +3765,7 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
           tip = f.commitWorktreeChange(target);
         f.git(["push", "origin", "feature"], target);
         f.git(["merge", "--no-ff", "-m", "Merged feature", "feature"]);
-        const real = spawnSync("which", ["git"], {
-          encoding: "utf8",
-        }).stdout.trim();
+        const real = realGitPath();
         wrapGit(
           f,
           `case " $*" in *' ls-remote '*' refs/heads/feature') ${shellQuote(real)} -C ${shellQuote(f.repo)} worktree lock ${shellQuote(target)} || exit $?;; esac`,
@@ -3896,9 +3889,7 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         const target = f.createLandWorktree();
         f.commitWorktreeChange(target);
         f.git(["push", "origin", "feature:main"], target);
-        const real = spawnSync("which", ["git"], {
-            encoding: "utf8",
-          }).stdout.trim(),
+        const real = realGitPath(),
           upload = join(f.bin, "configured-upload-pack");
         shellScript(
           upload,

@@ -1,4 +1,6 @@
 import os, { constants } from "node:os";
+import { accessSync, constants as fsConstants, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 /** Run the offline test cases from the repository root on one shared pool. */
 
@@ -19,12 +21,39 @@ const suiteCommands: [string, string[]][] = [
   [realSuite, ["bun", "--no-env-file", "--config=/dev/null", realSuite]],
 ];
 
+function useDeveloperGit() {
+  if (process.platform !== "darwin") return;
+  const git = Bun.which("git", { PATH: process.env.PATH });
+  if (!git || realpathSync(git) !== "/usr/bin/git") return;
+
+  let result: ReturnType<typeof Bun.spawnSync>;
+  try { result = Bun.spawnSync(["/usr/bin/xcrun", "--find", "git"]); }
+  catch { return; }
+  if (result.exitCode !== 0) return;
+  const developerGit = result.stdout.toString().trim();
+  try {
+    if (!isAbsolute(developerGit) || !statSync(developerGit).isFile()) return;
+    accessSync(developerGit, fsConstants.X_OK);
+    if (realpathSync(developerGit) === "/usr/bin/git") return;
+  } catch { return; }
+
+  const directory = mkdtempSync(join(os.tmpdir(), "quill-check-git-"));
+  const cleanup = () => rmSync(directory, { recursive: true, force: true });
+  process.on("exit", cleanup);
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => { cleanup(); process.kill(process.pid, signal); });
+  }
+  symlinkSync(developerGit, join(directory, "git"));
+  process.env.PATH = `${directory}:${process.env.PATH}`;
+}
+
 async function commandOutput(command: string[]) {
-  const process = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
+  // Bun otherwise passes its startup environment, not later process.env changes.
+  const child = Bun.spawn(command, { env: process.env, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, status] = await Promise.all([
-    new Response(process.stdout).text(), new Response(process.stderr).text(), process.exited,
+    new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
   ]);
-  const signal = process.signalCode;
+  const signal = child.signalCode;
   return { stdout, stderr, status: signal ? -(typeof signal === "number" ? signal : constants.signals[signal]) : status };
 }
 
@@ -101,7 +130,11 @@ async function main() {
         if (test.suite === realSuite && !(await setup).outcome.passed) continue;
         const result = await timed(async () => {
           if (test.suite !== worktreeSuite) return runCommand(test.command);
-          worker ??= new Worker(new URL("./check_offline_worker.ts", import.meta.url).href);
+          if (!worker) {
+            worker = new Worker(new URL("./check_offline_worker.ts", import.meta.url).href);
+            // Workers also start with Bun's startup environment.
+            worker.postMessage({ env: { ...process.env } });
+          }
           return (await message(test.name))!;
         });
         results.get(test)!.resolve(result);
@@ -129,4 +162,20 @@ async function main() {
   return status;
 }
 
-if (import.meta.main) process.exitCode = await main();
+if (import.meta.main) {
+  useDeveloperGit();
+  const gitConfig = [
+    ["gc.auto", "0"],
+    ["maintenance.auto", "false"],
+    ["core.fsmonitor", "false"],
+    ["core.untrackedCache", "false"],
+    ["receive.autogc", "false"],
+  ];
+  const count = Number(process.env.GIT_CONFIG_COUNT ?? 0);
+  for (const [index, [key, value]] of gitConfig.entries()) {
+    process.env[`GIT_CONFIG_KEY_${count + index}`] = key;
+    process.env[`GIT_CONFIG_VALUE_${count + index}`] = value;
+  }
+  process.env.GIT_CONFIG_COUNT = String(count + gitConfig.length);
+  process.exitCode = await main();
+}

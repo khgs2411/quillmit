@@ -47,5 +47,5 @@ To merge a reviewed branch into its base on this machine, then retire the branch
 _Avoid_: integrate, finish
 
 **Sweep**:
-To retire every branch that is already merged.
+To retire every branch that is already merged, after first fast-forwarding the main worktree when asked to pull.
 _Avoid_: prune, clean up

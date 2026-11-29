@@ -16,6 +16,6 @@ esac
 for script in quill install deploy scripts/version scripts/setup-deps scripts/worktree/* scripts/check scripts/test-case-dispatch test_quill.sh test_release.sh; do
   zsh -n "$script"
 done
-python3 -m scripts.check_offline
-if [[ "$live" -eq 1 ]]; then python3 test_worktree_live.py; fi
+bun --no-env-file --config=/dev/null scripts/check_offline.ts
+if [[ "$live" -eq 1 ]]; then bun --no-env-file --config=/dev/null test_worktree_live.ts; fi
 print -- 'All requested checks passed.'

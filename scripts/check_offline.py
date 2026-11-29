@@ -63,6 +63,7 @@ def discover_suites():
     suites = {}
     for script, interpreter in (("test_quill.sh", "zsh"),
                                 ("test_large_context.ts", "bun"),
+                                ("test_tui_real.ts", "bun"),
                                 ("test_release.sh", "zsh")):
         command = [interpreter, script]
         listed = command_output([*command, "--list-cases"])
@@ -72,14 +73,9 @@ def discover_suites():
         suites[script] = [(name, partial(run_command, [*command, "--case", name]))
                           for name in listed.stdout.splitlines()]
 
-    for module in ("test_tui", "test_worktree", REAL_TUI):
+    for module in ("test_tui", "test_worktree"):
         tests = unittest.defaultTestLoader.loadTestsFromModule(import_module(module))
-        if module == REAL_TUI:
-            # pty.fork() needs a single-threaded Python process.
-            cases = [(test.id(), partial(run_command, [sys.executable, "-m", "unittest", test.id()]))
-                     for test in unittest_cases(tests)]
-        else:
-            cases = [(test.id(), partial(run_unittest, test)) for test in unittest_cases(tests)]
+        cases = [(test.id(), partial(run_unittest, test)) for test in unittest_cases(tests)]
         suites[f"{module}.py"] = cases
 
     for suite, cases in suites.items():
@@ -116,7 +112,7 @@ def report_suite(suite, jobs):
 def main():
     suites = discover_suites()
     jobs = {suite: [] for suite in suites}
-    real_suite = f"{REAL_TUI}.py"
+    real_suite = f"{REAL_TUI}.ts"
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as workers:
         setup = workers.submit(run_case, partial(run_command, ["./scripts/setup-deps"]))
         # Interleave the suites in one queue so any free worker can take the next case.

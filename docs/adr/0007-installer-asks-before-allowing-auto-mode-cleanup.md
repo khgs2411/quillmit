@@ -1,5 +1,7 @@
 # Installer asks before allowing auto mode cleanup
 
+Status: superseded in part by [ADR 0011](0011-installer-has-a-pipeline-per-provider.md): the entry's wording about secrets.
+
 Claude Code's auto mode can block `quill worktree remove <branch> --delete-branch --delete-remote --discard-ignored`, which stops agents from finishing cleanup. The installer can add an auto mode cleanup allowance to `~/.claude/settings.json`: one `autoMode.allow` entry telling the classifier when that command is acceptable. Unlike the Agent Guide, it widens what an agent may do without asking, so it is opt-in.
 
 - **Ask in a terminal, default no.** Without a terminal, and without a flag, install changes nothing. `--auto-mode-cleanup` and `--no-auto-mode-cleanup` answer for scripts.

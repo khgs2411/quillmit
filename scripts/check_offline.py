@@ -62,7 +62,7 @@ def unittest_cases(suite):
 def discover_suites():
     suites = {}
     for script, interpreter in (("test_quill.sh", "zsh"),
-                                ("test_large_context.py", sys.executable),
+                                ("test_large_context.ts", "bun"),
                                 ("test_release.sh", "zsh")):
         command = [interpreter, script]
         listed = command_output([*command, "--list-cases"])

@@ -1,12 +1,13 @@
 # The installer has a pipeline per provider, and chains are not approved by a hook
 
-Status: supersedes [ADR 0001](0001-installer-links-agent-guide-by-default.md) in part (the Codex link), [ADR 0007](0007-installer-asks-before-allowing-auto-mode-cleanup.md) in part (the entry's wording about secrets) and [ADR 0009](0009-commits-are-pre-approved-and-land-is-not.md) in part (no rule for `land`).
+Status: supersedes [ADR 0001](0001-installer-links-agent-guide-by-default.md) in part (the Codex link), [ADR 0007](0007-installer-asks-before-allowing-auto-mode-cleanup.md) in part (the entry's wording about secrets, and what a plain install without a terminal changes) and [ADR 0009](0009-commits-are-pre-approved-and-land-is-not.md) in part (no rule for `land`).
 
 Claude Code and Codex load instructions and approve commands differently, so `install` handles each in its own pipeline. Claude Code gets the `@QUILLMIT.md` import and, with consent, the `settings.json` entry and rules. Codex does not expand `@` lines, so it gets a sentence naming the absolute path and when to read it.
 
 - **`land` has its own consent.** Its `--verify` runs any command, which is why ADR 0009 gave it no rule. Without one, cleanup through `land` could be blocked. A separate prompt and flag let the user accept that, and the cleanup consent never carries it.
 - **The entry says `.env` is deleted.** Agents pass `--discard-ignored` by default, so wording that says never to discard secrets contradicted what the rules already approve.
 - **A worktree command with a rule refuses `--config`.** Quill reads a config file by sourcing it, so `quill worktree remove --config <file>` ran any code with no prompt.
+- **A plain install refreshes an installed entry, with or without a terminal.** This narrows ADR 0007's "without a terminal, and without a flag, install changes nothing" to a user with no entry yet. It still adds no rule without a yes.
 - **No hook.** Agents are told to run `quill` alone, and quill removes reasons to chain.
 
 ## Why no hook

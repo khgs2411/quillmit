@@ -9,7 +9,7 @@ agents hand that work to one tool instead of doing it themselves.
 ### Agent instructions
 
 **Agent Guide**:
-Quillmit's short usage guide for AI agents, linked from each Global Instructions File.
+Quillmit's short usage guide for AI agents, which each Global Instructions File imports or tells its agent to read.
 _Avoid_: agent instructions, Quillmit block
 
 **Global Instructions File**:

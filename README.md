@@ -179,22 +179,34 @@ leaves the existing launcher in place; fix the reported cause and run it again.
 
 ### Agent Guide
 
-Install writes a Quillmit-owned `QUILLMIT.md` next to each existing
-`~/.claude/CLAUDE.md` and `${CODEX_HOME:-~/.codex}/AGENTS.md`, and appends
-`@QUILLMIT.md` for Claude Code and an absolute `@/path/to/QUILLMIT.md` for Codex
-once. Existing relative Codex links are migrated to the absolute path so agents
-can find the guide from any checkout. It refreshes the guide on every install,
-preserves the rest of your instructions, and reports which files it linked, refreshed, or skipped.
-It does not create instructions files for tools you do not use.
-Link detection ignores trailing whitespace, including CRLF line endings.
+Install runs one pipeline per provider and prints each one's output under
+`Claude Code:` or `Codex:`. It writes a Quillmit-owned `QUILLMIT.md` next to each
+existing `~/.claude/CLAUDE.md` and `${CODEX_HOME:-~/.codex}/AGENTS.md`, and adds
+one line to that file:
 
-`./install --no-agent-guide` removes those link lines and the guide files,
-leaving all other content, including separating blank lines, in place. The
-opt-out is stored in the install root. Later plain installs leave agent files
-alone; `./install --agent-guide` clears the opt-out and links the guide again.
-The two flags cannot be combined.
+- **Claude Code** gets the import `@QUILLMIT.md`.
+- **Codex** does not expand `@` lines, so it gets a sentence naming the absolute
+  path and when to read it:
 
-Codex receives the link as plain text because it does not support imports.
+  ```text
+  Quillmit Agent Guide: read <CODEX_HOME>/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree.
+  ```
+
+  An earlier `@QUILLMIT.md` or `@/path/to/QUILLMIT.md` line is replaced in place,
+  and duplicates are dropped. Install owns every line that starts with
+  `Quillmit Agent Guide: read `.
+
+It refreshes the guide on every install, preserves the rest of your instructions,
+and reports which files it linked, refreshed, or skipped. It does not create
+instructions files for tools you do not use. Link detection ignores trailing
+whitespace, including CRLF line endings.
+
+`./install --no-agent-guide` removes those lines and the guide files, leaving all
+other content, including separating blank lines, in place. The opt-out is stored
+in the install root. Later plain installs leave agent instructions alone;
+`./install --agent-guide` clears the opt-out and links the guide again. The two
+flags cannot be combined.
+
 When linking or refreshing the Codex guide, install warns if a non-blank
 `AGENTS.override.md` exists, since Codex ignores `AGENTS.md` and the guide.
 It never edits the override file.
@@ -213,19 +225,18 @@ parts, both written to `~/.claude/settings.json`:
   prompt, in auto mode and in every other mode. The rules match the command as typed:
   a prefix, a wrapper or a full path to `quill` does not match, and a chain is
   approved only when every part is. The two commit rules match those exact commands,
-  so nothing that pushes is approved. `quill worktree land` has no rule, because its
-  `--verify` runs any command you give it. `list` has none either. Quill's own safety
+  so nothing that pushes is approved. `quill worktree land` is not among them; it has
+  [its own consent](#land-rule). `list` has no rule. Quill's own safety
   checks still apply to each command. The rules are not limited to one repository:
   `--repo` points the worktree commands at any repository on disk, and
   `--delete-remote` deletes a proven merged remote branch without asking. The sweep
   rule also covers `quill worktree sweep --pull`, which fetches, changes the main
   checkout's files and runs that repository's Git hooks.
-- **One guidance entry** in `autoMode.allow` that tells the classifier when
-  `quill worktree remove ... --discard-ignored` is acceptable: only when the
-  branch is proven merged into its base, there are no pending tracked or
-  untracked changes, and every ignored file to be discarded is a reinstallable
-  dependency or build output. It says never to discard secrets or local
-  configuration. This is guidance the classifier reads, not a rule it must obey.
+- **One guidance entry** in `autoMode.allow` that tells the classifier that
+  `quill worktree remove` and `sweep` may run with `--discard-ignored`, which
+  deletes the worktree's ignored files, `.env` included, and that Quill refuses to
+  remove a worktree with pending changes or to delete an unmerged branch. This is
+  guidance the classifier reads, not a rule it must obey.
 
 It applies to Claude Code only. Auto mode reads `autoMode` from the user file
 alone, so install never writes project or local settings.
@@ -233,7 +244,7 @@ alone, so install never writes project or local settings.
 Install asks first, and approves nothing without consent:
 
 ```text
-Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? [y/N]
+Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? The existing sweep permission also allows quill worktree sweep --pull, which fast-forwards the main checkout before retiring branches and runs repository hooks. Remove and sweep may be given --discard-ignored, which deletes ignored files, .env included. [y/N]
 ```
 
 - The prompt appears only when both stdin and stdout are terminals and no flag
@@ -249,10 +260,8 @@ Add the auto mode entry and permission rules for quill -c, quill -a -c and quill
 - The two flags cannot be combined: install prints
   `--auto-mode-cleanup and --no-auto-mode-cleanup are mutually exclusive.` and
   exits `1`.
-- An earlier version also wrote two `quill worktree land` rules. Every install that
-  can edit the settings removes them.
 - Once the entry exists, every plain install refreshes it to the current wording
-  without asking. The permission rules are different: a plain install never adds
+  without asking, with or without a terminal. The permission rules are different: a plain install never adds
   them. Run `./install --auto-mode-cleanup` to add them if you accepted an earlier
   version that wrote only the entry. Rules already present are left in place.
 - The entry is recognized by the prefix `Quillmit worktree cleanup is allowed:`; an edit to the entry's own text is
@@ -260,11 +269,13 @@ Add the auto mode entry and permission rules for quill -c, quill -a -c and quill
 - When `autoMode.allow` is absent or empty, install writes `"$defaults"` first so
   Claude Code's built-in rules still apply. A non-empty list you wrote is left
   as written, with the entry appended.
-- `~/.claude` must already exist; install never creates it. With
-  `--auto-mode-cleanup` it prints `Claude Code was not found; auto mode guidance
-  skipped.` and continues. Without a flag it skips silently.
-- The edit needs Python 3. Without it install prints `Claude Code auto mode
-  guidance skipped: python3 is unavailable.` and continues.
+- The allowance needs an existing `~/.claude/CLAUDE.md`; install creates neither it
+  nor `~/.claude`. With `--auto-mode-cleanup` and no `~/.claude` at all it prints
+  `Claude Code was not found; auto mode guidance skipped.` and continues.
+  Otherwise it skips silently.
+- The edit needs Python 3. Without it, and with an allowance or land flag, install
+  prints `Claude Code auto mode guidance skipped: python3 is unavailable.` and
+  continues.
 - Install rewrites `settings.json` with two-space indentation, so the file is
   re-indented. Number formats may change: `1e5` becomes `1E+5`. If the file is
   not valid JSON, has duplicate keys, is a symlink, has an `autoMode` or
@@ -280,6 +291,36 @@ Add the auto mode entry and permission rules for quill -c, quill -a -c and quill
 
 Run `claude auto-mode config` to see the merged rules and `claude auto-mode
 critique` to review custom entries.
+
+#### Land rule
+
+`land` merges into the base branch, and its `--verify` runs any command you give
+it, so it takes a separate consent. A yes writes `Bash(quill worktree land)` and
+`Bash(quill worktree land *)` to `permissions.allow`. Install offers it only while
+the allowance is on:
+
+```text
+Also add a permission rule for quill worktree land? Land merges into the base branch, and its --verify option runs any command passed to it, without a prompt. [y/N]
+```
+
+- The prompt appears only in a terminal, and only when neither answer is already
+  remembered or given by flag. The default is no.
+- `./install --land-rule` adds the two rules without asking;
+  `./install --no-land-rule` removes them. The answer is remembered in
+  `land-rule-enabled` or `land-rule-disabled` under the install root.
+- Declining or removing the allowance also removes the land rules and forgets a
+  land yes.
+- A plain install never adds the rules without a remembered yes, and removes
+  them when there is none, including rules an earlier version wrote.
+- `--land-rule` with `--no-land-rule` prints
+  `--land-rule and --no-land-rule are mutually exclusive.`;
+  with `--no-auto-mode-cleanup` it prints
+  `--land-rule cannot be combined with --no-auto-mode-cleanup.`
+- `--land-rule` prints `--land-rule requires the auto mode cleanup allowance.`
+  when the allowance is neither installed, asked for by flag nor offered at a
+  prompt, or when `~/.claude/CLAUDE.md`, Python 3 or valid settings are missing.
+
+All three errors exit `1` and change nothing.
 
 ## Uninstall or return to an older release
 
@@ -613,7 +654,11 @@ The preview shows the proposed branch, exact starting commit, and destination.
 Use arrows or a mouse click to select an action, then Enter to approve it.
 Esc edits the task description. Regenerate requests another proposal. Ctrl-C or
 Cancel stops without changing `.gitignore` or creating a branch or worktree.
-Provider options such as `--claude`, `--provider`, and `--config` also apply.
+Provider options such as `--claude` and `--provider` also apply. Of the worktree
+commands only `list` takes `--config`: `create`, `remove`, `land` and `sweep`
+exit 1 with `Worktree command blocked: --config is available only with quill
+worktree list. Other worktree commands use your personal quill.config.` before
+reading the file, because a config file runs as shell code.
 
 New worktrees live at `<main-worktree>/.worktrees/<branch>`. A branch such as
 `issue/retries` uses nested directories. Calls from a linked worktree still use
@@ -748,8 +793,9 @@ unregistered name is refused as before.
 
 Ignored files can include `.env` and build directories. Quillmit lists blocking
 paths without reading their contents. Preserve or remove them explicitly, or
-pass `--discard-ignored` to list each `Discarding ignored: <path>` line on stdout
-before deleting those paths. This happens before Git removes the worktree, so
+pass `--discard-ignored` to print one summary line per worktree on stdout,
+`Discarding ignored: <count> files in <top-level entries>`, before deleting them.
+A top-level directory ends with `/`. This happens before Git removes the worktree, so
 the ignored files are already gone if that step later fails. All other
 removal checks apply. Remove runs
 without AI, fzf or a terminal. It exits 0 on success and 1 when blocked or
@@ -761,7 +807,7 @@ count, removal carries on. The progress lines and note go to stdout:
 ```text
 Note: gh not found; squash merges are not detected.
 Note: no GitHub remote; squash merges are not detected.
-Discarding ignored: <path>
+Discarding ignored: <count> files in <top-level entries>
 Removed worktree: <path>
 Preserved local branch: <branch>
 Deleted branch: <branch>
@@ -850,8 +896,8 @@ applicable removal note above.
 
 Land runs the removal checks and retires the branch by default. A branch
 without a worktree produces `Deleted branch: <branch>` with no worktree lines.
-`--discard-ignored` lists and discards ignored paths in the branch worktree
-during retirement. If retirement is blocked, the merge stays committed. Fix
+`--discard-ignored` discards ignored files in the branch worktree during
+retirement and prints the same summary line. If retirement is blocked, the merge stays committed. Fix
 the block and re-run land with the same base to finish retirement without
 making another merge commit or running verify again, including when Git
 already removed the worktree.
@@ -935,8 +981,8 @@ candidates. It checks the local base and its matching fetched ref for ancestry o
 merged PR for the exact tip. With no recorded start, only the PR can prove the
 merge. A branch still at its recorded start is kept.
 --dry-run uses temporary fetched refs and objects to preview eligible branches
-without changing the repository, worktrees or remote. --discard-ignored lists
-and discards ignored paths when applying the sweep. --delete-remote also
+without changing the repository, worktrees or remote. --discard-ignored discards
+ignored files when applying the sweep and prints one summary line per worktree. --delete-remote also
 deletes a proven merged remote counterpart. With both flags, `Would delete
 remote branch: <remote>/<branch>` precedes `would sweep <branch>` when the
 remote branch would be deleted. A branch with no worktree is
@@ -961,7 +1007,7 @@ Nothing to sweep.
 Note: several remotes and no origin; merge ancestry is checked against local refs only.
 Note: gh not found; squash merges are not detected.
 Note: no GitHub remote; squash merges are not detected.
-Discarding ignored: <path>
+Discarding ignored: <count> files in <top-level entries>
 Deleted remote branch: <remote>/<branch>
 ```
 

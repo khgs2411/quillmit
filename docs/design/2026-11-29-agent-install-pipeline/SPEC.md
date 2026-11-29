@@ -67,7 +67,7 @@ Also add a permission rule for quill worktree land? Land merges into the base br
 | A plain install | Never adds a grant without a yes. Land rules without `land-rule-enabled` are removed, as today |
 
 The markers sit under the install root. A plain install still refreshes an
-installed entry and its rules.
+installed entry. It adds no rule; rules already present stay.
 
 ### Auto mode entry text
 

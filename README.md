@@ -190,11 +190,12 @@ one line to that file:
   path and when to read it:
 
   ```text
-  Quillmit Agent Guide: read <CODEX_HOME>/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree.
+  Quillmit Agent Guide: read <CODEX_HOME>/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees.
   ```
 
-  An earlier `@QUILLMIT.md` or `@/path/to/QUILLMIT.md` line is replaced in place,
-  and duplicates are dropped. Install owns every line that starts with
+  An earlier `@QUILLMIT.md` or absolute import of the guide next to `AGENTS.md`
+  is replaced in place, and owned duplicates are dropped. Other absolute imports
+  are preserved. Install owns every line that starts with
   `Quillmit Agent Guide: read `.
 
 It refreshes the guide on every install, preserves the rest of your instructions,
@@ -308,7 +309,9 @@ Also add a permission rule for quill worktree land? Land merges into the base br
   remembered or given by flag. The default is no.
 - `./install --land-rule` adds the two rules without asking;
   `./install --no-land-rule` removes them. The answer is remembered in
-  `land-rule-enabled` or `land-rule-disabled` under the install root.
+  `land-rule-enabled` or `land-rule-disabled` under the install root. A land-only
+  opt-out is remembered after settings are validated and the rules are removed;
+  if settings cannot be updated, fix them and retry.
 - Declining or removing the allowance also removes the land rules and forgets a
   land yes.
 - A plain install never adds the rules without a remembered yes, and removes

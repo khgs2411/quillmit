@@ -337,6 +337,8 @@ test_agent_guide_keeps_commit_and_pr_basics_within_budget() {
   (( bytes <= 900 )) || fail "Agent Guide exceeds the 900-byte budget: $bytes bytes"
   assert_contains "$guide" '`quill -c`'
   assert_contains "$guide" '`quill -a -c`'
+  assert_contains "$guide" '`quill -c <path>`'
+  assert_contains "$guide" '`quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`'
   assert_contains "$guide" '`-p`'
   assert_contains "$guide" '`quill -f`'
   assert_contains "$guide" '`git push`'
@@ -1490,13 +1492,14 @@ assert allow[0] == 'first' and allow[2:] == ['$defaults', 'last'] and allow[1] =
 assert read()['permissions'] == {'allow': ['before'] + old_worktree_rules + ['after'], 'deny': ['keep']}
 help_text = subprocess.check_output([str(source / 'install'), '--help'], text=True, env=env)
 assert '--land-rule' in help_text and '--no-land-rule' in help_text
+assert 'allowing land --verify to run any\ncommand without a prompt' in help_text
 assert (
     '--auto-mode-cleanup adds the auto mode entry and permission rules for\n'
     'quill -c, quill -a -c and quill worktree create, remove and sweep.\n'
     'The existing sweep permission also allows quill worktree sweep --pull,\n'
     'which fast-forwards the main checkout before retiring branches and runs\n'
     'repository hooks.\n'
-    '--no-auto-mode-cleanup removes both and remembers the opt-out.'
+    '--no-auto-mode-cleanup removes both and the land rules, and remembers the opt-out.'
 ) in help_text
 assert settings.stat().st_mode & 0o777 == 0o640
 before = settings.read_bytes()
@@ -1647,6 +1650,12 @@ marker_stat = land_yes.stat()
 out = ok()
 assert (land_yes.stat().st_ino, land_yes.stat().st_mtime_ns) == (marker_stat.st_ino, marker_stat.st_mtime_ns)
 assert '[y/N]' not in out and read()['permissions']['allow'] == rules + legacy_rules
+before_settings = settings.read_bytes()
+settings.write_text('{bad')
+out = ok('--no-land-rule')
+assert 'Could not update Claude Code auto mode settings' in out
+assert settings.read_text() == '{bad' and land_yes.exists() and not land_no.exists()
+settings.write_bytes(before_settings)
 ok('--no-land-rule')
 assert land_no.exists() and not land_yes.exists() and read()['permissions']['allow'] == rules
 ok('--land-rule')
@@ -1779,7 +1788,7 @@ test_install_detects_agent_guide_links_with_trailing_whitespace() {
   printf 'Before\n@QUILLMIT.md \t\nAfter without a newline' > "$HOME/.claude/CLAUDE.md"
   printf 'Before\r\n@QUILLMIT.md\r\nAfter\r\n' > "$CODEX_HOME/AGENTS.md"
   cp "$HOME/.claude/CLAUDE.md" "$target/expected-claude"
-  printf 'Before\r\nQuillmit Agent Guide: read %s/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree.\r\nAfter\r\n' "$CODEX_HOME" > "$target/expected-codex"
+  printf 'Before\r\nQuillmit Agent Guide: read %s/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees.\r\nAfter\r\n' "$CODEX_HOME" > "$target/expected-codex"
   output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" 2>&1)" || fail "$output"
   assert_contains "$output" "refreshed: $HOME/.claude/CLAUDE.md"
   assert_contains "$output" "refreshed: $CODEX_HOME/AGENTS.md"
@@ -1795,18 +1804,18 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
   mkdir -p "$HOME/.claude" "$CODEX_HOME"
   printf 'Claude instructions without a final newline' > "$HOME/.claude/CLAUDE.md"
   printf 'Before\n@QUILLMIT.md\n\nAfter without a final newline' > "$CODEX_HOME/AGENTS.md"
-  printf 'Before\nQuillmit Agent Guide: read %s/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree.\n\nAfter without a final newline' "$CODEX_HOME" > "$target/expected-codex"
+  printf 'Before\nQuillmit Agent Guide: read %s/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees.\n\nAfter without a final newline' "$CODEX_HOME" > "$target/expected-codex"
   printf 'Claude instructions without a final newline\n\n@QUILLMIT.md\n' > "$target/expected-claude"
   cat > "$target/expected-guide" <<'GUIDE'
 # Quillmit Agent Guide
 
-- Run `quill` alone. No `cd`, pipe, `&&` or `;`.
-- `quill -c` (staged) or `quill -a -c` (all). `-p` also pushes. `quill -f` stages, commits, pushes.
-- `quill --prepare` writes only the message.
-- After `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
-- For worktrees use `create`, `list`, `remove`, `land` (local merge, no push), `sweep` (retires merged branches). `--pull` fast-forwards main first. Plain `remove` preserves the branch and needs no upstream if it has its own commits and its tree matches its recorded local `quill-base`. `--discard-ignored` on `remove`, `land`, `sweep` deletes ignored files, `.env` included. `--repo <path>` picks the repo. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
+- **Run `quill` alone:** no `cd`, pipe, `&&`, `;`.
+- **Commit:** `quill -c` (staged), `quill -a -c` (all), or `quill -c <path>` for another checkout. `-p` pushes; `quill -f` stages, commits, pushes.
+- **Review:** `quill --prepare` writes message.
+- **Pull request:** after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
+- **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`; `list`, `remove`, `land` (local merge), `sweep` (retires merged; `--pull` fast-forwards). `remove` keeps the branch; no upstream needed if tree equals `quill-base`. `--discard-ignored` (`remove`, `land`, `sweep`) deletes ignored files, `.env` too. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
 
-Plain `quill` needs a terminal. `quill --help` lists options.
+Plain `quill` needs a terminal; see `quill --help`.
 GUIDE
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" >/dev/null 2>&1
   print -- stale > "$CODEX_HOME/QUILLMIT.md"
@@ -1833,15 +1842,15 @@ test_install_migrates_and_deduplicates_codex_read_lines() {
   make_install_source "$source"
   local -x HOME="$target/home" CODEX_HOME="$target/codex" PATH="$source/fake-bin:$PATH"
   mkdir -p "$CODEX_HOME"
-  printf 'First\nQuillmit Agent Guide: read \nMiddle\n@/old/home/QUILLMIT.md\n@QUILLMIT.md\nQuillmit Agent Guide: read stale\nLast\n' > "$CODEX_HOME/AGENTS.md"
-  printf 'First\nQuillmit Agent Guide: read %s/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree.\nMiddle\nLast\n' "$CODEX_HOME" > "$target/expected"
+  printf 'First\nQuillmit Agent Guide: read \nMiddle\n@/old/home/QUILLMIT.md \t\r\n@%s/QUILLMIT.md \t\r\n@QUILLMIT.md\nQuillmit Agent Guide: read stale\nLast\n' "$CODEX_HOME" > "$CODEX_HOME/AGENTS.md"
+  printf 'First\nQuillmit Agent Guide: read %s/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees.\nMiddle\n@/old/home/QUILLMIT.md \t\r\nLast\n' "$CODEX_HOME" > "$target/expected"
   local output
   output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" 2>&1)"
   assert_contains "$output" 'Claude Code:'
   assert_contains "$output" 'Codex:'
   cmp -s "$target/expected" "$CODEX_HOME/AGENTS.md" || fail 'Codex read line migration did not retain one line'
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --no-agent-guide >/dev/null 2>&1
-  printf 'First\nMiddle\nLast\n' > "$target/expected"
+  printf 'First\nMiddle\n@/old/home/QUILLMIT.md \t\r\nLast\n' > "$target/expected"
   cmp -s "$target/expected" "$CODEX_HOME/AGENTS.md" || fail 'Codex read line removal failed'
 }
 
@@ -1887,8 +1896,8 @@ test_install_remembers_agent_guide_opt_out_across_versions() {
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" >/dev/null 2>&1
   printf '\n@QUILLMIT.md\nTail without a newline' > "$HOME/.claude/CLAUDE.md"
   printf 'Keep\r\n@QUILLMIT.md \t\n @QUILLMIT.md\n\n@QUILLMIT.md\r\nAfter\\literal\n@QUILLMIT.md \t\r' > "$CODEX_HOME/AGENTS.md"
-  printf '\n@%s/QUILLMIT.md \t\r' "$CODEX_HOME" >> "$CODEX_HOME/AGENTS.md"
-  printf 'Keep\r\n @QUILLMIT.md\n\nAfter\\literal\n' > "$target/expected"
+  printf '\n@/other/QUILLMIT.md \t\r\n@%s/QUILLMIT.md \t\r' "$CODEX_HOME" >> "$CODEX_HOME/AGENTS.md"
+  printf 'Keep\r\n @QUILLMIT.md\n\nAfter\\literal\n@/other/QUILLMIT.md \t\r\n' > "$target/expected"
   output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --no-agent-guide 2>&1)" || fail "$output"
   for instructions in "$HOME/.claude/CLAUDE.md" "$CODEX_HOME/AGENTS.md"; do
     assert_contains "$output" "removed: $instructions"
@@ -1914,7 +1923,7 @@ test_install_remembers_agent_guide_opt_out_across_versions() {
   for instructions in "$HOME/.claude/CLAUDE.md" "$CODEX_HOME/AGENTS.md"; do
     cmp -s "$source/QUILLMIT.md" "${instructions:h}/QUILLMIT.md" || fail 'opt-in failed to restore guide'
     local expected_link='@QUILLMIT.md'
-    [[ "$instructions" != "$CODEX_HOME/AGENTS.md" ]] || expected_link="Quillmit Agent Guide: read $CODEX_HOME/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree."
+    [[ "$instructions" != "$CODEX_HOME/AGENTS.md" ]] || expected_link="Quillmit Agent Guide: read $CODEX_HOME/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees."
     assert_equals "$(grep -Fxc "$expected_link" "$instructions")" 1
   done
 }
@@ -1947,7 +1956,7 @@ test_install_can_skip_agent_files_without_changing_remembered_preference() {
   cmp -s "$target/expected-guide" "$CODEX_HOME/QUILLMIT.md" || fail 'check install touched guide'
   [[ ! -e "$HOME/.claude/CLAUDE.md" && ! -e "$HOME/.claude/QUILLMIT.md" ]] || fail 'check install created agent files'
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" >/dev/null 2>&1
-  grep -Fxq "Quillmit Agent Guide: read $CODEX_HOME/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree." "$CODEX_HOME/AGENTS.md" || fail 'check install recorded an opt-out'
+  grep -Fxq "Quillmit Agent Guide: read $CODEX_HOME/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees." "$CODEX_HOME/AGENTS.md" || fail 'check install recorded an opt-out'
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --no-agent-guide >/dev/null 2>&1
   cp "$CODEX_HOME/AGENTS.md" "$target/expected-instructions"
   QUILLMIT_SKIP_AGENT_GUIDE=1 "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --agent-guide >/dev/null 2>&1

@@ -2,10 +2,12 @@
 
 ## Run from source
 
-Use zsh, Git, Python 3.9 or later, curl, tar, and a SHA-256 tool (`sha256sum` or
-`shasum`). AI commands also need an authenticated provider CLI; PR creation needs
-an authenticated GitHub CLI. Deterministic tests supply fake provider and GitHub
-commands.
+Use zsh, Git, Bun 1.4.4, Python 3.9 or later, curl, tar, and a SHA-256 tool
+(`sha256sum` or `shasum`). Bun runs the TypeScript test suites. Python is still
+needed by inline scripts in `test_quill.sh` and the installer's Claude Code
+settings update, and is required by `deploy`. AI commands also need an
+authenticated provider CLI. PR creation needs an authenticated GitHub CLI.
+Deterministic tests supply fake provider and GitHub commands.
 
 Clone the repository and prepare its private TUI dependency:
 
@@ -35,8 +37,8 @@ performs dependency setup inside its release staging directory.
 
 This runs syntax checks, the CLI and release suites, PR and worktree contracts,
 and real fzf terminal tests. It downloads the pinned private fzf binary. It needs
-Python 3.9 or later and pseudo-terminal access. AI and GitHub commands are fake in these
-suites; Git repositories, worktrees, and local bare remotes are real.
+Bun 1.4.4, Python 3.9 or later, and pseudo-terminal access. AI and GitHub commands
+are fake in these suites. Git repositories, worktrees, and local bare remotes are real.
 
 For the complete release gate, including real AI usage:
 
@@ -57,7 +59,7 @@ deterministic tests cover fallback and invalid responses.
 To also create a live smoke worktree in this checkout:
 
 ```sh
-python3 test_worktree_live.py --checkout
+bun --no-env-file --config=/dev/null test_worktree_live.ts --checkout
 ```
 
 This command first runs the isolated live smoke test. It then creates one new
@@ -72,19 +74,19 @@ A failure stops deployment. Public CI runs `./scripts/check` without live AI;
 contributors do not need provider credentials to run the deterministic suites.
 
 Individual suites remain available. Run `./scripts/setup-deps` before the real
-terminal suite (`test_tui_real.py`):
+terminal suite (`test_tui_real.ts`):
 
 ```sh
 zsh test_quill.sh
-python3 test_large_context.py
+bun --no-env-file --config=/dev/null test_large_context.ts
 zsh test_release.sh
-python3 test_tui.py
-python3 test_worktree.py  # Scripted naming, base recording, land, sweep and removal
-python3 test_tui_real.py
-python3 test_worktree_live.py
+bun --no-env-file --config=/dev/null test_tui.ts
+bun --no-env-file --config=/dev/null test_worktree.ts  # Scripted naming, base recording, land, sweep and removal
+bun --no-env-file --config=/dev/null test_tui_real.ts
+bun --no-env-file --config=/dev/null test_worktree_live.ts
 ```
 
-`test_large_context.py` uses fake providers and disposable repositories without
+`test_large_context.ts` uses fake providers and disposable repositories without
 installing anything or creating commits outside them. It checks payload filtering,
 sequential batches, failure handling, cancellation, timestamped terminal output,
 commit/push timing through fake Git actions, and large PRs drafted from commit
@@ -92,7 +94,7 @@ messages with their subjects fallback. To also verify an existing
 repository's staged diff through the read-only `--quit` flow:
 
 ```sh
-python3 test_large_context.py --staged-repo /path/to/repository
+bun --no-env-file --config=/dev/null test_large_context.ts --staged-repo /path/to/repository
 ```
 
 The staged-repository check compares the index, HEAD, and working-tree status
@@ -134,7 +136,7 @@ Keep the downloaded binary out of Git. Commit the lock file and license.
 | --- | --- |
 | `quill` | CLI parsing, provider calls, commit and PR workflows |
 | `scripts/worktree/` | Worktree commands: `main` (entry, flags, inventory, list, dispatch), `policy` (plain, strict and sweep failure policies), `create`, `proof`, `remove`, `land`, `sweep` |
-| `test_worktree.py` | Scripted worktree command contracts with disposable Git repositories |
+| `test_worktree.ts` | Scripted worktree command contracts with disposable Git repositories |
 | `quill.config` | Packaged provider defaults |
 | `QUILLMIT.md` | Packaged Agent Guide, refreshed beside existing Global Instructions Files |
 | `scripts/setup-deps`, `third-party/` | Pinned TUI binary and license |

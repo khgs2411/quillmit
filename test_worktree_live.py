@@ -6,17 +6,19 @@ The checkout's .gitignore update remains visible. Only smoke-owned branches are 
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
 import uuid
 
 ROOT = Path(__file__).resolve().parent
+LIVE_CONFIG_HOME = None
 
 
-def run(args, cwd, ok=True, timeout=30):
+def run(args, cwd, ok=True, timeout=30, env=None):
     result = subprocess.run([str(arg) for arg in args], cwd=cwd, capture_output=True,
-                            text=True, timeout=timeout)
+                            text=True, timeout=timeout, env=env)
     if (result.returncode == 0) != ok:
         raise AssertionError(f"Unexpected exit {result.returncode}: {args}\n{result.stdout}{result.stderr}")
     return result.stdout.strip() + ("\n" + result.stderr.strip() if result.stderr.strip() else "")
@@ -40,9 +42,11 @@ def inventory(repo):
 
 
 def quill(repo, *args, ok=True):
-    # Real provider executable, real config, and the actual source command.
-    return run([ROOT / "quill", "worktree", *args, "--repo", repo,
-                "--config", ROOT / "quill.config"], ROOT, ok=ok, timeout=240)
+    # Real provider executable, isolated packaged defaults, and the actual source command.
+    env = dict(os.environ)
+    env["XDG_CONFIG_HOME"] = str(LIVE_CONFIG_HOME)
+    return run([ROOT / "quill", "worktree", *args, "--repo", repo], ROOT,
+               ok=ok, timeout=240, env=env)
 
 
 def create_live(repo, from_head=True):
@@ -183,5 +187,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkout", action="store_true", help="also smoke-test this checkout; leaves its .gitignore rule")
     args = parser.parse_args()
-    isolated()
-    if args.checkout: checkout()
+    with tempfile.TemporaryDirectory(prefix="quill-live-config-") as directory:
+        LIVE_CONFIG_HOME = Path(directory)
+        personal_config = LIVE_CONFIG_HOME / "quillmit/quill.config"
+        personal_config.parent.mkdir(parents=True)
+        shutil.copy2(ROOT / "quill.config", personal_config)
+        isolated()
+        if args.checkout: checkout()

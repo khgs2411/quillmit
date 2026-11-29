@@ -1360,6 +1360,24 @@ SCRIPT
   chmod +x "$source/fake-bin/curl"
 }
 
+test_install_land_flag_conflict_is_write_free() {
+  local source="$TMP_ROOT/land-conflict-source" target="$TMP_ROOT/land-conflict-target"
+  make_install_source "$source"
+  local -x HOME="$target/home" CODEX_HOME="$target/codex" PATH="$source/fake-bin:$PATH"
+  if "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --land-rule --no-auto-mode-cleanup >/dev/null 2>&1; then
+    fail 'conflicting land and allowance flags succeeded'
+  fi
+  [[ ! -e "$target" ]] || fail 'conflicting land flags caused writes'
+  if "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --land-rule --no-land-rule >/dev/null 2>&1; then
+    fail 'conflicting land flags succeeded'
+  fi
+  [[ ! -e "$target" ]] || fail 'conflicting land flags caused writes'
+  mkdir -p "$HOME/.claude"
+  : > "$HOME/.claude/CLAUDE.md"
+  "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --auto-mode-cleanup --land-rule >/dev/null 2>&1 || fail 'explicit land consent failed'
+  grep -Fq 'Bash(quill worktree land *)' "$HOME/.claude/settings.json" || fail 'land consent did not add rule'
+}
+
 test_install_auto_mode_cleanup_allowance() {
   local source="$TMP_ROOT/auto-source" target="$TMP_ROOT/auto-target"
   make_install_source "$source"
@@ -1382,12 +1400,8 @@ old_worktree_rules = rules[2:]
 pull_disclosure = ('The existing sweep permission also allows quill worktree sweep --pull,'
                    ' which fast-forwards the main checkout before retiring branches and runs repository hooks.')
 prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? '
-          + pull_disclosure + ' [y/N]')
-entry = (prefix + ' run quill worktree remove <branch> --delete-branch --delete-remote --discard-ignored'
-         ' only when the branch is proven merged into its base, there are no pending tracked or untracked changes,'
-         ' and all ignored files to be discarded are reinstallable dependencies or build output.'
-         ' Never discard secrets or local configuration.'
-         ' ' + pull_disclosure)
+          + pull_disclosure + ' Remove and sweep may be given --discard-ignored, which deletes ignored files, .env included. [y/N]')
+entry = (prefix + " run quill worktree remove or sweep with --discard-ignored, which deletes the worktree's ignored files, .env included. Quill refuses to remove a worktree with pending changes or to delete an unmerged branch. " + pull_disclosure)
 def run(*args, reply=None, extra=None, on_prompt=None):
     e = dict(env, **(extra or {}))
     if reply is None:
@@ -1397,7 +1411,8 @@ def run(*args, reply=None, extra=None, on_prompt=None):
     p = subprocess.Popen(base + list(args), stdin=slave, stdout=slave, stderr=slave, env=e)
     os.close(slave)
     output = b''
-    sent = False
+    sent = 0
+    replies = reply if isinstance(reply, list) else [reply]
     try:
         while True:
             ready, _, _ = select.select([master], [], [], 10)
@@ -1409,9 +1424,12 @@ def run(*args, reply=None, extra=None, on_prompt=None):
                 raise
             if not chunk: break
             output += chunk
-            if b'[y/N]' in output and not sent:
-                if on_prompt: on_prompt()
-                os.write(master, b'\x04' if reply == 'EOF' else reply.encode() + b'\n'); sent = True
+            if output.count(b'[y/N]') > sent and sent >= len(replies):
+                raise AssertionError('unexpected prompt: ' + output.decode())
+            if output.count(b'[y/N]') > sent:
+                if on_prompt and not sent: on_prompt()
+                answer = replies[sent]
+                os.write(master, b'\x04' if answer == 'EOF' else answer.encode() + b'\n'); sent += 1
         return p.wait(), output.decode()
     finally:
         if p.poll() is None:
@@ -1437,8 +1455,10 @@ for flags, reply in [((), 'y'), (('--auto-mode-cleanup',), None), (('--no-auto-m
     assert out.count('Claude Code was not found') == (1 if flags == ('--auto-mode-cleanup',) else 0)
 # Start the remaining cases with an existing Claude directory.
 settings.parent.mkdir()
+(settings.parent / "CLAUDE.md").touch()
 out = ok(reply='EOF')
 assert prompt in out and not preference.exists() and not settings.exists()
+(target / 'packages' / 'land-rule-disabled').touch()
 # Ordinary unattended installation does not depend on Python; an explicit request warns and succeeds.
 no_python_bin = target / 'no-python-bin'
 no_python_bin.mkdir()
@@ -1454,17 +1474,13 @@ p = subprocess.run(no_python_base, input='', text=True, capture_output=True, env
 assert p.returncode == 0 and 'python3 is unavailable' not in p.stderr, p.stdout + p.stderr
 p = subprocess.run(no_python_base + ['--auto-mode-cleanup'], input='', text=True, capture_output=True, env=no_python_env)
 assert p.returncode == 0 and 'python3 is unavailable' in p.stderr, p.stdout + p.stderr
-# Non-terminal installs never change settings, even for older entries. A terminal
-# refresh removes the legacy land rules while preserving the previously granted
-# worktree rules without adding commit rules.
+# Unattended refresh removes unmarked land rules and preserves partial grants.
 old = prefix + ' old wording'
 write({'other': 'sentinel-private-value', 'autoMode': {'allow': ['first', old, '$defaults', 'last']},
        'permissions': {'allow': ['before'] + old_worktree_rules + legacy_rules + ['after'], 'deny': ['keep']}})
-before = settings.read_bytes()
-inode = settings.stat().st_ino
 out = ok()
 assert 'sentinel-private-value' not in out
-assert settings.read_bytes() == before and settings.stat().st_ino == inode and not preference.exists()
+assert read()['autoMode']['allow'][1] == entry and read()['permissions']['allow'] == ['before'] + old_worktree_rules + ['after'] and not preference.exists()
 # A previous approval updates in place without a prompt, preserving order and mode.
 os.chmod(settings, 0o640)
 out = ok(reply='n')
@@ -1473,6 +1489,7 @@ allow = read()['autoMode']['allow']
 assert allow[0] == 'first' and allow[2:] == ['$defaults', 'last'] and allow[1] == entry and allow[1] != old
 assert read()['permissions'] == {'allow': ['before'] + old_worktree_rules + ['after'], 'deny': ['keep']}
 help_text = subprocess.check_output([str(source / 'install'), '--help'], text=True, env=env)
+assert '--land-rule' in help_text and '--no-land-rule' in help_text
 assert (
     '--auto-mode-cleanup adds the auto mode entry and permission rules for\n'
     'quill -c, quill -a -c and quill worktree create, remove and sweep.\n'
@@ -1555,15 +1572,18 @@ assert settings.is_symlink() and target_settings.read_text() == '{"sentinel-priv
 assert 'sentinel-private-value' not in out and 'Could not update Claude Code auto mode settings' in out
 settings.unlink()
 # An immediately symlinked Claude directory is also left untouched.
+(settings.parent / 'CLAUDE.md').unlink()
+(settings.parent / 'QUILLMIT.md').unlink()
 settings.parent.rmdir()
 linked_dir = target / 'linked-claude'
 linked_dir.mkdir()
+(linked_dir / 'CLAUDE.md').touch()
 (linked_dir / 'settings.json').write_text('{"sentinel-private-value": true}')
 settings.parent.symlink_to(linked_dir, target_is_directory=True)
 out = ok('--auto-mode-cleanup')
 assert settings.parent.is_symlink() and (linked_dir / 'settings.json').read_text() == '{"sentinel-private-value": true}'
 assert 'sentinel-private-value' not in out and 'Could not update Claude Code auto mode settings' in out
-settings.parent.unlink(); settings.parent.mkdir()
+settings.parent.unlink(); settings.parent.mkdir(); (settings.parent / "CLAUDE.md").touch()
 # Unexpected helper failures are quiet, isolated, and do not interrupt installation.
 fake_python = source / 'fake-bin' / 'python3'
 fake_python.write_text('#!/bin/sh\nprintf "%s\\n" "$1" > "$PYTHON_FLAG_CAPTURE"\necho sentinel-private-diagnostic >&2\nexit 7\n')
@@ -1585,8 +1605,8 @@ preference.rmdir()
 settings.unlink(); preference.unlink(missing_ok=True)
 out = ok(reply='', extra={'QUILLMIT_SKIP_AGENT_GUIDE': '1'})
 assert '[y/N]' not in out and not settings.exists() and not preference.exists()
-out = ok('--auto-mode-cleanup', reply='', extra={'QUILLMIT_SKIP_AGENT_GUIDE': '1'})
-assert '[y/N]' not in out and not settings.exists() and not preference.exists()
+out = ok('--auto-mode-cleanup', '--land-rule', reply='', extra={'QUILLMIT_SKIP_AGENT_GUIDE': '1'})
+assert '[y/N]' not in out and not settings.exists() and not preference.exists() and not (target / 'packages' / 'land-rule-enabled').exists()
 out = ok(reply='EOF')
 assert prompt in out and not preference.exists() and not settings.exists()
 out = ok(reply='')
@@ -1613,9 +1633,123 @@ write({'autoMode': {'allow': [current]}})
 before = settings.read_bytes(); inode = settings.stat().st_ino
 out = ok(reply='n')
 assert '[y/N]' not in out and settings.read_bytes() == before and settings.stat().st_ino == inode
-# A concurrent change while consent is pending is never overwritten.
+# Land consent is separate, remembered and removable without allowance.
+land_yes = target / 'packages' / 'land-rule-enabled'
+land_no = target / 'packages' / 'land-rule-disabled'
+land_no.unlink(missing_ok=True); preference.unlink(missing_ok=True); settings.unlink()
+out = ok(reply=['y', 'y'])
+assert prompt in out and 'Also add a permission rule for quill worktree land? Land merges into the base branch, and its --verify option runs any command passed to it, without a prompt. [y/N]' in out
+assert read()['permissions']['allow'] == rules + legacy_rules and land_yes.exists() and not land_no.exists()
+settings_data = read(); settings_data['permissions']['allow'] = rules
+write(settings_data)
+os.utime(land_yes, (1000000000, 1000000000))
+marker_stat = land_yes.stat()
+out = ok()
+assert (land_yes.stat().st_ino, land_yes.stat().st_mtime_ns) == (marker_stat.st_ino, marker_stat.st_mtime_ns)
+assert '[y/N]' not in out and read()['permissions']['allow'] == rules + legacy_rules
+ok('--no-land-rule')
+assert land_no.exists() and not land_yes.exists() and read()['permissions']['allow'] == rules
+ok('--land-rule')
+assert land_yes.exists() and not land_no.exists() and read()['permissions']['allow'] == rules + legacy_rules
+ok('--no-auto-mode-cleanup')
+assert not land_yes.exists() and read()['permissions']['allow'] == []
+ok('--no-land-rule')
+assert land_no.exists()
+# A concurrent cleanup opt-out is not cleared by an inferred allowance.
+land_yes.unlink(missing_ok=True); land_no.unlink(missing_ok=True); preference.unlink(missing_ok=True)
+write({'autoMode': {'allow': [entry]}, 'permissions': {'allow': rules}})
+out = ok(reply='EOF', on_prompt=preference.touch)
+assert preference.exists()
+preference.unlink()
+# Cleanup re-opt-in cannot revive land consent left behind by a failed forget.
+land_no.unlink(missing_ok=True); preference.touch(); land_yes.touch()
+ok('--auto-mode-cleanup')
+assert not preference.exists() and not land_yes.exists() and read()['permissions']['allow'] == rules
+ok()
+assert read()['permissions']['allow'] == rules
+# If stale consent cannot be forgotten, retain the cleanup opt-out.
+preference.touch(); land_yes.mkdir()
+out = ok('--auto-mode-cleanup')
+assert preference.exists() and land_yes.is_dir() and 'Could not update Claude Code auto mode preference' in out
+ok()
+assert preference.exists() and read()['permissions']['allow'] == rules
+land_yes.rmdir(); preference.unlink()
+preference.touch(); land_yes.touch()
+ok('--auto-mode-cleanup', '--land-rule')
+assert not preference.exists() and land_yes.exists() and read()['permissions']['allow'] == rules + legacy_rules
+ok('--no-auto-mode-cleanup')
+# Declining land keeps the allowance and records the separate no.
+land_no.unlink(missing_ok=True); settings.unlink(); preference.unlink(missing_ok=True)
+out = ok(reply=['y', 'n'])
+assert land_no.exists() and not land_yes.exists() and read()['permissions']['allow'] == rules
+out = ok(reply='y')
+assert '[y/N]' not in out and read()['permissions']['allow'] == rules
+# Declining the allowance never grants land, even when land was explicitly requested.
+preference.unlink(missing_ok=True); land_no.unlink(missing_ok=True); settings.unlink()
+out = ok('--land-rule', reply='n')
+assert preference.exists() and not land_yes.exists() and not settings.exists()
+preference.unlink(); out = ok('--land-rule', reply='y')
+assert read()['permissions']['allow'] == rules + legacy_rules and land_yes.exists()
+ok('--no-auto-mode-cleanup'); preference.unlink(); settings.unlink()
+out = ok('--land-rule', reply='EOF')
+assert not preference.exists() and not land_yes.exists() and not settings.exists()
+# A remembered decline blocks an unattended or interactive land request before writes.
+preference.touch(); before = (target / 'bin' / 'quill').read_bytes()
+for response in (None, 'y'):
+    code, out = run('--land-rule', reply=response)
+    assert code != 0 and (target / 'bin' / 'quill').read_bytes() == before
+preference.unlink()
+# Preflight uses the same validated settings parser and leaves installation untouched.
+for bad in ['{bad', '{"autoMode":{"allow":[],"allow":[]}}', '{"autoMode":{"allow":[1]}}']:
+    settings.write_text(bad); inode = (target / 'bin' / 'quill').stat().st_ino
+    code, out = run('--land-rule')
+    assert code != 0 and settings.read_text() == bad and (target / 'bin' / 'quill').stat().st_ino == inode
 settings.unlink()
-out = ok(reply='y', on_prompt=lambda: settings.write_text('{"concurrent": true}'))
+linked = target / 'preflight-settings'; linked.write_text('{"autoMode":{"allow":["' + prefix + '"]}}')
+settings.symlink_to(linked); inode = (target / 'bin' / 'quill').stat().st_ino
+code, out = run('--land-rule')
+assert code != 0 and settings.is_symlink() and (target / 'bin' / 'quill').stat().st_ino == inode
+settings.unlink()
+# A malformed settings file cannot retain remembered land consent after explicit no.
+land_yes.touch(); settings.write_text('{bad')
+ok('--no-auto-mode-cleanup')
+assert not land_yes.exists() and settings.read_text() == '{bad'
+preference.unlink()
+# A prompted allowance decline forgets prior land consent.
+settings.unlink(missing_ok=True); preference.unlink(missing_ok=True); land_no.unlink(missing_ok=True); land_yes.touch()
+out = ok(reply='n')
+assert preference.exists() and not land_yes.exists()
+# A failed opt-out write must still forget prior land consent.
+preference.unlink(); preference.symlink_to(target / 'missing-parent' / 'preference')
+land_yes.touch(); settings.unlink(missing_ok=True)
+out = ok(reply='n')
+assert 'Could not update Claude Code auto mode preference' in out and not land_yes.exists()
+preference.unlink()
+# A remembered land no wins over a stale yes.
+preference.unlink(missing_ok=True); land_yes.touch(); land_no.touch()
+write({'autoMode': {'allow': [entry]}, 'permissions': {'allow': rules}})
+ok()
+assert read()['permissions']['allow'] == rules
+ok('--land-rule')
+assert read()['permissions']['allow'] == rules + legacy_rules and land_yes.exists() and not land_no.exists()
+# Standalone land yes cannot ask when settings cannot be validated on a terminal.
+land_yes.unlink(); settings.write_text('{bad'); before = (target / 'bin' / 'quill').stat().st_ino
+code, out = run('--land-rule', reply='y')
+assert code != 0 and settings.read_text() == '{bad' and (target / 'bin' / 'quill').stat().st_ino == before
+settings.unlink(); preference.unlink(missing_ok=True); land_no.unlink(missing_ok=True)
+# A symlink, missing instructions or missing Python cannot support a terminal prompt.
+settings.symlink_to(linked)
+code, out = run('--land-rule', reply='y')
+assert code != 0 and settings.is_symlink()
+settings.unlink(); (settings.parent / 'CLAUDE.md').unlink()
+code, out = run('--land-rule', reply='y')
+assert code != 0 and not settings.exists()
+(settings.parent / 'CLAUDE.md').touch()
+code, out = run('--land-rule', reply='y', extra={'PATH': str(no_python_bin)})
+assert code != 0 and not settings.exists()
+# A concurrent change while consent is pending is never overwritten.
+settings.unlink(missing_ok=True)
+out = ok(reply=['y', 'n'], on_prompt=lambda: settings.write_text('{"concurrent": true}'))
 assert settings.read_text() == '{"concurrent": true}'
 PYTEST
 }
@@ -1645,12 +1779,12 @@ test_install_detects_agent_guide_links_with_trailing_whitespace() {
   printf 'Before\n@QUILLMIT.md \t\nAfter without a newline' > "$HOME/.claude/CLAUDE.md"
   printf 'Before\r\n@QUILLMIT.md\r\nAfter\r\n' > "$CODEX_HOME/AGENTS.md"
   cp "$HOME/.claude/CLAUDE.md" "$target/expected-claude"
-  printf 'Before\r\n@%s/QUILLMIT.md\r\nAfter\r\n' "$CODEX_HOME" > "$target/expected-codex"
+  printf 'Before\r\nQuillmit Agent Guide: read %s/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree.\r\nAfter\r\n' "$CODEX_HOME" > "$target/expected-codex"
   output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" 2>&1)" || fail "$output"
   assert_contains "$output" "refreshed: $HOME/.claude/CLAUDE.md"
   assert_contains "$output" "refreshed: $CODEX_HOME/AGENTS.md"
   cmp -s "$target/expected-claude" "$HOME/.claude/CLAUDE.md" || fail 'duplicated trailing-whitespace link'
-  cmp -s "$target/expected-codex" "$CODEX_HOME/AGENTS.md" || fail 'duplicated CRLF link'
+  cmp -s "$target/expected-codex" "$CODEX_HOME/AGENTS.md" || { diff -u "$target/expected-codex" "$CODEX_HOME/AGENTS.md"; fail 'duplicated CRLF link'; }
 }
 
 test_install_refreshes_agent_guide_without_rewriting_existing_links() {
@@ -1661,17 +1795,18 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
   mkdir -p "$HOME/.claude" "$CODEX_HOME"
   printf 'Claude instructions without a final newline' > "$HOME/.claude/CLAUDE.md"
   printf 'Before\n@QUILLMIT.md\n\nAfter without a final newline' > "$CODEX_HOME/AGENTS.md"
-  printf 'Before\n@%s/QUILLMIT.md\n\nAfter without a final newline' "$CODEX_HOME" > "$target/expected-codex"
+  printf 'Before\nQuillmit Agent Guide: read %s/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree.\n\nAfter without a final newline' "$CODEX_HOME" > "$target/expected-codex"
   printf 'Claude instructions without a final newline\n\n@QUILLMIT.md\n' > "$target/expected-claude"
   cat > "$target/expected-guide" <<'GUIDE'
 # Quillmit Agent Guide
 
+- **Run `quill` alone:** one command per call, no `cd`, pipe, `&&` or `;`.
 - **Commit:** `quill -c` (staged) or `quill -a -c` (all). `-p` also pushes; `quill -f` stages, commits and pushes.
-- **Review first:** `quill --prepare` writes the message without committing.
+- **Review first:** `quill --prepare` writes the message only.
 - **Pull request:** after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
-- **Worktrees:** `create`, `list`, `remove`, `land` (merges locally, never pushes), `sweep` (retires merged branches; `--pull` fast-forwards the main checkout first). By default, pass `--discard-ignored` to `remove`, `land` and `sweep`. Ignored dependencies and build output block cleanup. `--repo <path>` picks the repository. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
+- **Worktrees:** `create`, `list`, `remove`, `land` (local merge, no push), `sweep` (retires merged branches; `--pull` fast-forwards main first). Pass `--discard-ignored` to `remove`, `land` and `sweep`: it deletes ignored files, `.env` included. `--repo <path>` picks the repository. See `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
 
-`--discard-ignored` deletes ignored files, `.env` included. Plain `quill` needs a terminal. `quill --help` lists every option.
+Plain `quill` needs a terminal. `quill --help` lists every option.
 GUIDE
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" >/dev/null 2>&1
   print -- stale > "$CODEX_HOME/QUILLMIT.md"
@@ -1691,6 +1826,23 @@ GUIDE
     fail 'accepted changed Agent Guide bytes under the same version'
   fi
   assert_contains "$output" 'Bump VERSION before installing changed release bytes'
+}
+
+test_install_migrates_and_deduplicates_codex_read_lines() {
+  local source="$TMP_ROOT/migrate-source" target="$TMP_ROOT/migrate-target"
+  make_install_source "$source"
+  local -x HOME="$target/home" CODEX_HOME="$target/codex" PATH="$source/fake-bin:$PATH"
+  mkdir -p "$CODEX_HOME"
+  printf 'First\nQuillmit Agent Guide: read \nMiddle\n@/old/home/QUILLMIT.md\n@QUILLMIT.md\nQuillmit Agent Guide: read stale\nLast\n' > "$CODEX_HOME/AGENTS.md"
+  printf 'First\nQuillmit Agent Guide: read %s/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree.\nMiddle\nLast\n' "$CODEX_HOME" > "$target/expected"
+  local output
+  output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" 2>&1)"
+  assert_contains "$output" 'Claude Code:'
+  assert_contains "$output" 'Codex:'
+  cmp -s "$target/expected" "$CODEX_HOME/AGENTS.md" || fail 'Codex read line migration did not retain one line'
+  "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --no-agent-guide >/dev/null 2>&1
+  printf 'First\nMiddle\nLast\n' > "$target/expected"
+  cmp -s "$target/expected" "$CODEX_HOME/AGENTS.md" || fail 'Codex read line removal failed'
 }
 
 test_install_warns_about_codex_override_without_writing_it() {
@@ -1762,7 +1914,7 @@ test_install_remembers_agent_guide_opt_out_across_versions() {
   for instructions in "$HOME/.claude/CLAUDE.md" "$CODEX_HOME/AGENTS.md"; do
     cmp -s "$source/QUILLMIT.md" "${instructions:h}/QUILLMIT.md" || fail 'opt-in failed to restore guide'
     local expected_link='@QUILLMIT.md'
-    [[ "$instructions" != "$CODEX_HOME/AGENTS.md" ]] || expected_link="@$CODEX_HOME/QUILLMIT.md"
+    [[ "$instructions" != "$CODEX_HOME/AGENTS.md" ]] || expected_link="Quillmit Agent Guide: read $CODEX_HOME/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree."
     assert_equals "$(grep -Fxc "$expected_link" "$instructions")" 1
   done
 }
@@ -1795,7 +1947,7 @@ test_install_can_skip_agent_files_without_changing_remembered_preference() {
   cmp -s "$target/expected-guide" "$CODEX_HOME/QUILLMIT.md" || fail 'check install touched guide'
   [[ ! -e "$HOME/.claude/CLAUDE.md" && ! -e "$HOME/.claude/QUILLMIT.md" ]] || fail 'check install created agent files'
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" >/dev/null 2>&1
-  grep -Fxq "@$CODEX_HOME/QUILLMIT.md" "$CODEX_HOME/AGENTS.md" || fail 'check install recorded an opt-out'
+  grep -Fxq "Quillmit Agent Guide: read $CODEX_HOME/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree." "$CODEX_HOME/AGENTS.md" || fail 'check install recorded an opt-out'
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --no-agent-guide >/dev/null 2>&1
   cp "$CODEX_HOME/AGENTS.md" "$target/expected-instructions"
   QUILLMIT_SKIP_AGENT_GUIDE=1 "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --agent-guide >/dev/null 2>&1
@@ -2143,10 +2295,12 @@ CASES=(
   test_push_rejects_non_commit_modes_before_generation
   test_full_rejects_non_commit_modes_regardless_of_order
   test_readme_documents_push_and_full_flags
+  test_install_land_flag_conflict_is_write_free
   test_install_auto_mode_cleanup_allowance
   test_install_links_agent_guide_to_existing_global_instructions
   test_install_detects_agent_guide_links_with_trailing_whitespace
   test_install_refreshes_agent_guide_without_rewriting_existing_links
+  test_install_migrates_and_deduplicates_codex_read_lines
   test_install_warns_about_codex_override_without_writing_it
   test_install_remembers_agent_guide_opt_out_across_versions
   test_install_rejects_conflicting_agent_guide_flags

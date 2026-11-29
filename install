@@ -7,10 +7,11 @@ INSTALL_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/quillmit"
 VERSION="$(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION")"
 AGENT_GUIDE=""
 AUTO_MODE_CLEANUP=""
+LAND_RULE=""
 
 usage() {
   cat <<'TEXT'
-Usage: install [--bin-dir dir] [--install-root dir] [--agent-guide|--no-agent-guide] [--auto-mode-cleanup|--no-auto-mode-cleanup]
+Usage: install [--bin-dir dir] [--install-root dir] [--agent-guide|--no-agent-guide] [--auto-mode-cleanup|--no-auto-mode-cleanup] [--land-rule|--no-land-rule]
 
 Install the current Quillmit version as a copied, versioned package.
 Link the Agent Guide into existing global instructions by default.
@@ -21,6 +22,7 @@ The existing sweep permission also allows quill worktree sweep --pull,
 which fast-forwards the main checkout before retiring branches and runs
 repository hooks.
 --no-auto-mode-cleanup removes both and remembers the opt-out.
+--land-rule adds the land permission rules; --no-land-rule removes them.
 TEXT
 }
 
@@ -52,6 +54,14 @@ while [[ $# -gt 0 ]]; do
       AUTO_MODE_CLEANUP="$1"
       shift
       ;;
+    --land-rule|--no-land-rule)
+      if [[ -n "$LAND_RULE" && "$LAND_RULE" != "$1" ]]; then
+        print -u2 -- "--land-rule and --no-land-rule are mutually exclusive."
+        exit 1
+      fi
+      LAND_RULE="$1"
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -63,6 +73,230 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$LAND_RULE" == --land-rule && "$AUTO_MODE_CLEANUP" == --no-auto-mode-cleanup ]]; then
+  print -u2 -- "--land-rule cannot be combined with --no-auto-mode-cleanup."
+  exit 1
+fi
+settings_helper="$(cat <<'PYTHON'
+from decimal import Decimal
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+
+settings = Path.home() / '.claude' / 'settings.json'
+opt_out = Path(sys.argv[1]) / 'auto-mode-cleanup-disabled'
+choice = sys.argv[2]
+land_choice = sys.argv[3]
+interactive = sys.argv[4] == "1"
+preflight = sys.argv[5] == "preflight"
+explicit_choice = choice or land_choice
+land_enabled = Path(sys.argv[1]) / "land-rule-enabled"
+land_disabled = Path(sys.argv[1]) / "land-rule-disabled"
+warning = os.fdopen(3, 'w')
+prefix = 'Quillmit worktree cleanup is allowed:'
+# These grants are narrower than the legacy land rules, which can run arbitrary verification commands.
+rules = ['Bash(quill -c)', 'Bash(quill -a -c)'] + [
+    f'Bash(quill worktree {command}{suffix})'
+    for command in ('create', 'remove', 'sweep') for suffix in ('', ' *')]
+legacy_rules = ['Bash(quill worktree land)', 'Bash(quill worktree land *)']
+pull_disclosure = ('The existing sweep permission also allows quill worktree sweep --pull,'
+                   ' which fast-forwards the main checkout before retiring branches and runs repository hooks.')
+entry = (prefix + " run quill worktree remove or sweep with --discard-ignored, which deletes the worktree's ignored files, .env included. Quill refuses to remove a worktree with pending changes or to delete an unmerged branch. " + pull_disclosure)
+
+def invalid_constant(value):
+    raise ValueError()
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError()
+        result[key] = value
+    return result
+
+def encode_json(value, level=0):
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        items = [json.dumps(key, ensure_ascii=False) + ': ' + encode_json(item, level + 1)
+                 for key, item in value.items()]
+        opening, closing = '{', '}'
+    elif isinstance(value, list):
+        items = [encode_json(item, level + 1) for item in value]
+        opening, closing = '[', ']'
+    else:
+        return json.dumps(value, ensure_ascii=False)
+    if not items:
+        return opening + closing
+    indent = '  ' * (level + 1)
+    return opening + '\n' + indent + (',\n' + indent).join(items) + '\n' + '  ' * level + closing
+
+def read_allow(data, key):
+    section = data.get(key, {})
+    if not isinstance(section, dict):
+        raise ValueError()
+    allow = section.get('allow', [])
+    if not isinstance(allow, list) or not all(isinstance(item, str) for item in allow):
+        raise ValueError()
+    return section, allow
+
+def update_preference(path, enabled):
+    try:
+        if enabled:
+            path.touch()
+        else:
+            path.unlink(missing_ok=True)
+        return True
+    except OSError:
+        print('Could not update Claude Code auto mode preference.', file=warning)
+        return False
+
+def decline_allowance():
+    update_preference(opt_out, True)
+    update_preference(land_enabled, False)
+
+def decline_land():
+    update_preference(land_disabled, True)
+    update_preference(land_enabled, False)
+
+was_opted_out = opt_out.exists()
+remembered_no = not choice and was_opted_out
+fresh_land_yes = land_choice == '--land-rule'
+stale_land_cleared = True
+if choice == '--auto-mode-cleanup' and was_opted_out and not fresh_land_yes:
+    stale_land_cleared = update_preference(land_enabled, False)
+if choice == '--no-auto-mode-cleanup':
+    decline_allowance()
+if land_choice == '--no-land-rule':
+    decline_land()
+try:
+    if settings.is_symlink() or settings.parent.is_symlink():
+        raise ValueError()
+    try:
+        original = settings.read_bytes()
+        mode = stat.S_IMODE(settings.stat().st_mode)
+        data = json.loads(original, parse_constant=invalid_constant, object_pairs_hook=unique_object,
+                          parse_int=Decimal, parse_float=Decimal)
+    except FileNotFoundError:
+        original, mode, data = None, None, {}
+    if not isinstance(data, dict):
+        raise ValueError()
+    auto, allow = read_allow(data, 'autoMode')
+    permissions, permission_allow = read_allow(data, 'permissions')
+    # This prefix is a permanent ownership contract for Quillmit entries.
+    allowance_installed = any(item.startswith(prefix) for item in allow)
+    if preflight:
+        sys.exit(0 if not remembered_no and (allowance_installed or interactive) else 1)
+    grant_rules = choice == '--auto-mode-cleanup'
+    if not choice and not remembered_no:
+        if allowance_installed:
+            choice = '--auto-mode-cleanup'
+        elif interactive:
+            prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? '
+                      + pull_disclosure + ' Remove and sweep may be given --discard-ignored, which deletes ignored files, .env included. [y/N] ')
+            print(prompt, end='', flush=True)
+            reply = sys.stdin.readline()
+            if reply:
+                choice = '--auto-mode-cleanup' if reply.strip().lower() in ('y', 'yes') else '--no-auto-mode-cleanup'
+                if choice == '--no-auto-mode-cleanup':
+                    decline_allowance()
+                else:
+                    grant_rules = True
+    land_snapshot = (land_enabled.exists(), land_disabled.exists(), opt_out.exists())
+    inherited_land = False
+    if choice == '--auto-mode-cleanup':
+        if not land_choice and not was_opted_out and land_snapshot[0] and not land_snapshot[1] and not land_snapshot[2]:
+            land_choice = '--land-rule'
+            inherited_land = True
+        elif not land_choice and not land_disabled.exists() and interactive:
+            print('Also add a permission rule for quill worktree land? Land merges into the base branch, and its --verify option runs any command passed to it, without a prompt. [y/N] ', end='', flush=True)
+            reply = sys.stdin.readline()
+            if reply:
+                land_choice = '--land-rule' if reply.strip().lower() in ('y', 'yes') else '--no-land-rule'
+                fresh_land_yes = land_choice == '--land-rule'
+    if land_choice == '--no-land-rule' and sys.argv[3] != '--no-land-rule':
+        decline_land()
+    if choice == '--no-auto-mode-cleanup':
+        updated = [item for item in allow if not item.startswith(prefix)]
+    elif choice == '--auto-mode-cleanup':
+        updated = []
+        inserted = False
+        for item in allow:
+            if item.startswith(prefix):
+                if not inserted:
+                    updated.append(entry)
+                    inserted = True
+            else:
+                updated.append(item)
+        if not inserted:
+            updated.append(entry)
+        if not allow:
+            updated.insert(0, '$defaults')
+    else:
+        updated = allow
+    removed_rules = legacy_rules
+    if choice == '--no-auto-mode-cleanup':
+        removed_rules = rules + legacy_rules
+    elif choice == '--auto-mode-cleanup' and land_choice == '--land-rule':
+        removed_rules = []
+    updated_permissions = [item for item in permission_allow if item not in removed_rules]
+    if grant_rules:
+        updated_permissions += [rule for rule in rules if rule not in updated_permissions]
+    if choice == '--auto-mode-cleanup' and land_choice == '--land-rule':
+        updated_permissions += [rule for rule in legacy_rules if rule not in updated_permissions]
+    if updated != allow or updated_permissions != permission_allow:
+        if updated != allow:
+            auto['allow'] = updated
+            data['autoMode'] = auto
+        if updated_permissions != permission_allow:
+            permissions['allow'] = updated_permissions
+            data['permissions'] = permissions
+        fd, name = tempfile.mkstemp(prefix='.quillmit-', dir=settings.parent)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                if mode is not None:
+                    os.fchmod(f.fileno(), mode)
+                f.write(encode_json(data))
+                f.write('\n')
+            try:
+                current = settings.read_bytes()
+            except FileNotFoundError:
+                current = None
+            if settings.is_symlink() or settings.parent.is_symlink() or current != original:
+                raise ValueError()
+            if inherited_land and land_snapshot != (land_enabled.exists(), land_disabled.exists(), opt_out.exists()):
+                raise ValueError()
+            os.replace(name, settings)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
+except (OSError, ValueError, UnicodeError):
+    if preflight:
+        sys.exit(1)
+    if explicit_choice:
+        print('Could not update Claude Code auto mode settings; existing settings were preserved.', file=warning)
+else:
+    if choice == '--auto-mode-cleanup' and fresh_land_yes:
+        update_preference(land_enabled, True)
+        update_preference(land_disabled, False)
+    if grant_rules and (stale_land_cleared or fresh_land_yes):
+        update_preference(opt_out, False)
+PYTHON
+)"
+
+# A standalone land request requires an allowance or an available prompt.
+interactive=0
+[[ -t 0 && -t 1 ]] && interactive=1
+if [[ "$LAND_RULE" == --land-rule && -z "$AUTO_MODE_CLEANUP" && "${QUILLMIT_SKIP_AGENT_GUIDE:-}" != 1 ]]; then
+  if [[ ! -f "$HOME/.claude/CLAUDE.md" ]] || ! command -v python3 >/dev/null 2>&1 || ! python3 -I -c "$settings_helper" "$INSTALL_ROOT" "" "" "$interactive" preflight 3>/dev/null 2>/dev/null; then
+    print -u2 -- "--land-rule requires the auto mode cleanup allowance."
+    exit 1
+  fi
+fi
 
 if [[ -z "$BIN_DIR" ]]; then
   print -u2 -- "--bin-dir cannot be empty"
@@ -194,23 +428,25 @@ for installed_dir in "$INSTALL_ROOT/versions"/*(N); do
 done
 
 guide_opt_out="$INSTALL_ROOT/agent-guide-disabled"
-for instructions in "$HOME/.claude/CLAUDE.md" "${CODEX_HOME:-$HOME/.codex}/AGENTS.md"; do
+guide_pipeline() {
+  local instructions="$1" provider="$2"
   if [[ "${QUILLMIT_SKIP_AGENT_GUIDE:-}" == 1 ]]; then
     print -- "Agent Guide skipped (this run): $instructions"
-    continue
+    return
   fi
   if [[ -z "$AGENT_GUIDE" && -e "$guide_opt_out" ]]; then
     print -- "Agent Guide skipped (opted out): $instructions"
-    continue
+    return
   fi
   if [[ ! -f "$instructions" ]]; then
     print -- "Agent Guide skipped (file absent): $instructions"
-    continue
+    return
   fi
   guide_link='@QUILLMIT.md'
-  if [[ "$instructions" == "${CODEX_HOME:-$HOME/.codex}/AGENTS.md" ]]; then
-    guide_link="@${instructions:h}/QUILLMIT.md"
-    [[ "$instructions" == /* ]] || guide_link="@$PWD/${instructions:h}/QUILLMIT.md"
+  if [[ "$provider" == codex ]]; then
+    guide_dir="${instructions:h}"
+    [[ "$guide_dir" == /* ]] || guide_dir="$PWD/$guide_dir"
+    guide_link="Quillmit Agent Guide: read $guide_dir/QUILLMIT.md before you commit, open a PR, or create, land or remove a worktree."
   fi
   guide_found=0
   guide_tmp="$(mktemp "${TMPDIR:-/tmp}/quill-agent-guide.XXXXXX")"
@@ -222,10 +458,15 @@ for instructions in "$HOME/.claude/CLAUDE.md" "${CODEX_HOME:-$HOME/.codex}/AGENT
       IFS= read -r guide_line || guide_newline=0
       [[ "$guide_newline" == 1 || -n "$guide_line" ]] || break
       guide_text="${guide_line%"${guide_line##*[![:space:]]}"}"
-      if [[ "$guide_text" == '@QUILLMIT.md' || "$guide_text" == "$guide_link" ]]; then
+      if [[ "$guide_text" == '@QUILLMIT.md' || ( "$provider" == codex && ( "$guide_text" == @/*/QUILLMIT.md || "$guide_line" == 'Quillmit Agent Guide: read '* ) ) ]]; then
+        [[ "$guide_found" == 1 && "$provider" == codex ]] && continue
         guide_found=1
         [[ "$AGENT_GUIDE" == --no-agent-guide ]] && continue
-        guide_line="$guide_link${guide_line#"$guide_text"}"
+        if [[ "$provider" == codex ]]; then
+          guide_line="$guide_link${guide_line##*[^$'\r']}"
+        else
+          guide_line="$guide_link${guide_line#"$guide_text"}"
+        fi
       fi
       printf '%s' "$guide_line"
       [[ "$guide_newline" == 0 ]] || printf '\n'
@@ -239,7 +480,7 @@ for instructions in "$HOME/.claude/CLAUDE.md" "${CODEX_HOME:-$HOME/.codex}/AGENT
   if [[ "$AGENT_GUIDE" == --no-agent-guide ]]; then
     rm -f "${instructions:h}/QUILLMIT.md"
     print -- "Agent Guide removed: $instructions"
-    continue
+    return
   fi
   cp "$VERSION_DIR/QUILLMIT.md" "${instructions:h}/QUILLMIT.md"
   if [[ "$guide_found" == 1 ]]; then
@@ -252,194 +493,46 @@ for instructions in "$HOME/.claude/CLAUDE.md" "${CODEX_HOME:-$HOME/.codex}/AGENT
     printf '\n%s\n' "$guide_link" >> "$instructions"
     print -- "Agent Guide linked: $instructions"
   fi
-  if [[ "$instructions" == "${CODEX_HOME:-$HOME/.codex}/AGENTS.md" ]]; then
+  if [[ "$provider" == codex ]]; then
     codex_override="${instructions:h}/AGENTS.override.md"
     if [[ -f "$codex_override" ]] && LC_ALL=C grep -q '[^[:space:]]' "$codex_override"; then
       print -u2 -- "Warning: Codex ignores AGENTS.md and the Agent Guide while $codex_override is non-blank."
     fi
   fi
-done
+}
+
+claude_pipeline() {
+  local instructions="$HOME/.claude/CLAUDE.md"
+  print -- "Claude Code:"
+  guide_pipeline "$instructions" claude
+  [[ "${QUILLMIT_SKIP_AGENT_GUIDE:-}" != 1 ]] || return 0
+  if [[ ! -f "$instructions" ]]; then
+    if [[ "$AUTO_MODE_CLEANUP" == --auto-mode-cleanup && ! -e "$HOME/.claude" && ! -L "$HOME/.claude" ]]; then
+      print -u2 -- "Claude Code was not found; auto mode guidance skipped."
+    fi
+    return 0
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    [[ -z "$AUTO_MODE_CLEANUP$LAND_RULE" ]] || print -u2 -- "Claude Code auto mode guidance skipped: python3 is unavailable."
+    return 0
+  fi
+  if ! python3 -I -c "$settings_helper" "$INSTALL_ROOT" "$AUTO_MODE_CLEANUP" "$LAND_RULE" "$interactive" apply 3>&2 2>/dev/null; then
+    print -u2 -- "Claude Code auto mode guidance skipped: an unexpected error occurred."
+  fi
+}
+
+codex_pipeline() {
+  print -- "Codex:"
+  guide_pipeline "${CODEX_HOME:-$HOME/.codex}/AGENTS.md" codex
+}
+claude_pipeline
+codex_pipeline
 
 if [[ "${QUILLMIT_SKIP_AGENT_GUIDE:-}" != 1 ]]; then
   case "$AGENT_GUIDE" in
     --no-agent-guide) touch "$guide_opt_out" ;;
     --agent-guide) rm -f "$guide_opt_out" ;;
   esac
-fi
-# The preflight install must not change any agent files or preferences.
-if [[ "${QUILLMIT_SKIP_AGENT_GUIDE:-}" != 1 && ( -n "$AUTO_MODE_CLEANUP" || ( -t 0 && -t 1 ) ) ]]; then
-  if [[ ! -e "$HOME/.claude" && ! -L "$HOME/.claude" ]]; then
-    if [[ "$AUTO_MODE_CLEANUP" == --auto-mode-cleanup ]]; then
-      print -u2 -- "Claude Code was not found; auto mode guidance skipped."
-    fi
-  elif ! command -v python3 >/dev/null 2>&1; then
-    print -u2 -- "Claude Code auto mode guidance skipped: python3 is unavailable."
-  else
-    if ! python3 -I -c "$(cat <<'PYTHON'
-from decimal import Decimal
-import json
-import os
-from pathlib import Path
-import stat
-import sys
-import tempfile
-
-settings = Path.home() / '.claude' / 'settings.json'
-opt_out = Path(sys.argv[1]) / 'auto-mode-cleanup-disabled'
-choice = sys.argv[2]
-explicit_choice = choice
-warning = os.fdopen(3, 'w')
-prefix = 'Quillmit worktree cleanup is allowed:'
-# These grants are narrower than the legacy land rules, which can run arbitrary verification commands.
-rules = ['Bash(quill -c)', 'Bash(quill -a -c)'] + [
-    f'Bash(quill worktree {command}{suffix})'
-    for command in ('create', 'remove', 'sweep') for suffix in ('', ' *')]
-legacy_rules = ['Bash(quill worktree land)', 'Bash(quill worktree land *)']
-pull_disclosure = ('The existing sweep permission also allows quill worktree sweep --pull,'
-                   ' which fast-forwards the main checkout before retiring branches and runs repository hooks.')
-entry = (prefix + ' run quill worktree remove <branch> --delete-branch --delete-remote --discard-ignored'
-         ' only when the branch is proven merged into its base, there are no pending tracked or untracked changes,'
-         ' and all ignored files to be discarded are reinstallable dependencies or build output.'
-         ' Never discard secrets or local configuration.'
-         ' ' + pull_disclosure)
-
-def invalid_constant(value):
-    raise ValueError()
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError()
-        result[key] = value
-    return result
-
-def encode_json(value, level=0):
-    if isinstance(value, Decimal):
-        return str(value)
-    if isinstance(value, dict):
-        items = [json.dumps(key, ensure_ascii=False) + ': ' + encode_json(item, level + 1)
-                 for key, item in value.items()]
-        opening, closing = '{', '}'
-    elif isinstance(value, list):
-        items = [encode_json(item, level + 1) for item in value]
-        opening, closing = '[', ']'
-    else:
-        return json.dumps(value, ensure_ascii=False)
-    if not items:
-        return opening + closing
-    indent = '  ' * (level + 1)
-    return opening + '\n' + indent + (',\n' + indent).join(items) + '\n' + '  ' * level + closing
-
-def read_allow(data, key):
-    section = data.get(key, {})
-    if not isinstance(section, dict):
-        raise ValueError()
-    allow = section.get('allow', [])
-    if not isinstance(allow, list) or not all(isinstance(item, str) for item in allow):
-        raise ValueError()
-    return section, allow
-
-def remember_opt_out():
-    try:
-        opt_out.touch()
-    except OSError:
-        print('Could not update Claude Code auto mode preference.', file=warning)
-
-remembered_no = not choice and opt_out.exists()
-if choice == '--no-auto-mode-cleanup':
-    remember_opt_out()
-try:
-    if settings.is_symlink() or settings.parent.is_symlink():
-        raise ValueError()
-    try:
-        original = settings.read_bytes()
-        mode = stat.S_IMODE(settings.stat().st_mode)
-        data = json.loads(original, parse_constant=invalid_constant, object_pairs_hook=unique_object,
-                          parse_int=Decimal, parse_float=Decimal)
-    except FileNotFoundError:
-        original, mode, data = None, None, {}
-    if not isinstance(data, dict):
-        raise ValueError()
-    auto, allow = read_allow(data, 'autoMode')
-    permissions, permission_allow = read_allow(data, 'permissions')
-    grant_rules = choice == '--auto-mode-cleanup'
-    # This prefix is a permanent ownership contract for Quillmit entries.
-    owned = [item for item in allow if item.startswith(prefix)]
-    if not choice and not remembered_no:
-        if owned:
-            choice = '--auto-mode-cleanup'
-        else:
-            prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? '
-                      + pull_disclosure + ' [y/N] ')
-            print(prompt, end='', flush=True)
-            reply = sys.stdin.readline()
-            if reply:
-                choice = '--auto-mode-cleanup' if reply.strip().lower() in ('y', 'yes') else '--no-auto-mode-cleanup'
-                if choice == '--no-auto-mode-cleanup':
-                    remember_opt_out()
-                else:
-                    grant_rules = True
-    if choice == '--no-auto-mode-cleanup':
-        updated = [item for item in allow if not item.startswith(prefix)]
-    elif choice == '--auto-mode-cleanup':
-        updated = []
-        inserted = False
-        for item in allow:
-            if item.startswith(prefix):
-                if not inserted:
-                    updated.append(entry)
-                    inserted = True
-            else:
-                updated.append(item)
-        if not inserted:
-            updated.append(entry)
-        if not allow:
-            updated.insert(0, '$defaults')
-    else:
-        updated = allow
-    removed_rules = rules + legacy_rules if choice == '--no-auto-mode-cleanup' else legacy_rules
-    updated_permissions = [item for item in permission_allow if item not in removed_rules]
-    if grant_rules:
-        updated_permissions += [rule for rule in rules if rule not in updated_permissions]
-    if updated != allow or updated_permissions != permission_allow:
-        if updated != allow:
-            auto['allow'] = updated
-            data['autoMode'] = auto
-        if updated_permissions != permission_allow:
-            permissions['allow'] = updated_permissions
-            data['permissions'] = permissions
-        fd, name = tempfile.mkstemp(prefix='.quillmit-', dir=settings.parent)
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                if mode is not None:
-                    os.fchmod(f.fileno(), mode)
-                f.write(encode_json(data))
-                f.write('\n')
-            try:
-                current = settings.read_bytes()
-            except FileNotFoundError:
-                current = None
-            if settings.is_symlink() or settings.parent.is_symlink() or current != original:
-                raise ValueError()
-            os.replace(name, settings)
-        finally:
-            if os.path.exists(name):
-                os.unlink(name)
-except (OSError, ValueError, UnicodeError):
-    if explicit_choice:
-        print('Could not update Claude Code auto mode settings; existing settings were preserved.', file=warning)
-else:
-    if choice == '--auto-mode-cleanup':
-        try:
-            opt_out.unlink(missing_ok=True)
-        except OSError:
-            print('Could not update Claude Code auto mode preference.', file=warning)
-PYTHON
-    )" "$INSTALL_ROOT" "$AUTO_MODE_CLEANUP" 3>&2 2>/dev/null; then
-      print -u2 -- "Claude Code auto mode guidance skipped: an unexpected error occurred."
-    fi
-  fi
 fi
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;

@@ -94,7 +94,7 @@ wt_usage() {
   cat <<'TEXT'
 Usage:
   quill worktree create [intent] [--kind K | --prefix P] [--topic TOPIC] [--branch name] [--from ref] [--remote name] [--no-preview] [--repo path]
-  quill worktree list [--repo path]
+  quill worktree list [--config file] [--repo path]
   quill worktree remove [name|path] [--delete-branch [--delete-remote]] [--discard-ignored] [--repo path]
   quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote] [--repo path]
   quill worktree sweep [--pull | --dry-run] [--delete-remote] [--discard-ignored] [--repo path]
@@ -145,11 +145,15 @@ Sweep:
   it cannot be combined with --dry-run.
 
 Removal and retirement:
-  --discard-ignored lists and discards ignored paths. Pending changes still
-  block removal. --delete-remote also deletes a proven merged remote branch
-  and requires --delete-branch when used with remove.
+  --discard-ignored prints one summary line per worktree and discards ignored
+  files. Pending changes still block removal. --delete-remote also deletes
+  a proven merged remote branch and requires --delete-branch when used with remove.
   If gh is unavailable or there is no GitHub remote, squash-merge detection
   is unavailable and quill prints a note when it needs to check for a PR.
+
+Configuration:
+  --config is supported only by list. Other worktree commands read your
+  personal quill.config if present.
 
 Use --repo to select a repository. List, remove, land and sweep need no AI,
 fzf or terminal. See the README's Worktrees section for output and exit codes.
@@ -202,6 +206,8 @@ WT_DRY_RUN=0
 WT_PULL=0
 WT_PULL_REF=''
 WT_REMOTE_DELETE_TIP=""
+WT_CONFIG_REFUSED=0
+INFO_REQUEST=""
 
 DEFAULT_PROVIDER=codex
 CODEX_MODEL=gpt-6-luna
@@ -225,6 +231,9 @@ if [[ "${1:-}" == worktree ]]; then
   [[ "$WT_ACTION" != --help && "$WT_ACTION" != -h ]] || { wt_usage; exit 0; }
   [[ $# -eq 0 ]] || shift
   source "$SCRIPT_DIR/scripts/worktree/main"
+  case "$WT_ACTION" in
+    create|remove|land|sweep) WT_CONFIG_REFUSED=1 ;;
+  esac
 fi
 
 if [[ "$WORKFLOW" == commit && "${1:-}" == "pr" ]]; then
@@ -398,6 +407,8 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --config)
+      [[ "$WT_CONFIG_REFUSED" -eq 0 ]] ||
+        wt_fail 'Worktree command blocked: --config is available only with quill worktree list. Other worktree commands use your personal quill.config.'
       CONFIG_FILE="${2:-}"
       CONFIG_EXPLICIT=1
       shift 2
@@ -417,17 +428,11 @@ while [[ $# -gt 0 ]]; do
       WHICH_REQUESTED=1
       shift
       ;;
-    --version)
-      print -- "quill $QUILLMIT_VERSION"
-      exit 0
-      ;;
-    -h|--help)
-      if [[ "$WORKFLOW" == worktree ]]; then
-        wt_usage
-      else
-        usage
-      fi
-      exit 0
+    --version|-h|--help)
+      [[ -n "$INFO_REQUEST" ]] || INFO_REQUEST="$1"
+      # A protected worktree action must still reject a trailing --config.
+      [[ "$WT_CONFIG_REFUSED" -eq 1 ]] || break
+      shift
       ;;
     *)
       if [[ "$WORKFLOW" == worktree ]]; then
@@ -440,6 +445,13 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+case "$INFO_REQUEST" in
+  --version) print -- "quill $QUILLMIT_VERSION"; exit 0 ;;
+  -h|--help)
+    if [[ "$WORKFLOW" == worktree ]]; then wt_usage; else usage; fi
+    exit 0 ;;
+esac
 
 NEEDS_PROVIDER=1
 if [[ "$WORKFLOW" == worktree ]]; then

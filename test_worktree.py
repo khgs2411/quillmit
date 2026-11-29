@@ -1,4 +1,5 @@
 """Worktree contracts: real Git, private fake UI, and fake AI; no network services."""
+import atexit
 import os
 from pathlib import Path
 import pty
@@ -8,42 +9,51 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
 ROOT = Path(__file__).resolve().parent
+_BASE_FIXTURE_LOCK = threading.Lock()
+_BASE_FIXTURE_TEMP = None
 
 
-class WorktreeContracts(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="quill-worktree-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name).resolve()
-        self.repo = self.root / "project with spaces"
-        self.package = self.root / "package"
-        self.bin = self.root / "bin"
-        self.bin.mkdir()
-        (self.package / "scripts").mkdir(parents=True)
-        (self.package / ".deps/fzf").mkdir(parents=True)
-        shutil.copy2(ROOT / "quill", self.package / "quill")
-        shutil.copytree(ROOT / "scripts/worktree", self.package / "scripts/worktree")
-        shutil.copy2(ROOT / "scripts/filter-diff.py", self.package / "scripts/filter-diff.py")
-        shutil.copy2(ROOT / "scripts/run-provider.py", self.package / "scripts/run-provider.py")
-        (self.package / "quill.config").write_text("CODEX_FALLBACK_MODEL=\n")
-        self.git("init", "-q", "-b", "main", str(self.repo), cwd=self.root)
-        self.git("config", "user.name", "Worktree Test")
-        self.git("config", "user.email", "test@example.com")
-        (self.repo / "file").write_text("initial\n")
-        self.git("add", "file")
-        self.git("commit", "-qm", "Initial")
-        self.script(self.bin / "codex", r'''
+def _write_script(path, body):
+    path.write_text("#!" + sys.executable + "\nimport os, sys\nfrom pathlib import Path\nroot=Path(os.environ['WT_TEST_ROOT'])\n" + body)
+    path.chmod(0o755)
+
+
+def _git(repo, *args, cwd=None):
+    return subprocess.check_output(["git", *args], cwd=cwd or repo, stderr=subprocess.PIPE).decode().strip()
+
+
+def _populate_fixture(root):
+    repo = root / "project with spaces"
+    package = root / "package"
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    (package / "scripts").mkdir(parents=True)
+    (package / ".deps/fzf").mkdir(parents=True)
+    shutil.copy2(ROOT / "quill", package / "quill")
+    shutil.copytree(ROOT / "scripts/worktree", package / "scripts/worktree")
+    shutil.copy2(ROOT / "scripts/filter-diff.py", package / "scripts/filter-diff.py")
+    shutil.copy2(ROOT / "scripts/run-provider.py", package / "scripts/run-provider.py")
+    (package / "quill.config").write_text("CODEX_FALLBACK_MODEL=\n")
+
+    _git(repo, "init", "-q", "-b", "main", str(repo), cwd=root)
+    _git(repo, "config", "user.name", "Worktree Test")
+    _git(repo, "config", "user.email", "test@example.com")
+    (repo / "file").write_text("initial\n")
+    _git(repo, "add", "file")
+    _git(repo, "commit", "-qm", "Initial")
+    _write_script(bin_dir / "codex", r'''
 prompt = sys.stdin.read()
 (root / 'prompt').write_text(prompt)
 if (root / 'fail-provider').exists(): sys.exit(1)
 Path(sys.argv[sys.argv.index('-o') + 1]).write_text((root / 'proposal').read_text())
 ''')
-        (self.root / "proposal").write_text("Branch: issue/retries\nExisting: -\nReason: A focused branch for retry behavior.\n")
-        self.script(self.package / ".deps/fzf/fzf", r'''
+    (root / "proposal").write_text("Branch: issue/retries\nExisting: -\nReason: A focused branch for retry behavior.\n")
+    _write_script(package / ".deps/fzf/fzf", r'''
 assert not os.environ.get('FZF_DEFAULT_OPTS')
 options = sys.stdin.read().splitlines()
 with (root / 'previews').open('a') as f:
@@ -56,15 +66,41 @@ else:
     assert action in options
     print('\n' + action)
 ''')
+
+
+def _base_fixture_root():
+    global _BASE_FIXTURE_TEMP
+    with _BASE_FIXTURE_LOCK:
+        if _BASE_FIXTURE_TEMP is None:
+            temp = tempfile.TemporaryDirectory(prefix="quill-worktree-base-")
+            try:
+                _populate_fixture(Path(temp.name).resolve())
+            except BaseException:
+                temp.cleanup()
+                raise
+            _BASE_FIXTURE_TEMP = temp
+            atexit.register(temp.cleanup)
+        return Path(_BASE_FIXTURE_TEMP.name).resolve()
+
+
+class WorktreeContracts(unittest.TestCase):
+    def setUp(self):
+        base_fixture = _base_fixture_root()
+        self.temp = tempfile.TemporaryDirectory(prefix="quill-worktree-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        shutil.copytree(base_fixture, self.root, dirs_exist_ok=True)
+        self.repo = self.root / "project with spaces"
+        self.package = self.root / "package"
+        self.bin = self.root / "bin"
         self.env = dict(os.environ, WT_TEST_ROOT=str(self.root), PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         XDG_CACHE_HOME=str(self.root / "cache"), FZF_DEFAULT_OPTS="--filter=Create")
 
     def script(self, path, body):
-        path.write_text("#!" + sys.executable + "\nimport os, sys\nfrom pathlib import Path\nroot=Path(os.environ['WT_TEST_ROOT'])\n" + body)
-        path.chmod(0o755)
+        _write_script(path, body)
 
     def git(self, *args, cwd=None):
-        return subprocess.check_output(["git", *args], cwd=cwd or self.repo, stderr=subprocess.PIPE).decode().strip()
+        return _git(self.repo, *args, cwd=cwd)
 
     def run_quill(self, *args, ok=True, cwd=None):
         result = self.run_quill_process(*args, cwd=cwd)

@@ -112,26 +112,33 @@ expect_failure() {
 }
 count_event() { awk -v event="$1" '$0 == event {n++} END {print n+0}' "$CASE/events"; }
 
+test_prepared() {
 fixture prepared
 print -- 1.3.0 > "$CASE/repo/VERSION"
 run_release || { cat "$CASE/output"; fail prepared; }
 [[ "$(cat "$CASE/repo/VERSION")" == 1.3.0 ]] || fail 'prepared version bumped again'
 [[ "$(cat "$CASE/events")" == $'check-all\nverify-package\ncommit\nci\npublish\ninstall' ]] || fail 'incorrect release ordering'
 [[ ! -f "$CASE/repo/.git/quill-release/pending" ]] || fail 'state not cleared'
+}
 
+test_committed_version() {
 fixture committed-version
 git --git-dir="$CASE/remote.git" update-ref -d refs/tags/v1.2.3
 print -- change > "$CASE/repo/release-change"
 run_release --no-bump || { cat "$CASE/output"; fail committed-version; }
 [[ "$(cat "$CASE/repo/VERSION")" == 1.2.3 ]] || fail 'explicit version bumped'
 [[ "$(git --git-dir="$CASE/remote.git" rev-parse refs/tags/v1.2.3)" == "$(git -C "$CASE/repo" rev-parse HEAD)" ]] || fail 'explicit version tag mismatch'
+}
 
+test_clean_committed_version() {
 fixture clean-committed-version
 git --git-dir="$CASE/remote.git" update-ref -d refs/tags/v1.2.3
 run_release --no-bump || { cat "$CASE/output"; fail clean-committed-version; }
 [[ "$(count_event commit)" == 0 && "$(count_event publish)" == 1 ]] || fail 'clean committed release made a redundant commit'
 [[ "$(cat "$CASE/repo/VERSION")" == 1.2.3 ]] || fail 'clean committed version bumped'
+}
 
+test_automatic_prepared_version() {
 fixture automatic-prepared-version
 print -- 1.3.0 > "$CASE/repo/VERSION"
 git -C "$CASE/repo" add VERSION
@@ -141,19 +148,25 @@ before="$(git -C "$CASE/repo" rev-parse HEAD)"
 run_release || { cat "$CASE/output"; fail automatic-prepared-version; }
 [[ "$(cat "$CASE/repo/VERSION")" == 1.3.0 ]] || fail 'committed prepared version bumped'
 [[ "$(count_event commit)" == 0 && "$(git --git-dir="$CASE/remote.git" rev-parse refs/tags/v1.3.0)" == "$before" ]] || fail 'prepared commit not reused'
+}
 
+test_preflight() {
 fixture preflight
 FAIL_LOOKUP=1 expect_failure
 [[ "$(cat "$CASE/repo/VERSION")" == 1.2.3 ]] || fail 'preflight changed VERSION'
 [[ ! -f "$CASE/repo/.git/quill-release/pending" ]] || fail 'preflight created pending release'
 contains "$(cat "$CASE/output")" 'Could not determine'
+}
 
+test_check_gate() {
 fixture check-gate
 FAIL_CHECKS=1 expect_failure
 [[ "$(count_event verify-package)" == 0 && "$(count_event commit)" == 0 && "$(count_event publish)" == 0 && "$(count_event install)" == 0 ]] || fail 'failed checks crossed the release gate'
 run_release --resume || { cat "$CASE/output"; fail check-gate-resume; }
 [[ "$(count_event check-all)" == 2 ]] || fail 'resume skipped full checks'
+}
 
+test_verification() {
 fixture verification
 FAIL_VERIFY=1 expect_failure
 [[ "$(count_event commit)" == 0 && "$(count_event install)" == 0 ]] || fail 'verification failure changed live state'
@@ -161,14 +174,18 @@ expect_failure
 contains "$(cat "$CASE/output")" '--resume'
 run_release --resume || { cat "$CASE/output"; fail verification-resume; }
 [[ "$(cat "$CASE/repo/VERSION")" == 1.2.4 ]] || fail 'resume bumped version'
+}
 
+test_push() {
 fixture push
 FAIL_PUSH=1 expect_failure
 release_head="$(git -C "$CASE/repo" rev-parse HEAD)"
 [[ "$(count_event commit)" == 1 && "$(count_event install)" == 0 ]] || fail 'push failure boundary'
 run_release --resume || { cat "$CASE/output"; fail push-resume; }
 [[ "$(git -C "$CASE/repo" rev-parse HEAD)" == "$release_head" && "$(count_event commit)" == 1 ]] || fail 'push resume made another commit'
+}
 
+test_ci() {
 fixture ci
 FAIL_CI=1 expect_failure
 [[ "$(count_event publish)" == 0 && "$(count_event install)" == 0 ]] || fail 'CI failure published or installed'
@@ -179,18 +196,24 @@ contains "$(cat "$CASE/output")" 'clean checkout'
 rm "$CASE/repo/new-file"
 run_release --resume || { cat "$CASE/output"; fail ci-resume; }
 [[ "$(count_event commit)" == 1 ]] || fail 'CI resume made another commit'
+}
 
+test_publication() {
 fixture publication
 FAIL_PUBLISH=after expect_failure
 [[ "$(count_event install)" == 0 ]] || fail 'uncertain publication installed locally'
 run_release --resume || { cat "$CASE/output"; fail publication-resume; }
 [[ "$(count_event publish)" == 1 && "$(count_event install)" == 1 ]] || fail 'publication repeated on resume'
+}
 
+test_installation() {
 fixture installation
 FAIL_INSTALL=1 expect_failure
 run_release --resume || { cat "$CASE/output"; fail installation-resume; }
 [[ "$(count_event publish)" == 1 && "$(count_event commit)" == 1 ]] || fail 'install resume repeated publication'
+}
 
+test_interrupted_commit() {
 fixture interrupted-commit
 FAIL_PUSH=1 expect_failure
 # Simulate interruption after Git committed but before the commit ID was saved.
@@ -199,12 +222,16 @@ awk 'NR == 3 { print ""; next } {print}' "$state" > "$state.tmp"
 mv "$state.tmp" "$state"
 run_release --resume || { cat "$CASE/output"; fail interrupted-commit-resume; }
 [[ "$(count_event commit)" == 1 ]] || fail 'interrupted commit duplicated'
+}
 
+test_publication_before() {
 fixture publication-before
 FAIL_PUBLISH=before expect_failure
 run_release --resume || { cat "$CASE/output"; fail publication-before-resume; }
 [[ "$(count_event publish)" == 1 && "$(count_event commit)" == 1 ]] || fail 'tag recovery duplicated release'
+}
 
+test_tag_conflict() {
 fixture tag-conflict
 FAIL_CI=1 expect_failure
 base="$(git -C "$CASE/repo" rev-parse HEAD^)"
@@ -212,8 +239,9 @@ git --git-dir="$CASE/remote.git" update-ref refs/tags/v1.2.4 "$base"
 expect_failure --resume
 contains "$(cat "$CASE/output")" 'does not match'
 [[ "$(count_event publish)" == 0 ]] || fail 'mismatched tag published'
+}
 
-
+test_changed_target() {
 fixture changed-target
 FAIL_PUSH=1 expect_failure
 before="$(git -C "$CASE/repo" rev-parse HEAD)"
@@ -222,7 +250,9 @@ git -C "$CASE/repo" remote set-url origin "$CASE/other.git"
 expect_failure --resume
 contains "$(cat "$CASE/output")" 'Pending release target differs'
 [[ "$(git -C "$CASE/repo" rev-parse HEAD)" == "$before" && "$(count_event publish)" == 0 ]] || fail 'changed target accepted'
+}
 
+test_changed_commit() {
 fixture changed-commit
 FAIL_PUSH=1 expect_failure
 print -- additional > "$CASE/repo/additional"
@@ -232,12 +262,37 @@ before="$(git -C "$CASE/repo" rev-parse HEAD)"
 expect_failure --resume
 contains "$(cat "$CASE/output")" 'Resume requires a clean checkout'
 [[ "$(git -C "$CASE/repo" rev-parse HEAD)" == "$before" && "$(count_event publish)" == 0 ]] || fail 'changed commit accepted'
+}
 
+test_locked() {
 fixture locked
 mkdir -p "$CASE/repo/.git/quill-release/lock"
 expect_failure
 contains "$(cat "$CASE/output")" 'Another deploy may be running'
 [[ -d "$CASE/repo/.git/quill-release/lock" && ! -s "$CASE/events" ]] || fail 'competing release changed state'
 [[ "$(cat "$CASE/repo/VERSION")" == 1.2.3 ]] || fail 'competing release bumped version'
+}
+
+CASES=(
+  test_prepared
+  test_committed_version
+  test_clean_committed_version
+  test_automatic_prepared_version
+  test_preflight
+  test_check_gate
+  test_verification
+  test_push
+  test_ci
+  test_publication
+  test_installation
+  test_interrupted_commit
+  test_publication_before
+  test_tag_conflict
+  test_changed_target
+  test_changed_commit
+  test_locked
+)
+source "$ROOT/scripts/test-case-dispatch"
+dispatch_cases "$ROOT/test_release.sh" "$@"
 
 print -- 'All release tests passed'

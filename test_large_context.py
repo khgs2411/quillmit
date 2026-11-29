@@ -251,9 +251,13 @@ def check_payloads(root):
     print("PASS: Base64 assets filtered; metadata, fingerprints, code, diff markers and unrelated text preserved across all providers")
 
 
-def check_batches(root):
+def large_staged_repo(root):
     content = b"".join(f"line {i}: preserve meaningful source behavior and content\n".encode() for i in range(1200))
-    repo = staged_repo(root / "large", {"large.txt": content})
+    return staged_repo(root / "large", {"large.txt": content})
+
+
+def check_batches(root):
+    repo = large_staged_repo(root)
     for provider in ("codex", "claude", "gemini"):
         harness = Harness(root / f"batches-{provider}", provider)
         result = harness.generate(repo, verbose=provider == "claude")
@@ -268,7 +272,6 @@ def check_batches(root):
             failed.generate(repo, failure=True, verbose=verbose)
             assert len(failed.calls()[0]) == 1, "Failure dispatched additional calls"
     print("PASS: sequential batches and final synthesis; first failure stops generation in quiet/verbose modes across all providers")
-    return repo
 
 
 def alive(pid):
@@ -433,17 +436,31 @@ print("Fake " + command + " completed; Git state untouched")
     print("PASS: commit/push timing and failure messages; display formatting never enters commit text; Git actions are fake")
 
 
+CASES = {
+    "payloads": check_payloads,
+    "batches": check_batches,
+    "cancel": lambda root: check_cancel(root, large_staged_repo(root)),
+    "terminal_ui": lambda root: check_terminal_ui(root, large_staged_repo(root)),
+    "action_ui": check_action_ui,
+    "large_pr_digest": check_large_pr_digest,
+}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--staged-repo", type=Path)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--list-cases", action="store_true")
+    group.add_argument("--case", choices=CASES)
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="quill-context-check-") as temporary:
-        root = Path(temporary).resolve()
-        check_payloads(root)
-        repo = check_batches(root)
-        check_cancel(root, repo)
-        check_terminal_ui(root, repo)
-        check_action_ui(root)
-        check_large_pr_digest(root)
-        if args.staged_repo:
-            check_staged(root, args.staged_repo.resolve())
+    if args.list_cases:
+        print("\n".join(CASES))
+    else:
+        with tempfile.TemporaryDirectory(prefix="quill-context-check-") as temporary:
+            root = Path(temporary).resolve()
+            for name in ([args.case] if args.case else CASES):
+                case_root = root / name
+                case_root.mkdir()
+                CASES[name](case_root)
+            if args.staged_repo:
+                check_staged(root, args.staged_repo.resolve())

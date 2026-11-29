@@ -1,0 +1,28 @@
+# Sourced by the shell suites after defining their ordered CASES array.
+dispatch_cases() {
+  local script="$1"
+  shift
+  if [[ $# -eq 1 && "$1" == --list-cases ]]; then
+    print -rl -- "${CASES[@]}"
+    exit 0
+  fi
+  if [[ $# -eq 2 && "$1" == --case ]]; then
+    local case_name
+    for case_name in "${CASES[@]}"; do
+      if [[ "$case_name" == "$2" ]]; then
+        "$case_name"
+        exit 0
+      fi
+    done
+    print -u2 -- "Unknown test case: $2"
+    exit 2
+  fi
+  if [[ $# -ne 0 ]]; then
+    print -u2 -- 'Usage: [--list-cases | --case NAME]'
+    exit 2
+  fi
+  local case_name
+  for case_name in "${CASES[@]}"; do
+    zsh "$script" --case "$case_name"
+  done
+}

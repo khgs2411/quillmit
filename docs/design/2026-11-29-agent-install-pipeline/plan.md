@@ -28,7 +28,7 @@ The README is written by the lead from the worker's hand-back.
 
 1. Effort review, PR, merge, `./deploy`.
 2. Run the installer's allowance and land flags on this machine.
-3. tenet: the tooling rule and the Codex read line, then `./install files update`
+3. tenet: the run-alone rule (tooling and worktrees) and the Codex read line, then `./install files update`
    for both providers.
 4. S3: the spec's success criteria 3 and 4.
 5. Sweep the effort's worktrees and branches.

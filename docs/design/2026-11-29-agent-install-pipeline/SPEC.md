@@ -109,6 +109,10 @@ Plain `quill` needs a terminal. `quill --help` lists every option.
 Merged only after the quill release it depends on is installed.
 
 - `global/TOOLING.md`: the "its own call" rule also says no `cd`, pipe or chain.
+- `global/WORKTREES.md`: says the same where it tells agents to run `quill
+  worktree`, because an agent runs those commands before it reads the tooling
+  rules (seen in a session on 2026-11-29):
+  `Run each quill command alone: one per call, no cd, pipe, && or ;.`
 - `global/codex/AGENTS.md`: the `@…/QUILLMIT.md` line becomes the Codex read line.
 
 ## Commands

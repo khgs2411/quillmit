@@ -4184,6 +4184,52 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         const ref = read(join(f.root, "raced-ref"));
         assert.equal(f.git(["rev-parse", ref]), f.git(["rev-parse", "HEAD"]));
       }),
+  "test_worktree.WorktreeContracts.test_sweep_lists_ignored_files_for_each_kept_branch":
+    () =>
+      worktree((f) => {
+        const first = f.createLandWorktree("a"),
+          second = f.create("b");
+        for (const [branch, target] of [
+          ["a", first],
+          ["b", second],
+        ]) {
+          f.git(
+            ["commit", "--allow-empty", "-qm", `Work on ${branch}`],
+            target,
+          );
+          f.git(["merge", "--no-ff", "-m", `Merge ${branch}`, branch]);
+        }
+        const exclude = f.git([
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-path",
+          "info/exclude",
+        ]);
+        appendFileSync(exclude, "\ncache a\ncache b\n");
+        writeFileSync(join(first, "cache a"), "first");
+        writeFileSync(join(second, "cache b"), "second");
+
+        const kept = f.runSweep();
+        assert.equal(
+          kept.stdout,
+          "kept a: ignored files (pass --discard-ignored)\nkept b: ignored files (pass --discard-ignored)\nNothing to sweep.\n",
+        );
+        assert.equal(
+          kept.stderr,
+          "Ignored files in a:\n  cache a\nIgnored files in b:\n  cache b\n",
+        );
+        assert.equal(read(join(first, "cache a")), "first");
+        assert.equal(read(join(second, "cache b")), "second");
+
+        const removed = f.runSweep(["--discard-ignored"]);
+        assert.equal(
+          removed.stdout,
+          "Discarding ignored: 1 files in cache a\nswept a\nDiscarding ignored: 1 files in cache b\nswept b\n",
+        );
+        assert.equal(removed.stderr, "");
+        f.assertBranchRemoved(first, "a");
+        f.assertBranchRemoved(second, "b");
+      }),
   "test_worktree.WorktreeContracts.test_sweep_dry_run_fetches_once_without_changing_refs_or_ignored_files":
     () =>
       worktree((f) => {

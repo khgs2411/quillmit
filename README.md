@@ -201,18 +201,20 @@ It never edits the override file.
 
 ### Auto mode cleanup allowance
 
-Claude Code's auto mode can block `quill worktree` commands as destructive actions,
-such as `quill worktree remove <branch> --delete-branch --delete-remote
---discard-ignored` or `quill worktree sweep --delete-remote`. The allowance has two
+Claude Code's auto mode can block quill commands, such as
+`quill worktree remove <branch> --delete-branch --delete-remote --discard-ignored`,
+`quill worktree sweep --delete-remote` or a plain `quill -c`. The allowance has two
 parts, both written to `~/.claude/settings.json`:
 
 - **Permission rules.** Eight exact strings in `permissions.allow`:
-  `Bash(quill worktree create)`, `Bash(quill worktree create *)`, and the same
-  pair for `remove`, `land` and `sweep`. Claude Code resolves a matching rule
+  `Bash(quill -c)`, `Bash(quill -a -c)`, and a bare and a ` *` form for each of
+  `quill worktree create`, `remove` and `sweep`. Claude Code resolves a matching rule
   before the auto mode classifier runs, so these commands are approved without a
-  prompt, in auto mode and in every other mode. A chained command such as
-  `quill worktree sweep && quill worktree create ...` is approved only when every
-  part matches a rule. `list` is read-only and needs none. Quill's own safety
+  prompt, in auto mode and in every other mode. The rules match the command as typed:
+  a prefix, a wrapper or a full path to `quill` does not match, and a chain is
+  approved only when every part is. The two commit rules match those exact commands,
+  so nothing that pushes is approved. `quill worktree land` has no rule, because its
+  `--verify` runs any command you give it. `list` has none either. Quill's own safety
   checks still apply to each command.
 - **One guidance entry** in `autoMode.allow` that tells the classifier when
   `quill worktree remove ... --discard-ignored` is acceptable: only when the
@@ -227,7 +229,7 @@ alone, so install never writes project or local settings.
 Install asks first, and nothing changes without consent:
 
 ```text
-Add the auto mode entry and permission rules for quill worktree create, remove, land and sweep to ~/.claude/settings.json? [y/N]
+Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? [y/N]
 ```
 
 - The prompt appears only when both stdin and stdout are terminals and no flag
@@ -237,11 +239,13 @@ Add the auto mode entry and permission rules for quill worktree create, remove, 
   plain installs do not ask again.
 - `./install --auto-mode-cleanup` adds the entry and the permission rules
   without asking and clears the remembered no. `./install --no-auto-mode-cleanup`
-  removes the entry and exactly those eight rules, and remembers the no. Your
-  other rules are untouched. Neither needs a terminal.
+  removes the entry and those rules, and remembers the no. Your other rules are
+  untouched. Neither needs a terminal.
 - The two flags cannot be combined: install prints
   `--auto-mode-cleanup and --no-auto-mode-cleanup are mutually exclusive.` and
   exits `1`.
+- An earlier version also wrote two `quill worktree land` rules. Every install that
+  can edit the settings removes them.
 - Once the entry exists, every plain install refreshes it to the current wording
   without asking. The permission rules are different: a plain install never adds
   them. Run `./install --auto-mode-cleanup` to add them if you accepted an earlier

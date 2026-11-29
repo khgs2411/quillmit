@@ -56,6 +56,8 @@ wt_validate_flags() {
         wt_fail 'Land blocked: creation flags cannot be used with land. Use quill worktree create.'
       [[ -n "$WT_INPUT" ]] || wt_fail 'Land blocked: a branch is required. Pass a local branch name.' ;;
     sweep)
+      [[ "$WT_PULL$WT_DRY_RUN" != 11 ]] ||
+        wt_fail 'Sweep blocked: --pull cannot be combined with --dry-run.'
       [[ -z "$WT_FROM$WT_BRANCH$WT_REMOTE$WT_KIND$WT_PREFIX$WT_TOPIC" && "$PR_NO_PREVIEW" -eq 0 ]] ||
         wt_fail 'Sweep blocked: creation flags cannot be used with sweep. Use quill worktree create.'
       [[ -z "$WT_INPUT" ]] || wt_fail 'Sweep blocked: sweep does not accept a name. Omit the name.' ;;

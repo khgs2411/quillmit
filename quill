@@ -97,7 +97,7 @@ Usage:
   quill worktree list [--repo path]
   quill worktree remove [name|path] [--delete-branch [--delete-remote]] [--discard-ignored] [--repo path]
   quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote] [--repo path]
-  quill worktree sweep [--dry-run] [--delete-remote] [--discard-ignored] [--repo path]
+  quill worktree sweep [--pull | --dry-run] [--delete-remote] [--discard-ignored] [--repo path]
   quill worktree --help
 
 Examples:
@@ -141,6 +141,8 @@ Land:
 Sweep:
   Retire branches with a recorded base that are proven merged. Branches
   with no commits of their own are kept. Use --dry-run to preview changes.
+  --pull first fast-forwards the main worktree's branch from its upstream;
+  it cannot be combined with --dry-run.
 
 Removal and retirement:
   --discard-ignored lists and discards ignored paths. Pending changes still
@@ -197,6 +199,7 @@ WT_DISCARD_IGNORED=0
 WT_DELETE_BRANCH=0
 WT_DELETE_REMOTE=0
 WT_DRY_RUN=0
+WT_PULL=0
 WT_REMOTE_DELETE_TIP=""
 
 DEFAULT_PROVIDER=codex
@@ -286,12 +289,12 @@ while [[ $# -gt 0 ]]; do
         esac
         shift 2
       fi ;;
-    --dry-run)
+    --dry-run|--pull)
       [[ "$WORKFLOW" == worktree && "$WT_ACTION" == sweep ]] || {
-        print -u2 -r -- 'Worktree command blocked: --dry-run applies only to sweep. Use quill worktree sweep.'
+        print -u2 -r -- "Worktree command blocked: $1 applies only to sweep. Use quill worktree sweep."
         exit 1
       }
-      WT_DRY_RUN=1
+      if [[ "$1" == --pull ]]; then WT_PULL=1; else WT_DRY_RUN=1; fi
       shift
       ;;
     --discard-ignored|--delete-remote)

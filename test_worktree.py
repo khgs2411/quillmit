@@ -504,6 +504,119 @@ os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         return result
 
+    def test_sweep_pull_updates_main_before_retiring_and_runs_hook_from_linked_repo(self):
+        self.remote()
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "origin", "feature:main")
+        hook = self.repo / ".git/hooks/post-merge"
+        hook.write_text("#!/bin/sh\ntouch " + str(self.root / "hook-ran") + "\n")
+        hook.chmod(0o755)
+        result = self.run_sweep("--pull", "--repo", str(target), cwd=self.root)
+        self.assertEqual(result.stdout, "Pulled main from origin/main.\nswept feature\n")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.git("rev-parse", "main"), tip)
+        self.assertEqual(self.git("rev-parse", "origin/main"), tip)
+        self.assertTrue((self.root / "hook-ran").exists())
+        self.assert_branch_removed(target)
+
+    def test_sweep_pull_from_linked_worktree_updates_main(self):
+        self.remote()
+        target = self.create_land_worktree()
+        tip = self.commit_worktree_change(target)
+        self.git("push", "origin", "feature:main")
+        result = self.run_sweep("--pull", cwd=target)
+        self.assertEqual(result.stdout, "Pulled main from origin/main.\nswept feature\n")
+        self.assertEqual(self.git("rev-parse", "main"), tip)
+        self.assert_branch_removed(target)
+
+    def test_sweep_pull_up_to_date_and_missing_cached_tracking_ref(self):
+        self.remote()
+        self.git("tag", "main")
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        result = self.run_sweep("--pull")
+        self.assertEqual(result.stdout, "main is up to date with origin/main.\nNothing to sweep.\n")
+        self.assertEqual(result.stderr, "")
+
+    def test_sweep_pull_refuses_dirty_worktree_without_autostashing(self):
+        self.remote()
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("push", "origin", "feature:main")
+        self.git("config", "merge.autostash", "true")
+        (self.repo / "file").write_text("uncommitted\n")
+        before = self.git("rev-parse", "main")
+        result = self.run_sweep("--pull", status=1)
+        self.assertIn("Sweep blocked:", result.stderr)
+        self.assertEqual(self.git("rev-parse", "main"), before)
+        self.assertEqual((self.repo / "file").read_text(), "uncommitted\n")
+        self.assertEqual(self.git("stash", "list"), "")
+        self.assertTrue(target.is_dir())
+
+    def test_sweep_pull_accepts_an_upstream_outside_heads(self):
+        self.remote()
+        self.git("push", "origin", "main:refs/tags/upstream")
+        self.git("config", "branch.main.merge", "refs/tags/upstream")
+        result = self.run_sweep("--pull")
+        self.assertEqual(result.stdout, "main is up to date with origin/refs/tags/upstream.\nNothing to sweep.\n")
+        self.assertEqual(result.stderr, "")
+
+    def test_sweep_pull_refuses_divergence_even_when_rebase_is_configured(self):
+        self.remote()
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("push", "origin", "feature:main")
+        (self.repo / "other").write_text("local\n")
+        self.git("add", "other")
+        self.git("commit", "-qm", "Local")
+        self.git("config", "pull.rebase", "true")
+        before = self.git("rev-parse", "main")
+        result = self.run_sweep("--pull", status=1)
+        self.assertIn("Sweep blocked:", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.git("rev-parse", "main"), before)
+        self.assertTrue(target.is_dir())
+
+    def test_sweep_pull_refuses_fetch_mapping_that_would_overwrite_checked_out_main(self):
+        self.remote()
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("push", "origin", "feature:main")
+        (self.repo / "other").write_text("local\n")
+        self.git("add", "other")
+        self.git("commit", "-qm", "Local")
+        before = self.git("rev-parse", "main")
+        self.git("config", "--add", "remote.origin.fetch", "+refs/heads/main:refs/heads/main")
+        result = self.run_sweep("--pull", status=1)
+        self.assertIn("Sweep blocked:", result.stderr)
+        self.assertEqual(self.git("rev-parse", "main"), before)
+        self.assertTrue(target.is_dir())
+
+    def test_sweep_pull_refuses_detached_and_no_upstream_without_sweeping(self):
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        for detached in (False, True):
+            if detached:
+                self.git("checkout", "--detach", "-q")
+            result = self.run_sweep("--pull", status=1)
+            self.assertIn("Sweep blocked:", result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertTrue(target.is_dir())
+
+    def test_sweep_pull_and_dry_run_refuses_before_any_effects(self):
+        self.remote()
+        target = self.create_land_worktree()
+        self.commit_worktree_change(target)
+        self.git("push", "origin", "feature:main")
+        before = self.git("rev-parse", "main")
+        tracking = self.git("rev-parse", "origin/main")
+        result = self.run_sweep("--pull", "--dry-run", status=1)
+        self.assertIn("Sweep blocked:", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.git("rev-parse", "main"), before)
+        self.assertEqual(self.git("rev-parse", "origin/main"), tracking)
+        self.assertTrue(target.is_dir())
+
     def test_sweep_retires_merged_worktree_and_branch_only_then_has_nothing_to_sweep(self):
         target = self.create_land_worktree()
         self.commit_worktree_change(target)

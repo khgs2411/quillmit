@@ -1,4 +1,4 @@
-import { constants } from "node:os";
+import os, { constants } from "node:os";
 
 /** Run the offline test cases from the repository root on one shared pool. */
 
@@ -6,8 +6,8 @@ type Outcome = { passed: boolean; skipped: boolean; output: string };
 type TimedOutcome = { started: number; finished: number; outcome: Outcome };
 type Case = { suite: string; name: string; command: string[] };
 
-// Eight slots were selected from measured wall time and CPU use.
-const poolWidth = 8;
+// Follow the original Python runner's CPU-based pool width.
+const poolWidth = os.cpus().length || 1;
 const realSuite = "test_tui_real.ts";
 const worktreeSuite = "test_worktree.ts";
 const suiteCommands: [string, string[]][] = [

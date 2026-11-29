@@ -4311,7 +4311,7 @@ if (import.meta.main) {
   else {
     assert(
       args.length === 0 ||
-        (args.length === 2 && args[0] === "--case" && cases[args[1]]),
+        (args.length === 2 && args[0] === "--case" && Object.hasOwn(cases, args[1])),
       "Unknown arguments or case",
     );
     for (const name of args.length ? [args[1]] : Object.keys(cases)) {

@@ -8,10 +8,18 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 
 const ROOT = realpathSync(import.meta.dir);
 let liveConfigHome: string;
+
+function resolveExisting(path: string): string {
+  try { return realpathSync(path); }
+  catch (error: any) {
+    if (error.code !== "ENOENT") throw error;
+    return join(resolveExisting(dirname(path)), basename(path));
+  }
+}
 
 function run(args: string[], cwd: string, ok = true, timeout = 30_000, env = process.env): string {
   const result = spawnSync(args[0], args.slice(1), { cwd, encoding: "utf8", timeout, env, maxBuffer: Infinity });
@@ -35,7 +43,7 @@ function inventory(repo: string): Map<string, Record> {
   for (const value of result.stdout.split("\0")) {
     if (value.startsWith("worktree ")) {
       if (record) records.set(record.path, record);
-      record = { path: realpathSync(value.slice(9)) };
+      record = { path: resolveExisting(value.slice(9)) };
     } else if (value.startsWith("branch ") && record) record.branch = value.slice(7);
   }
   if (record) records.set(record.path, record);

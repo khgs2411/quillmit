@@ -38,6 +38,6 @@ process.exit(
   cancelled
     ? 128 + cancelled
     : child?.signalCode
-      ? 128 + constants.signals[child.signalCode]
+      ? 128 + (typeof child.signalCode === "number" ? child.signalCode : constants.signals[child.signalCode])
       : result,
 );

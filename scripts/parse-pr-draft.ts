@@ -12,7 +12,7 @@ let draft: Buffer;
 try {
   draft = readFileSync(path);
 } catch (error: any) {
-  const description = getSystemErrorMap().get(error.errno)?.[1];
+  const description = error.code === "EISDIR" ? "Is a directory" : getSystemErrorMap().get(error.errno)?.[1];
   const delimiter = path.includes("'") && !path.includes('"') ? '"' : "'";
   const quotedPath = [...path]
     .map((character) => {
@@ -22,8 +22,10 @@ try {
       if (character === "\r") return "\\r";
       if (character === "\t") return "\\t";
       const code = character.codePointAt(0)!;
-      if (code < 32 || code === 127)
-        return "\\x" + code.toString(16).padStart(2, "0");
+      if (character !== " " && /[\p{C}\p{Z}]/u.test(character)) {
+        const width = code <= 0xff ? 2 : code <= 0xffff ? 4 : 8;
+        return "\\" + (width === 2 ? "x" : width === 4 ? "u" : "U") + code.toString(16).padStart(width, "0");
+      }
       return character;
     })
     .join("");

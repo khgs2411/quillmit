@@ -24,7 +24,7 @@ installation downloads the pinned fzf binary and checks its recorded checksum.
 - Install and authenticate the configured AI CLI. The checkout's `./quill`
   generates the release commit message; a global `quill` is not required.
 - Ensure the normal install paths are writable and there is network access.
-- Install Python 3.9 or later and provide pseudo-terminal access for terminal tests.
+- Install Bun 1.4.4 and Python 3.9 or later, and provide pseudo-terminal access for terminal tests.
 - Provide zsh, Git, curl, tar, and `sha256sum` or `shasum` for package setup.
 - Verify the feature manually where automated checks are insufficient.
 

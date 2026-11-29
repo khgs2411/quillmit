@@ -1,7 +1,7 @@
 /** Offline CLI regression checks. No real providers, commits, or installation. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type SpawnSyncOptionsWithBufferEncoding } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -44,14 +44,15 @@ const env = (extra: Record<string, string> = {}) => ({
   ...process.env,
   ...extra,
 });
-function run(args: string[], options: any = {}) {
+function run(args: string[], options: SpawnSyncOptionsWithBufferEncoding = {}) {
   const result = spawnSync(args[0], args.slice(1), {
-    encoding: "buffer",
     ...options,
+    encoding: "buffer",
+    maxBuffer: Infinity,
   });
   if (result.error) throw result.error;
   assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
-  return result.stdout as Buffer;
+  return result.stdout;
 }
 function git(repo: string, ...args: string[]) {
   return run(["git", "-C", repo, ...args], {
@@ -134,6 +135,7 @@ class Harness {
     const result = spawnSync(args[0], args.slice(1), {
       env: { ...this.env, ...extra },
       timeout: 60000,
+      maxBuffer: Infinity,
     });
     if (result.error) throw result.error;
     assert.deepEqual(snapshot(repo), before, "Generation changed Git state");
@@ -460,7 +462,7 @@ async function terminalUi(root: string) {
     timestamp = String.raw`\[\d{2}/\d{2}/\d{4} (?:[1-9]|1[012]):[0-5]\d:[0-5]\d (?:AM|PM)\]:`;
   for (const mode of ["color", "no-color", "dumb"]) {
     const h = new Harness(join(root, `terminal-${mode}`)),
-      terminalEnv = {
+      terminalEnv: NodeJS.ProcessEnv = {
         ...h.env,
         TERM: mode === "dumb" ? "dumb" : "xterm-256color",
         FAKE_DELAY: "0.18",
@@ -526,7 +528,7 @@ async function terminalUi(root: string) {
         proc.kill();
         await within(proc.exited, 5000, "Terminal cleanup timed out");
       }
-      proc.terminal.close();
+      proc.terminal!.close();
     }
   }
   console.log(
@@ -675,6 +677,10 @@ if (import.meta.main) {
     console.log("test/repo");
   } else if (args[0] === "--fake-git") fakeGit(args.slice(1));
   else {
+    if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+      console.log(`usage: test_large_context.ts [-h] [--staged-repo STAGED_REPO] [--list-cases |\n                             --case {${Object.keys(cases).join(",")}}]\n\nOffline CLI regression checks. No real providers, commits, or installation.\n\noptions:\n  -h, --help            show this help message and exit\n  --staged-repo STAGED_REPO\n  --list-cases\n  --case {${Object.keys(cases).join(",")}}`);
+      process.exit(0);
+    }
     for (let i = 0; i < args.length; i++) {
       if (args[i] === "--staged-repo" || args[i] === "--case") {
         if (!args[++i]) throw new Error("Missing argument value");
@@ -690,7 +696,7 @@ if (import.meta.main) {
     const selected = args.includes("--case")
       ? args[args.indexOf("--case") + 1]
       : undefined;
-    if (selected && !cases[selected])
+    if (selected && !Object.hasOwn(cases, selected))
       throw new Error(`Unknown case: ${selected}`);
     const root = mkdtempSync(join(tmpdir(), "quill-context-check-"));
     try {

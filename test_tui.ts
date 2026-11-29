@@ -232,7 +232,7 @@ async function fake(mode: string, args: string[]) {
       else process.exit(2);
     } else {
       if (action === "cancel") process.exit(130);
-      assert(action && options.includes(action), action);
+      assert(action && options.includes(action), action || "");
       console.log(action);
     }
   } else if (mode === "--fake-codex") {
@@ -265,9 +265,9 @@ async function fake(mode: string, args: string[]) {
 if (import.meta.main) {
   const args = process.argv.slice(2);
   if (args[0]?.startsWith("--fake-")) await fake(args[0], args.slice(1));
-  else if (args.length === 1 && args[0] === "--list-cases") console.log(Object.keys(cases).join("\n"));
+  else if (args.length === 1 && args[0] === "--list-cases") console.log(Object.keys(cases).sort().join("\n"));
   else {
-    assert(args.length === 0 || (args.length === 2 && args[0] === "--case" && cases[args[1]]), "Unknown arguments or case");
-    for (const name of args.length ? [args[1]] : Object.keys(cases)) await cases[name]();
+    assert(args.length === 0 || (args.length === 2 && args[0] === "--case" && Object.hasOwn(cases, args[1])), "Unknown arguments or case");
+    for (const name of args.length ? [args[1]] : Object.keys(cases).sort()) await cases[name]();
   }
 }

@@ -1,3 +1,5 @@
+import { constants } from "node:os";
+
 /** Run the offline test cases from the repository root on one shared pool. */
 
 type Outcome = { passed: boolean; skipped: boolean; output: string };
@@ -22,7 +24,8 @@ async function commandOutput(command: string[]) {
   const [stdout, stderr, status] = await Promise.all([
     new Response(process.stdout).text(), new Response(process.stderr).text(), process.exited,
   ]);
-  return { stdout, stderr, status };
+  const signal = process.signalCode;
+  return { stdout, stderr, status: signal ? -(typeof signal === "number" ? signal : constants.signals[signal]) : status };
 }
 
 async function runCommand(command: string[]): Promise<Outcome> {
@@ -52,8 +55,8 @@ async function timed(run: () => Promise<Outcome>): Promise<TimedOutcome> {
   return { started, finished: performance.now(), outcome };
 }
 
-function reportSuite(suite: string, cases: Case[], results: Map<Case, TimedOutcome>) {
-  const entries = cases.map(test => [test.name, results.get(test)!] as const);
+function reportSuite(suite: string, cases: Case[], results: TimedOutcome[]) {
+  const entries = cases.map((test, index) => [test.name, results[index]] as const);
   const duration = (Math.max(...entries.map(([, result]) => result.finished)) - Math.min(...entries.map(([, result]) => result.started))) / 1000;
   const passed = entries.filter(([, result]) => result.outcome.passed).length;
   const skipped = entries.filter(([, result]) => result.outcome.skipped).length;
@@ -73,7 +76,7 @@ async function main() {
     for (const cases of lists) if (cases[index]) queue.push(cases[index]);
   }
 
-  const results = new Map<Case, TimedOutcome>();
+  const results = new Map(queue.map(test => [test, Promise.withResolvers<TimedOutcome>()]));
   let resolveSetup!: (result: TimedOutcome) => void;
   const setup = new Promise<TimedOutcome>(resolve => { resolveSetup = resolve; });
   let next = -1;
@@ -101,23 +104,29 @@ async function main() {
           worker ??= new Worker(new URL("./check_offline_worker.ts", import.meta.url).href);
           return (await message(test.name))!;
         });
-        results.set(test, result);
+        results.get(test)!.resolve(result);
       }
     } finally {
       if (worker) { await message(null); worker.terminate(); }
     }
   }
   const slots = Array.from({ length: poolWidth }, () => slot());
-  const setupResult = await setup;
-  console.log(`scripts/setup-deps: ${((setupResult.finished - setupResult.started) / 1000).toFixed(2)}s`);
-  console.log(setupResult.outcome.output.trimEnd());
-  await Promise.all(slots);
-  let passed = setupResult.outcome.passed;
-  for (const [suite, cases] of suites) {
-    if (suite === realSuite && !setupResult.outcome.passed) console.log(`${suite}: blocked by scripts/setup-deps failure`);
-    else if (!reportSuite(suite, cases, results)) passed = false;
+  async function reportSuites() {
+    const setupResult = await setup;
+    console.log(`scripts/setup-deps: ${((setupResult.finished - setupResult.started) / 1000).toFixed(2)}s`);
+    console.log(setupResult.outcome.output.trimEnd());
+    let passed = setupResult.outcome.passed;
+    for (const [suite, cases] of suites) {
+      if (suite === realSuite && !setupResult.outcome.passed) console.log(`${suite}: blocked by scripts/setup-deps failure`);
+      else {
+        const outcomes = await Promise.all(cases.map(test => results.get(test)!.promise));
+        if (!reportSuite(suite, cases, outcomes)) passed = false;
+      }
+    }
+    return passed ? 0 : 1;
   }
-  return passed ? 0 : 1;
+  const [status] = await Promise.all([reportSuites(), Promise.all(slots)]);
+  return status;
 }
 
 if (import.meta.main) process.exitCode = await main();

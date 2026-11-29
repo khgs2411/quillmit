@@ -97,7 +97,7 @@ if (import.meta.main) {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === "--list-cases") console.log(Object.keys(cases).join("\n"));
   else {
-    assert(args.length === 0 || (args.length === 2 && args[0] === "--case" && cases[args[1]]), "Unknown arguments or case");
+    assert(args.length === 0 || (args.length === 2 && args[0] === "--case" && Object.hasOwn(cases, args[1])), "Unknown arguments or case");
     for (const name of args.length ? [args[1]] : Object.keys(cases)) await cases[name]();
   }
 }

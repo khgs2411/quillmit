@@ -17,5 +17,5 @@ for script in quill install deploy scripts/version scripts/setup-deps scripts/wo
   zsh -n "$script"
 done
 python3 -m scripts.check_offline
-if [[ "$live" -eq 1 ]]; then python3 test_worktree_live.py; fi
+if [[ "$live" -eq 1 ]]; then bun --no-env-file --config=/dev/null test_worktree_live.ts; fi
 print -- 'All requested checks passed.'

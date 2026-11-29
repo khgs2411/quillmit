@@ -36,7 +36,11 @@ wt_sweep_pull() {
   upstream="${merge#refs/heads/}"
   [[ "$remote" == . ]] || upstream="$remote/$upstream"
   if [[ "$before" == "$after" ]]; then
-    print -r -- "$branch is up to date with $upstream."
+    if [[ "$fetched" == "$after" ]]; then
+      print -r -- "$branch is up to date with $upstream."
+    else
+      print -r -- "$branch is ahead of $upstream."
+    fi
   else
     print -r -- "Pulled $branch from $upstream."
   fi

@@ -174,12 +174,10 @@ write_large_file() {
 make_dirty_repo_with_remote() {
   local repo="$1"
   local remote="$2"
-  git init --bare -q "$remote"
-  git --git-dir "$remote" symbolic-ref HEAD refs/heads/main
-  git init -q "$repo"
+  git init --bare -q -b main "$remote"
+  git init -q -b main "$repo"
   git -C "$repo" config user.email "test@example.com"
   git -C "$repo" config user.name "Test User"
-  git -C "$repo" branch -M main
   git -C "$repo" remote add origin "$remote"
   git -C "$repo" config branch.main.remote origin
   git -C "$repo" config branch.main.merge refs/heads/main
@@ -189,12 +187,10 @@ make_dirty_repo_with_remote() {
 make_pr_repo() {
   local repo="$1"
   local remote="$2"
-  git init --bare -q "$remote"
-  git --git-dir "$remote" symbolic-ref HEAD refs/heads/main
-  git init -q "$repo"
+  git init --bare -q -b main "$remote"
+  git init -q -b main "$repo"
   git -C "$repo" config user.email "test@example.com"
   git -C "$repo" config user.name "Test User"
-  git -C "$repo" branch -M main
   git -C "$repo" remote add origin "$remote"
   print -r -- "base" > "$repo/file.txt"
   git -C "$repo" add file.txt
@@ -205,8 +201,7 @@ make_pr_repo() {
   git -C "$repo" add develop.txt
   git -C "$repo" commit -m "Add develop work" >/dev/null
   git -C "$repo" push -u origin develop >/dev/null
-  git -C "$repo" switch -q main
-  git -C "$repo" switch -q -c feature
+  git -C "$repo" switch -q -c feature main
   print -r -- "feature" > "$repo/feature.txt"
   git -C "$repo" add feature.txt
   git -C "$repo" commit -m "Add feature work" >/dev/null

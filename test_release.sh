@@ -94,8 +94,7 @@ SCRIPT
   git -C "$CASE/repo" commit -qm Initial
   git init -q --bare "$CASE/remote.git"
   git -C "$CASE/repo" remote add origin "$CASE/remote.git"
-  git -C "$CASE/repo" push -qu origin master
-  git --git-dir="$CASE/remote.git" update-ref refs/tags/v1.2.3 "$(git -C "$CASE/repo" rev-parse HEAD)"
+  git -C "$CASE/repo" push -qu origin master HEAD:refs/tags/v1.2.3
   cat > "$CASE/remote.git/hooks/pre-receive" <<'SCRIPT'
 #!/bin/sh
 [ "${FAIL_PUSH:-0}" = 0 ]

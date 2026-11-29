@@ -598,10 +598,25 @@ function staged(root: string, repo: string) {
   );
   console.log(result.stdout.toString().trim());
 }
+async function supervisorExitsSuccessfully() {
+  // Issue #57 requires 500 real invocations, with 28 running at a time.
+  const failures: string[] = [];
+  for (let start = 0; start < 500; start += 28) {
+    await Promise.all(Array.from({ length: Math.min(28, 500 - start) }, async (_, index) => {
+      const proc = Bun.spawn(["bun", "--no-env-file", "--config=/dev/null", "scripts/run-provider.ts", "zsh", "-c", "cat >/dev/null"], {
+        stdin: "ignore", stdout: "pipe", stderr: "pipe",
+      });
+      const [status, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+      if (status !== 0 || proc.signalCode) failures.push(`Invocation ${start + index + 1}: status ${status}, signal ${proc.signalCode}, stderr: ${stderr}`);
+    }));
+  }
+  assert.equal(failures.length, 0, failures.join("\n"));
+}
 export const cases: Record<string, (root: string) => void | Promise<void>> = {
   payloads,
   batches,
   cancel,
+  supervisor_exits_successfully: supervisorExitsSuccessfully,
   terminal_ui: terminalUi,
   action_ui: actionUi,
   large_pr_digest: largePrDigest,

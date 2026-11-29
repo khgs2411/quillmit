@@ -9,7 +9,7 @@ function terminateGroup() {
       process.kill(-child.pid, "SIGKILL");
       groupTerminated = true;
     } catch (error: any) {
-      if (error.code !== "ESRCH") throw error;
+      if (error.code !== "ESRCH" && !(error.code === "EPERM" && (child.exitCode !== null || child.signalCode !== null))) throw error;
     }
   }
 }

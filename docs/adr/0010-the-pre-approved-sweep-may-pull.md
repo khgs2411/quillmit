@@ -11,6 +11,7 @@ Agents start a task by sweeping merged branches and fast-forwarding the default 
 
 ## Consequences
 
-- The `sweep` rule now approves a pull. A pull runs the repository's own hooks, as the already approved commits do.
+- The `sweep` rule now approves a pull. A pull runs the repository's own hooks, as the already approved commits do, and some of them run even when the branch is already up to date.
+- With `--repo` the rule reaches any repository on disk, so that repository's hooks run with no prompt.
 - Consent given for the earlier rules now covers this too; the allowance's prompt and its documentation say so.
 - A pull that cannot fast-forward stops the command, and nothing is swept.

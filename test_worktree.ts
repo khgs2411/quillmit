@@ -1000,6 +1000,118 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         assert.equal(result.stderr, "");
         assert(statSync(target).isDirectory());
       }),
+  "test_worktree.WorktreeContracts.test_sweep_batches_merged_prs_for_a_base":
+    () => worktree((f) => {
+      f.remote();
+      const a = f.createLandWorktree("a");
+      f.commitWorktreeChange(a);
+      writeFileSync(join(a, "unique-a"), "a\n");
+      f.git(["add", "unique-a"], a);
+      f.git(["commit", "-qm", "Unique a"], a);
+      const aTip = f.git(["rev-parse", "HEAD"], a);
+      const b = f.create("b"), bTip = f.commitWorktreeChange(b);
+      const c = f.create("c"), cTip = f.commitWorktreeChange(c);
+      f.fakeMergedPrs();
+      shellScript(join(f.bin, "gh"), `echo "$*" >> "$WT_TEST_ROOT/gh-calls"\ncase " $* " in *' --head '*) printf '%s\\n' ${shellQuote(aTip)};; *) printf '%s\\t%s\\t%s\\n' b main ${shellQuote(bTip)} c main ${shellQuote(cTip)};; esac\n`);
+      const result = f.runSweep(["--dry-run"]);
+      assert.equal(result.stdout, "would sweep a\nwould sweep b\nwould sweep c\n");
+      const calls = splitLines(read(join(f.root, "gh-calls")));
+      assert.equal(calls.length, 2);
+      assert(calls[0].includes("--head a"));
+    }),
+  "test_worktree.WorktreeContracts.test_sweep_full_pr_list_falls_back_for_unmatched_tip":
+    () => worktree((f) => {
+      f.remote();
+      const a = f.createLandWorktree("a"), aTip = f.commitWorktreeChange(a);
+      const b = f.create("b"), bTip = f.commitWorktreeChange(b);
+      f.fakeMergedPrs();
+      shellScript(join(f.bin, "gh"), `echo "$*" >> "$WT_TEST_ROOT/gh-calls"\ncase " $* " in *' --head a '*) printf '%s\\n' ${shellQuote(aTip)};; *' --head b '*) printf '%s\\n' ${shellQuote(bTip)};; *) printf '%s\\t%s\\t%s\\n' a main ${shellQuote(aTip)}; i=1; while [ "$i" -lt 100 ]; do printf 'other\\tmain\\twrong\\n'; i=$((i+1)); done;; esac\n`);
+      assert.equal(f.runSweep(["--dry-run"]).stdout, "would sweep a\nwould sweep b\n");
+      const calls = splitLines(read(join(f.root, "gh-calls")));
+      assert.equal(calls.length, 3);
+      assert(calls[2].includes("--head b"));
+    }),
+  "test_worktree.WorktreeContracts.test_sweep_uses_single_query_when_only_one_branch_needs_pr_proof":
+    () => worktree((f) => {
+      f.remote();
+      const a = f.createLandWorktree("a");
+      f.commitWorktreeChange(a);
+      writeFileSync(join(a, "unique-a"), "a\n");
+      f.git(["add", "unique-a"], a);
+      f.git(["commit", "-qm", "Unique a"], a);
+      const aTip = f.git(["rev-parse", "HEAD"], a);
+      const b = f.create("b");
+      f.commitWorktreeChange(b);
+      writeFileSync(join(b, "unique"), "b\n");
+      f.git(["add", "unique"], b);
+      f.git(["commit", "-qm", "Unique b"], b);
+      f.git(["merge", "--no-ff", "-m", "Merged b", "b"]);
+      f.fakeMergedPrs();
+      shellScript(join(f.bin, "gh"), `echo "$*" >> "$WT_TEST_ROOT/gh-calls"\nprintf '%s\\n' ${shellQuote(aTip)}\n`);
+      assert.equal(f.runSweep(["--dry-run"]).stdout, "would sweep a\nwould sweep b\n");
+      const calls = splitLines(read(join(f.root, "gh-calls")));
+      assert.equal(calls.length, 1);
+      assert(calls[0].includes("--head a"));
+    }),
+  "test_worktree.WorktreeContracts.test_sweep_bulk_pr_requires_exact_head_base_and_tip":
+    () => worktree((f) => {
+      f.remote();
+      const a = f.createLandWorktree("a"), aTip = f.commitWorktreeChange(a);
+      const b = f.create("b"), bTip = f.commitWorktreeChange(b);
+      f.fakeMergedPrs();
+      shellScript(join(f.bin, "gh"), `case " $* " in *' --head '*) :;; *) printf '%s\\t%s\\t%s\\n' other main ${shellQuote(aTip)} b other ${shellQuote(bTip)} a main wrong;; esac\n`);
+      assert.equal(f.runSweep(["--dry-run"]).stdout, "kept a: not merged into main\nkept b: not merged into main\nNothing to sweep.\n");
+      assert(statSync(a).isDirectory());
+      assert(statSync(b).isDirectory());
+    }),
+  "test_worktree.WorktreeContracts.test_sweep_bulk_lookup_failure_stops_after_prior_output":
+    () => worktree((f) => {
+      f.remote();
+      const a = f.createLandWorktree("a"), aTip = f.commitWorktreeChange(a);
+      const b = f.create("b");
+      f.commitWorktreeChange(b);
+      f.fakeMergedPrs();
+      shellScript(join(f.bin, "gh"), `case " $* " in *' --head a '*) printf '%s\\n' ${shellQuote(aTip)};; *) exit 7;; esac\n`);
+      const result = f.runSweep(["--dry-run"], 1);
+      assert.equal(result.stdout, "would sweep a\n");
+      assert.equal(result.stderr, "Sweep failed: gh pr list exited 7.\n");
+      assert(statSync(a).isDirectory());
+      assert(statSync(b).isDirectory());
+    }),
+  "test_worktree.WorktreeContracts.test_sweep_accepts_long_base_ref_names":
+    () => worktree((f) => {
+      f.remote();
+      const base = ["x".repeat(80), "y".repeat(80), "z".repeat(80), "w".repeat(80)].join("/");
+      f.git(["branch", base]);
+      const a = f.createLandWorktree("a");
+      f.commitWorktreeChange(a);
+      f.git(["config", "branch.a.quill-base", base]);
+      const b = f.create("b");
+      f.commitWorktreeChange(b);
+      f.git(["config", "branch.b.quill-base", base]);
+      f.fakeMergedPrs([], base);
+      shellScript(join(f.bin, "gh"), "exit 0\n");
+      const result = f.runSweep(["--dry-run"]);
+      assert.equal(result.stdout, `kept a: not merged into ${base}\nkept b: not merged into ${base}\nNothing to sweep.\n`);
+    }),
+  "test_worktree.WorktreeContracts.test_sweep_keeps_case_distinct_base_caches":
+    () => worktree((f) => {
+      f.remote();
+      const a = f.createLandWorktree("a");
+      f.commitWorktreeChange(a);
+      const b = f.create("b");
+      f.commitWorktreeChange(b);
+      f.git(["pack-refs", "--all"]);
+      f.git(["branch", "MAIN"]);
+      f.git(["config", "branch.b.quill-base", "MAIN"]);
+      f.fakeMergedPrs();
+      shellScript(join(f.bin, "gh"), `echo "$*" >> "$WT_TEST_ROOT/gh-calls"\n`);
+      f.runSweep(["--dry-run"]);
+      const calls = splitLines(read(join(f.root, "gh-calls")));
+      assert.equal(calls.length, 2);
+      assert(calls[0].includes("--head a"));
+      assert(calls[1].includes("--head b"));
+    }),
   "test_worktree.WorktreeContracts.test_sweep_keeps_dirty_and_locked_worktrees_then_continues":
     () =>
       worktree((f) => {
@@ -4087,6 +4199,30 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         assert.equal(f.git(["branch", "--list", "feature"], pushRemote), "");
         f.assertBranchRemoved(target);
       }),
+  "test_worktree.WorktreeContracts.test_sweep_reuses_pr_list_across_remote_tip_subshells":
+    () => worktree((f) => {
+      f.remote();
+      const targets = [f.createLandWorktree("a"), f.create("b"), f.create("c")];
+      const tips: string[] = [];
+      for (const [index, branch] of ["a", "b", "c"].entries()) {
+        const target = targets[index];
+        writeFileSync(join(target, "remote-only"), branch);
+        f.git(["add", "remote-only"], target);
+        f.git(["commit", "-qm", `Remote ${branch}`], target);
+        tips.push(f.git(["rev-parse", "HEAD"], target));
+        f.git(["push", "origin", branch], target);
+        f.git(["reset", "--hard", "HEAD^"], target);
+        f.git(["commit", "--allow-empty", "-qm", `Local ${branch}`], target);
+        f.git(["merge", "--no-ff", "-m", `Merge ${branch}`, branch]);
+      }
+      f.fakeMergedPrs();
+      shellScript(join(f.bin, "gh"), `echo "$*" >> "$WT_TEST_ROOT/gh-calls"\ncase " $* " in *' --head a '*) printf '%s\\n' ${shellQuote(tips[0])};; *) printf '%s\\t%s\\t%s\\n' b main ${shellQuote(tips[1])} c main ${shellQuote(tips[2])};; esac\n`);
+      const result = f.runSweep(["--dry-run", "--delete-remote"]);
+      assert(result.stdout.includes("would sweep a\n"));
+      assert(result.stdout.includes("would sweep b\n"));
+      assert(result.stdout.includes("would sweep c\n"));
+      assert.equal(splitLines(read(join(f.root, "gh-calls"))).length, 2);
+    }),
   "test_worktree.WorktreeContracts.test_sweep_reports_missing_gh_once_when_rechecking_remote_tips":
     () =>
       worktree((f) => {
@@ -4434,7 +4570,6 @@ if (import.meta.main) {
       read(join(root, "merged-prs")),
     ) as { tips: string[]; base: string; branch: string };
     for (const [flag, value] of [
-      ["--head", branch],
       ["--base", base],
       ["--state", "merged"],
     ]) {
@@ -4443,7 +4578,13 @@ if (import.meta.main) {
       assert.equal(argv[index + 1], value);
     }
     writeFileSync(join(root, "gh-called"), "");
-    console.log(tips.join("\n"));
+    const headIndex = argv.indexOf("--head");
+    if (headIndex >= 0) {
+      assert.equal(argv[headIndex + 1], branch);
+      console.log(tips.join("\n"));
+    } else {
+      console.log(tips.map((tip) => `${branch}\t${base}\t${tip}`).join("\n"));
+    }
   } else if (args[0] === "--fake-ssh") {
     const command = args.at(-1)!.split(" ")[0];
     const result = spawnSync(

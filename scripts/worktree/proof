@@ -120,6 +120,40 @@ wt_merged_pr_has_tip() {
     wt_squash_notice "$unavailable"
     return 2
   fi
+  local first='' cache='' cache_index=1
+  if (( ${+WT_SWEEP_BRANCH} )); then
+    # Files persist even when the remote-tip recheck runs in a subshell.
+    # Numbered slots preserve Git's case-sensitive base names on any filesystem.
+    local -a cache_key
+    while true; do
+      first="$TMP_DIR/pr-base-$cache_index" cache="$TMP_DIR/pr-list-$cache_index"
+      [[ -f "$first" ]] || break
+      cache_key=("${(@f)$(<"$first")}")
+      [[ "${cache_key[1]}" != "$base" ]] || break
+      (( cache_index += 1 ))
+    done
+    if [[ ! -f "$first" ]]; then
+      printf '%s\n%s\n' "$base" "$branch" > "$first" || exit 1
+    elif [[ "${cache_key[2]}" != "$branch" ]]; then
+      local row pr_branch pr_base pr_tip
+      local -a rows
+      if [[ ! -f "$cache" ]]; then
+        (cd "$WT_MAIN" && GH_PROMPT_DISABLED=1 gh pr list -R "$REPLY" --base "$base" --state merged --limit 100 \
+          --json headRefName,baseRefName,headRefOid --jq '.[] | [.headRefName, .baseRefName, .headRefOid] | @tsv' 2>/dev/null) > "$cache" || {
+          result=$?
+          rm -f -- "$cache"
+          "$pr_failure" "$result"
+          return 1
+        }
+      fi
+      rows=("${(@f)$(<"$cache")}")
+      for row in "${rows[@]}"; do
+        IFS=$'\t' read -r pr_branch pr_base pr_tip <<< "$row"
+        [[ "$pr_branch" != "$branch" || "$pr_base" != "$base" || "$pr_tip" != "$head" ]] || return 0
+      done
+      [[ ${#rows} -ge 100 ]] || return 1
+    fi
+  fi
   # A merged PR for an earlier use of this branch name cannot prove this tip.
   if pr_tips="$(cd "$WT_MAIN" && GH_PROMPT_DISABLED=1 gh pr list -R "$REPLY" --head "$branch" --base "$base" --state merged \
       --json headRefOid --jq '.[].headRefOid' 2>/dev/null)"; then

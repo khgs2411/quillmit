@@ -3,10 +3,22 @@ wt_worktree_changes() {
 }
 
 wt_operation_in_progress() {
-  local read_visible="$1" target="$2" state state_path
-  for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
-    state_path="$("$read_visible" 'Git could not check for an operation in progress. Check the worktree.' optional \
-      git -C "$target" rev-parse --path-format=absolute --git-path "$state")" || exit 1
+  local read_visible="$1" target="$2" state_path state_paths state
+  local -a paths
+  state_paths="$("$read_visible" 'Git could not check for an operation in progress. Check the worktree.' optional \
+    git -C "$target" rev-parse --path-format=absolute --git-path MERGE_HEAD --git-path CHERRY_PICK_HEAD \
+      --git-path REVERT_HEAD --git-path rebase-merge --git-path rebase-apply)" || exit 1
+  paths=("${(@f)state_paths}")
+  # Newlines in a repository path make Git's line-delimited output ambiguous.
+  if [[ ${#paths} -ne 5 ]]; then
+    for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+      state_path="$("$read_visible" 'Git could not check for an operation in progress. Check the worktree.' optional \
+        git -C "$target" rev-parse --path-format=absolute --git-path "$state")" || exit 1
+      [[ ! -e "$state_path" ]] || return 0
+    done
+    return 1
+  fi
+  for state_path in "${paths[@]}"; do
     [[ ! -e "$state_path" ]] || return 0
   done
   return 1

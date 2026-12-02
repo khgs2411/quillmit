@@ -2672,7 +2672,7 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
           tip = f.commitWorktreeChange(target);
         wrapGit(
           f,
-          `case " $*" in *' --git-path MERGE_HEAD') echo 'fake git failure' >&2; exit 128;; esac`,
+          `case " $*" in *' --git-path MERGE_HEAD'*) echo 'fake git failure' >&2; exit 128;; esac`,
         );
         for (const command of [
           ["remove", "feature", "--delete-branch"],
@@ -2691,12 +2691,34 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
           assert.equal(f.git(["rev-parse", "feature"]), tip);
         }
       }),
+  "test_worktree.WorktreeContracts.test_remove_checks_operation_paths_in_one_git_call":
+    () => worktree((f) => {
+      const target = f.create("feature");
+      wrapGit(f, `case " $*" in *' --git-path '*) echo call >> "$WT_TEST_ROOT/operation-calls";; esac`);
+      const result = f.process(["remove", "feature", "--discard-ignored"]);
+      assert.equal(result.status, 0, result.stderr);
+      assert(!existsSync(target));
+      assert.equal(read(join(f.root, "operation-calls")), "call\ncall\n");
+    }),
+  "test_worktree.WorktreeContracts.test_remove_detects_operation_in_newline_path":
+    () => worktree((f) => {
+      const renamedRepo = join(f.root, "project\nline");
+      renameSync(f.repo, renamedRepo);
+      f.repo = renamedRepo;
+      const target = f.create("feature");
+      const gitDir = f.git(["rev-parse", "--absolute-git-dir"], target);
+      writeFileSync(join(gitDir, "REVERT_HEAD"), "operation\n");
+      const result = f.process(["remove", "feature", "--discard-ignored"]);
+      assert.equal(result.status, 1);
+      assert(result.stderr.includes("a Git operation is in progress"));
+      assert(statSync(target).isDirectory());
+    }),
   "test_worktree.WorktreeContracts.test_strict_removal_preserves_git_warnings_on_success":
     () =>
       worktree((f) => {
         wrapGit(
           f,
-          `case " $*" in *' --git-path MERGE_HEAD') echo 'warning: Git read succeeded' >&2;; esac`,
+          `case " $*" in *' --git-path MERGE_HEAD'*) echo 'warning: Git read succeeded' >&2;; esac`,
         );
         for (const flag of ["--delete-branch", "--discard-ignored"]) {
           const branch = flag.slice(2),
@@ -3939,7 +3961,7 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         f.git(["merge", "--no-ff", "-m", "Merged feature", "feature"]);
         wrapGit(
           f,
-          `case " $*" in *' --git-path MERGE_HEAD') echo 'fake git failure' >&2; exit 128;; esac`,
+          `case " $*" in *' --git-path MERGE_HEAD'*) echo 'fake git failure' >&2; exit 128;; esac`,
         );
         const result = f.runSweep([], 1);
         assert.equal(result.stdout, "");

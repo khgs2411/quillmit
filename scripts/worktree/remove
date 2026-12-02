@@ -48,9 +48,8 @@ wt_discard_ignored() {
     display_entries+=("$display_entry")
   done
   print -r -- "Discarding ignored: $count files in ${(j:, :)display_entries}"
-  while IFS= read -r -d '' file; do
-    git --literal-pathspecs -C "$target" clean -q -f -X -- "$file" 2>/dev/null || wt_fail "$failure"
-  done < "$TMP_DIR/ignored"
+  xargs -0 sh -c 'target=$1; shift; git --literal-pathspecs -C "$target" clean -q -f -X -- "$@" || exit 255' \
+    sh "$target" < "$TMP_DIR/ignored" 2>/dev/null || wt_fail "$failure"
   git -C "$target" ls-files --others --ignored --exclude-standard -z > "$TMP_DIR/ignored" 2>/dev/null &&
     [[ ! -s "$TMP_DIR/ignored" ]] || wt_fail "$failure"
 }

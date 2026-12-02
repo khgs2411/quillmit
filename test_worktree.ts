@@ -1726,6 +1726,39 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         assert(!existsSync(target));
         assert(f.git(["rev-parse", "feature"]));
       }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_batches_git_clean":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n");
+        mkdirSync(join(target, "deps"));
+        for (let i = 0; i < 200; i++)
+          writeFileSync(join(target, "deps", `file-${i}.cache`), "");
+        wrapGit(f, `case " $* " in *" clean "*) echo clean >> "$WT_TEST_ROOT/clean-calls";; esac`);
+        assert.equal(
+          f.run(["remove", "feature", "--delete-branch", "--discard-ignored"]),
+          `Discarding ignored: 200 files in deps/\nRemoved worktree: ${target}\nDeleted branch: feature (no commits)\nMain worktree: ${f.repo}\n`,
+        );
+        assert(splitLines(read(join(f.root, "clean-calls"))).length < 200);
+        f.assertBranchRemoved(target);
+      }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_stops_after_a_failed_batch":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n");
+        mkdirSync(join(target, "deps"));
+        for (let i = 0; i < 6000; i++)
+          writeFileSync(join(target, "deps", `${i}-${"x".repeat(200)}`), "");
+        wrapGit(f, `case " $* " in *" clean "*) echo clean >> "$WT_TEST_ROOT/clean-calls"; exit 1;; esac`);
+        assert.equal(
+          f.run(["remove", "feature", "--delete-branch", "--discard-ignored"], { ok: false }),
+          "Discarding ignored: 6000 files in deps/\nRemoval blocked: ignored files could not be discarded. Preserve or remove them explicitly.\n",
+        );
+        assert.equal(splitLines(read(join(f.root, "clean-calls"))).length, 1);
+        assert(existsSync(target));
+        assert(f.git(["rev-parse", "feature"]));
+      }),
   "test_worktree.WorktreeContracts.test_remote_removal_requires_upstream_and_pushed_commits":
     () =>
       worktree((f) => {

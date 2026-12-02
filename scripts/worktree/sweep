@@ -131,7 +131,7 @@ wt_sweep_recheck() {
 }
 
 wt_sweep() {
-  local refs branch head base result reason key config action=swept swept=0
+  local refs branch head base result reason key config candidate action=swept swept=0
   local WT_SWEEP_BRANCH WT_SWEEP_BASE WT_SWEEP_LOCAL_BASE WT_SWEEP_START
   local WT_SWEEP_GIT_DIR='' WT_SWEEP_REMOTE='' WT_DELETE_BRANCH=1 REPO="$WT_MAIN"
   local -x GIT_OPTIONAL_LOCKS=0
@@ -157,7 +157,6 @@ wt_sweep() {
   fi
   [[ "$WT_DRY_RUN" -eq 0 ]] || action='would sweep'
 
-  local candidate
   for candidate in "${candidates[@]}"; do
     branch="${candidate% *}" head="${candidate##* }"
     base="$(wt_base_of "$branch")" || {

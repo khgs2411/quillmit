@@ -21,6 +21,9 @@ All five share `scripts/issue.ts`, `test_issue.ts`, the README and
 #67 lays the dispatch and gh handling the rest reuse; the others are blocked
 by it.
 
+The README and `QUILLMIT.md` are written by the lead from the worker's
+hand-back; the usage text in `quill` is the worker's.
+
 1. **#67** `quill issue tree`: one-call outline, `--bodies`, `--all`, failures. Flagged. S2.
 2. **#68** `tree --ready`. S2.
 3. **#69** `quill issue close` with `--cascade`. Flagged. S2.

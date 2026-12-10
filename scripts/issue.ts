@@ -129,7 +129,9 @@ function issueReference(issue: IssueRef, repo: string) {
 
 function printBody(issue: TreeIssue, indent: string, bodies: boolean) {
   if (!bodies || !issue.body) return;
-  for (const line of issue.body.split(/\r?\n/)) console.log(`${indent}  | ${line}`);
+  const lines = issue.body.split(/\r?\n/);
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  for (const line of lines) console.log(`${indent}  | ${line}`);
 }
 
 function printOutline(issue: TreeIssue, repo: string, bodies: boolean, all: boolean, indent = "") {

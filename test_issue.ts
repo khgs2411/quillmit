@@ -17,7 +17,7 @@ const root = issue(428, "Root", {
   subIssues: page([
     issue(429, "Finished", { ...closed, blockedBy: page([issue(4, "Blocker", closed)]), subIssues: page([issue(431, "Hidden")]) }),
     issue(430, "Parent", { blockedBy: page([issue(429, "Finished", closed)]), subIssues: page([
-      issue(432, "First", { body: "Read [this](https://example.org).\n\nThen continue." }),
+      issue(432, "First", { body: "Read [this](https://example.org).\n\nThen continue.\r\n \t\r\n" }),
       issue(433, "Second", { repository: outside, blockedBy: page([
         issue(432, "First"), issue(429, "Finished", closed), issue(55, "External", { repository: outside }),
       ]), issueDependenciesSummary: { blockedBy: 2 } }),

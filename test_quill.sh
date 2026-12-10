@@ -1391,15 +1391,18 @@ preference = target / 'packages' / 'auto-mode-cleanup-disabled'
 env = dict(os.environ, HOME=str(home), CODEX_HOME=str(target / 'codex'), PATH=str(source / 'fake-bin') + ':' + os.environ['PATH'])
 base = [str(source / 'install'), '--bin-dir', str(target / 'bin'), '--install-root', str(target / 'packages')]
 prefix = 'Quillmit worktree cleanup is allowed:'
-rules = ['Bash(quill -c)', 'Bash(quill -a -c)',
-         'Bash(quill worktree create)', 'Bash(quill worktree create *)',
-         'Bash(quill worktree remove)', 'Bash(quill worktree remove *)',
-         'Bash(quill worktree sweep)', 'Bash(quill worktree sweep *)']
+old_worktree_rules = [
+    'Bash(quill worktree create)', 'Bash(quill worktree create *)',
+    'Bash(quill worktree remove)', 'Bash(quill worktree remove *)',
+    'Bash(quill worktree sweep)', 'Bash(quill worktree sweep *)',
+]
+rules = ['Bash(quill -c)', 'Bash(quill -a -c)'] + old_worktree_rules + [
+    'Bash(quill issue tree)', 'Bash(quill issue tree *)',
+]
 legacy_rules = ['Bash(quill worktree land)', 'Bash(quill worktree land *)']
-old_worktree_rules = rules[2:]
 pull_disclosure = ('The existing sweep permission also allows quill worktree sweep --pull,'
                    ' which fast-forwards the main checkout before retiring branches and runs repository hooks.')
-prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? '
+prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree create, remove and sweep, and quill issue tree to ~/.claude/settings.json? '
           + pull_disclosure + ' Remove and sweep may be given --discard-ignored, which deletes ignored files, .env included. [y/N]')
 entry = (prefix + " run quill worktree remove or sweep with --discard-ignored, which deletes the worktree's ignored files, .env included. Quill refuses to remove a worktree with pending changes or to delete an unmerged branch. " + pull_disclosure)
 def run(*args, reply=None, extra=None, on_prompt=None):
@@ -1493,7 +1496,8 @@ assert '--land-rule' in help_text and '--no-land-rule' in help_text
 assert 'allowing land --verify to run any\ncommand without a prompt' in help_text
 assert (
     '--auto-mode-cleanup adds the auto mode entry and permission rules for\n'
-    'quill -c, quill -a -c and quill worktree create, remove and sweep.\n'
+    'quill -c, quill -a -c, quill worktree create, remove and sweep, and\n'
+    'quill issue tree.\n'
     'The existing sweep permission also allows quill worktree sweep --pull,\n'
     'which fast-forwards the main checkout before retiring branches and runs\n'
     'repository hooks.\n'

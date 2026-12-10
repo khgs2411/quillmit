@@ -1,0 +1,145 @@
+/** Issue command contracts through real quill and a fake gh. No network. */
+import assert from "node:assert/strict";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const repository = { nameWithOwner: "example/project" };
+const outside = { nameWithOwner: "other/project" };
+const page = <T>(nodes: T[], totalCount = nodes.length) => ({ nodes, totalCount });
+const issue = (number: number, title: string, extra = {}) => ({
+  number, title, repository, state: "OPEN", stateReason: null, body: "",
+  blockedBy: page([]), subIssues: page([]), ...extra,
+});
+const closed = { state: "CLOSED", stateReason: "COMPLETED" };
+const notPlanned = { state: "CLOSED", stateReason: "NOT_PLANNED" };
+const root = issue(428, "Root", {
+  subIssues: page([
+    issue(429, "Finished", { ...closed, subIssues: page([issue(431, "Hidden")]) }),
+    issue(430, "Parent", { subIssues: page([
+      issue(432, "First", { body: "Read [this](https://example.org).\n\nThen continue." }),
+      issue(433, "Second", { repository: outside, blockedBy: page([
+        issue(432, "First"), issue(429, "Finished", closed), issue(55, "External", { repository: outside }),
+      ]) }),
+    ]) }),
+    issue(434, "Dropped", notPlanned),
+  ]),
+});
+const treeResponse = (node: unknown) => ({ data: { repository: { issue: node } } });
+
+type Reply = { response?: unknown; stderr?: string; status?: number };
+type Call = { args: string[]; cwd: string };
+class Fixture {
+  directory = realpathSync(mkdtempSync(join(tmpdir(), "quill-issue-")));
+  bin = join(this.directory, "bin");
+  log = join(this.directory, "calls");
+  env = { ...process.env, PATH: this.bin, ISSUE_FIXTURE: this.directory, GH_REPO: "example/project" };
+
+  constructor(replies: Reply[]) {
+    mkdirSync(this.bin);
+    for (const tool of ["bun", "cat", "dirname", "tr"]) symlinkSync(Bun.which(tool)!, join(this.bin, tool));
+    writeFileSync(this.log, "");
+    writeFileSync(join(this.directory, "replies"), JSON.stringify(replies));
+    if (replies.length) {
+      writeFileSync(join(this.bin, "gh"),
+        "#!/bin/sh\nexec bun --no-env-file --config=/dev/null " +
+        '"$ISSUE_TEST_SCRIPT" --fake-gh "$@"\n', { mode: 0o755 });
+    }
+  }
+
+  run(args: string[], expected: { stdout?: string; stderr?: string; status?: number } = {}) {
+    const result = Bun.spawnSync([join(import.meta.dir, "quill"), "issue", ...args], {
+      cwd: this.directory, env: { ...this.env, ISSUE_TEST_SCRIPT: import.meta.path },
+      stdout: "pipe", stderr: "pipe",
+    });
+    assert.equal(result.exitCode, expected.status ?? 0, result.stderr.toString());
+    assert.equal(result.stdout.toString(), expected.stdout ?? "");
+    assert.equal(result.stderr.toString(), expected.stderr ?? "");
+  }
+
+  calls(): Call[] {
+    return readFileSync(this.log, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
+  }
+}
+
+function fixture(replies: Reply[], verify: (f: Fixture) => void) {
+  const f = new Fixture(replies);
+  try { verify(f); }
+  finally { rmSync(f.directory, { recursive: true, force: true }); }
+}
+
+function fakeGh(args: string[]) {
+  const directory = process.env.ISSUE_FIXTURE!;
+  const log = join(directory, "calls");
+  const index = readFileSync(log, "utf8").split("\n").length - 1;
+  appendFileSync(log, JSON.stringify({ args, cwd: process.cwd() }) + "\n");
+  const reply: Reply = JSON.parse(readFileSync(join(directory, "replies"), "utf8"))[index];
+  assert(reply, `Unexpected gh call: ${args.join(" ")}`);
+  if (reply.response !== undefined) console.log(JSON.stringify(reply.response));
+  if (reply.stderr) process.stderr.write(reply.stderr);
+  process.exitCode = reply.status ?? 0;
+}
+
+const outline = "#428 [ ] Root\n  #429 [x] Finished\n  #430 [ ] Parent\n    #432 [ ] First\n    other/project#433 [ ] Second (blocked by #432, other/project#55)\n  #434 [-] Dropped\n";
+const cases: Record<string, () => void> = {
+  outline() {
+    fixture(Array.from({ length: 3 }, () => ({ response: treeResponse(root) })), f => {
+      f.run(["tree", "428"], { stdout: outline });
+      f.run(["tree", "428", "--all"], { stdout: outline.replace("Finished\n", "Finished\n    #431 [ ] Hidden\n") });
+      f.run(["tree", "428", "--bodies"], {
+        stdout: outline.replace("First\n", "First\n      | Read [this](https://example.org).\n      | \n      | Then continue.\n"),
+      });
+      const calls = f.calls();
+      assert.equal(calls.length, 3);
+      assert.deepEqual(calls[1], calls[0]);
+      assert.deepEqual(calls[2], calls[0]);
+      assert.equal(calls[0].cwd, f.directory);
+      const { args } = calls[0];
+      assert.deepEqual(args.slice(0, 2), ["api", "graphql"]);
+      for (const field of ["owner={owner}", "repo={repo}", "number=428"]) assert(args.includes(field));
+      const query = args.find(arg => arg.startsWith("query="))!;
+      assert.equal([...query.matchAll(/subIssues\(first: 100\)/g)].length, 2);
+      assert.match(query, /blockedBy\(first: 20\)/);
+    });
+  },
+  truncation() {
+    fixture([{ response: treeResponse(issue(428, "Root", {
+      blockedBy: page([issue(1, "Blocker")], 22),
+      subIssues: page([issue(2, "Child")], 101),
+    })) }], f => {
+      f.run(["tree", "428"], {
+        stdout: "#428 [ ] Root (blocked by #1)\n  … 21 more not shown\n  … 100 more not shown\n  #2 [ ] Child\n",
+      });
+      assert.equal(f.calls().length, 1);
+    });
+  },
+  failures() {
+    fixture([], f => f.run(["tree", "428"], { stderr: "quill issue needs the GitHub CLI (gh).\n", status: 1 }));
+    fixture([
+      { response: { ...treeResponse(null), errors: [{ type: "NOT_FOUND", path: ["repository", "issue"] }] }, stderr: "gh: Could not resolve issue\n", status: 1 },
+      { stderr: "gh: network error\n", status: 7 },
+    ], f => {
+      f.run(["tree", "428"], { stderr: "Issue #428 not found.\n", status: 1 });
+      f.run(["tree", "428"], { stderr: "gh: network error\nTree failed: gh exited 7 on #428.\n", status: 1 });
+    });
+  },
+  usage() {
+    fixture([], f => {
+      const usage = "Usage:\n  quill issue tree <number> [--bodies] [--all]\n  quill issue --help\n";
+      f.run(["--help"], { stdout: usage });
+      f.run(["tree", "428", "--repo", "here"], { stderr: usage, status: 1 });
+      f.run(["tree", "-428"], { stderr: usage, status: 1 });
+    });
+  },
+};
+
+const [mode, name, ...other] = process.argv.slice(2);
+if (mode === "--fake-gh") fakeGh([name, ...other]);
+else if (mode === "--list-cases" && !name) console.log(Object.keys(cases).join("\n"));
+else {
+  assert(!mode || (mode === "--case" && Object.hasOwn(cases, name) && !other.length), "Unknown test case");
+  for (const test of name ? [name] : Object.keys(cases)) {
+    cases[test]();
+    console.log(`PASS ${test}`);
+  }
+}

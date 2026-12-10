@@ -310,7 +310,8 @@ if [[ -z "$VERSION" || "$VERSION" == *[!0-9A-Za-z._-]* ]]; then
   exit 1
 fi
 
-for source_file in scripts/worktree/{main,policy,create,proof,remove,land,sweep} quill quill.config QUILLMIT.md VERSION scripts/setup-deps scripts/filter-diff.ts scripts/run-provider.ts scripts/parse-pr-draft.ts third-party/fzf.lock third-party/fzf.LICENSE; do
+helpers=(scripts/{filter-diff,run-provider,parse-pr-draft,issue}.ts)
+for source_file in scripts/worktree/{main,policy,create,proof,remove,land,sweep} quill quill.config QUILLMIT.md VERSION scripts/setup-deps "${helpers[@]}" third-party/fzf.lock third-party/fzf.LICENSE; do
   if [[ ! -f "$SCRIPT_DIR/$source_file" ]]; then
     print -u2 -- "Missing install source: $SCRIPT_DIR/$source_file"
     exit 1
@@ -350,13 +351,20 @@ mkdir -p "$BIN_DIR" "$INSTALL_ROOT/versions"
 mkdir "$STAGING_DIR"
 mkdir "$STAGING_DIR/scripts"
 cp -R "$SCRIPT_DIR/scripts/worktree" "$STAGING_DIR/scripts/worktree"
-cp "$SCRIPT_DIR/scripts/filter-diff.ts" "$SCRIPT_DIR/scripts/run-provider.ts" "$SCRIPT_DIR/scripts/parse-pr-draft.ts" "$STAGING_DIR/scripts/"
+cp "${helpers[@]/#/$SCRIPT_DIR/}" "$STAGING_DIR/scripts/"
 cp "$SCRIPT_DIR/quill" "$STAGING_DIR/quill"
 cp "$SCRIPT_DIR/quill.config" "$STAGING_DIR/quill.config"
 cp "$SCRIPT_DIR/QUILLMIT.md" "$STAGING_DIR/QUILLMIT.md"
 cp "$SCRIPT_DIR/VERSION" "$STAGING_DIR/VERSION"
 chmod 755 "$STAGING_DIR/quill"
 zsh "$SCRIPT_DIR/scripts/setup-deps" "$STAGING_DIR/.deps/fzf"
+
+same_helpers() {
+  local helper
+  for helper in "${helpers[@]}"; do
+    cmp -s "$STAGING_DIR/$helper" "$VERSION_DIR/$helper" || return 1
+  done
+}
 
 if [[ -L "$VERSION_DIR" ]]; then
   print -u2 -- "Refusing a symlink at the version directory: $VERSION_DIR"
@@ -370,9 +378,7 @@ if [[ -e "$VERSION_DIR" ]]; then
      ! cmp -s "$SCRIPT_DIR/QUILLMIT.md" "$VERSION_DIR/QUILLMIT.md" || \
      ! cmp -s "$SCRIPT_DIR/VERSION" "$VERSION_DIR/VERSION" || \
      ! diff -rq "$STAGING_DIR/scripts/worktree" "$VERSION_DIR/scripts/worktree" >/dev/null 2>&1 || \
-     ! cmp -s "$SCRIPT_DIR/scripts/filter-diff.ts" "$VERSION_DIR/scripts/filter-diff.ts" || \
-     ! cmp -s "$SCRIPT_DIR/scripts/run-provider.ts" "$VERSION_DIR/scripts/run-provider.ts" || \
-     ! cmp -s "$SCRIPT_DIR/scripts/parse-pr-draft.ts" "$VERSION_DIR/scripts/parse-pr-draft.ts" || \
+     ! same_helpers || \
      ! diff -rq "$STAGING_DIR/.deps/fzf" "$VERSION_DIR/.deps/fzf" >/dev/null 2>&1; then
     print -u2 -- "Quillmit $VERSION is already installed with different contents. Bump VERSION before installing changed release bytes."
     exit 1

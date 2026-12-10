@@ -1,8 +1,8 @@
 # Quillmit
 
 Quillmit writes commit messages and pull requests with a local AI CLI, and runs
-the repeating worktree and branch operations around them, so people and AI
-agents hand that work to one tool instead of doing it themselves.
+the repeating git and GitHub operations around them, so people and AI agents
+hand that work to one tool instead of doing it themselves.
 
 ## Language
 
@@ -17,13 +17,13 @@ An AI agent's user-wide instructions file, such as Claude Code's `CLAUDE.md` or 
 _Avoid_: global prompt, agent config
 
 **Auto mode cleanup allowance**:
-The Quillmit-owned settings in Claude Code that let auto mode run Quillmit's worktree commands without a block: permission rules for them, and a guidance entry for removals that also delete the branch, its remote branch and ignored files. Installing it needs the user's consent. A permission rule for Land takes its own consent and is not part of it.
+The Quillmit-owned settings in Claude Code that let auto mode run Quillmit's commits, worktree commands and issue tree reads without a block: permission rules for them, and a guidance entry for removals that also delete the branch, its remote branch and ignored files. Installing it needs the user's consent. A permission rule for Land takes its own consent and is not part of it.
 _Avoid_: cleanup permission, auto mode rule
 
 ### Worktree branches
 
 **Branch kind**:
-The category a branch's name starts with (feature, issue, change-request, release), saying what sort of work it holds.
+The category a branch's name starts with (feature, issue, change-request, release), saying what sort of work it holds. The `issue` kind names work on a reported problem; it is unrelated to a GitHub issue in an **Issue tree**.
 _Avoid_: type, category
 
 **Topic**:
@@ -49,3 +49,17 @@ _Avoid_: integrate, finish
 **Sweep**:
 To retire every branch that is already merged, after first fast-forwarding the main worktree when asked to pull.
 _Avoid_: prune, clean up
+
+### Issue trees
+
+**Issue tree**:
+A GitHub issue, its sub-issues and theirs, with the blocked-by links between them, read from one root issue.
+_Avoid_: hierarchy, epic
+
+**Ready issue**:
+An open issue in an **Issue tree** with nothing beneath it as read, whose own blockers and every ancestor's blockers are closed.
+_Avoid_: free, unblocked, available
+
+**Cascade**:
+Closing a parent issue because its last open sub-issue just closed, repeated up the **Issue tree** until a parent still has an open sub-issue.
+_Avoid_: auto-close, roll-up

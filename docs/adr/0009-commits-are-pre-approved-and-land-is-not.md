@@ -1,6 +1,6 @@
 # Commits are pre-approved, worktree land is not
 
-Status: supersedes [ADR 0008](0008-installer-writes-permission-rules-for-worktree-commands.md) in part: which rules the installer writes. Its consent, ownership and user-file-only rules stand. It is superseded in part by [ADR 0011](0011-installer-has-a-pipeline-per-provider.md): no rule for `land`.
+Status: supersedes [ADR 0008](0008-installer-writes-permission-rules-for-worktree-commands.md) in part: which rules the installer writes. Its consent, ownership and user-file-only rules stand. It is superseded in part by [ADR 0011](0011-installer-has-a-pipeline-per-provider.md): no rule for `land`. It is amended by [ADR 0012](0012-quill-reads-issue-trees-through-gh-and-knows-no-callers-vocabulary.md): the allowance adds rules for `quill issue tree`.
 
 `Bash(quill worktree land *)` approved `land --verify "<command>"`, which runs any shell command, in every permission mode and with no prompt. That is far more than the cleanup the user agreed to. Meanwhile an ordinary commit had no rule and could be blocked. With the same consent, install now writes `Bash(quill worktree create)`, `remove` and `sweep`, each bare and with ` *`, and the exact strings `Bash(quill -c)` and `Bash(quill -a -c)`. It writes no rule for `land`, and every run that can edit the settings removes the two `land` rules an earlier version wrote.
 

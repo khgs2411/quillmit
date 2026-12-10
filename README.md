@@ -37,6 +37,9 @@ The project is Quillmit. The executable is `quill`.
 | Remove a safe worktree and keep its branch | `quill worktree remove [branch-or-path]` |
 | Merge a reviewed worktree and retire its branch | `quill worktree land <branch> --verify './scripts/check'` |
 | Retire merged branches with a recorded base | `quill worktree sweep` |
+| Print an issue and two levels of sub-issues as an outline | `quill issue tree <number>` |
+| List the sub-issues free to start | `quill issue tree <number> --ready` |
+| Close an issue and the parents it finishes | `quill issue close <number> --cascade` |
 
 `quill -f` commits and pushes without an approval prompt. Review your changes
 before running it. PR creation and AI-named worktree creation show an approval
@@ -57,6 +60,7 @@ preview unless you pass `--no-preview`.
 - Keeps provider transcripts hidden unless `--verbose` is enabled.
 - Avoids noisy conventional commit prefixes like `feat(scope):` and `chore:`.
 - Proposes worktree branches with AI and checks Git state before removal.
+- Reads a GitHub issue tree in one call and closes finished parents, for agents that keep work as sub-issues.
 - Includes shell and TypeScript tests, real terminal checks, and optional live AI smoke tests.
 
 ## Requirements
@@ -78,8 +82,8 @@ user and repository `CLAUDE.md`, hooks, plugins, MCP servers, skills, and
 auto-memory. User, project, and local settings are excluded, tools are disabled,
 and sessions are not persisted. Your normal Claude Code sessions are unchanged.
 
-The `quill pr` workflow also requires an installed and authenticated GitHub CLI
-(`gh`).
+The `quill pr` workflow and `quill issue` also require an installed and
+authenticated GitHub CLI (`gh`); `quill issue` needs 2.94 or later.
 
 Quillmit manages its own pinned [fzf](https://github.com/junegunn/fzf) dependency
 for PR and worktree creation interfaces. The installer downloads the platform
@@ -221,15 +225,16 @@ Claude Code's auto mode can block quill commands, such as
 `quill worktree sweep --delete-remote` or a plain `quill -c`. The allowance has two
 parts, both written to `~/.claude/settings.json`:
 
-- **Permission rules.** Eight exact strings in `permissions.allow`:
+- **Permission rules.** Ten exact strings in `permissions.allow`:
   `Bash(quill -c)`, `Bash(quill -a -c)`, and a bare and a ` *` form for each of
-  `quill worktree create`, `remove` and `sweep`. Claude Code resolves a matching rule
+  `quill worktree create`, `remove` and `sweep`, and `quill issue tree`. Claude Code resolves a matching rule
   before the auto mode classifier runs, so these commands are approved without a
   prompt, in auto mode and in every other mode. The rules match the command as typed:
   a prefix, a wrapper or a full path to `quill` does not match, and a chain is
   approved only when every part is. The two commit rules match those exact commands,
   so nothing that pushes is approved. `quill worktree land` is not among them; it has
-  [its own consent](#land-rule). `list` has no rule. Quill's own safety
+  [its own consent](#land-rule). `list` has no rule. `quill issue tree` only
+  reads; `quill issue close` and `move` change GitHub and have no rule. Quill's own safety
   checks still apply to each command. The rules are not limited to one repository:
   `--repo` points the worktree commands at any repository on disk, and
   `--delete-remote` deletes a proven merged remote branch without asking. The sweep
@@ -247,7 +252,7 @@ alone, so install never writes project or local settings.
 Install asks first, and approves nothing without consent:
 
 ```text
-Add the auto mode entry and permission rules for quill -c, quill -a -c and quill worktree create, remove and sweep to ~/.claude/settings.json? The existing sweep permission also allows quill worktree sweep --pull, which fast-forwards the main checkout before retiring branches and runs repository hooks. Remove and sweep may be given --discard-ignored, which deletes ignored files, .env included. [y/N]
+Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree create, remove and sweep, and quill issue tree to ~/.claude/settings.json? The existing sweep permission also allows quill worktree sweep --pull, which fast-forwards the main checkout before retiring branches and runs repository hooks. Remove and sweep may be given --discard-ignored, which deletes ignored files, .env included. [y/N]
 ```
 
 - The prompt appears only when both stdin and stdout are terminals and no flag
@@ -1093,6 +1098,107 @@ Sweep blocked: Git could not read the worktree branch. Check the worktree.
 Sweep blocked: local removal checks failed after deleting <remote>/<branch>. Check the local branch and worktree, then retry.
 Sweep failed: gh pr list exited <status>.
 ```
+
+## Issue trees
+
+`quill issue` reads and edits a GitHub **issue tree**: an issue, its
+sub-issues and theirs, with the blocked-by links between them. It runs no AI
+and goes through `gh` only, so gh's login and repository choice apply: the
+repository of the current directory, or `GH_REPO`. It knows sub-issues,
+blockers and open or closed, never a caller's own words for them.
+
+```text
+quill issue tree <number> [--ready] [--bodies] [--all]
+quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]
+quill issue move <number> (--after <sibling> | --before <sibling>)
+quill issue --help
+```
+
+`quill issue -h` also shows help. Successful commands and help exit `0`.
+Invalid arguments print the issue usage to stderr and exit `1`.
+
+### Read a tree
+
+`quill issue tree <number>` prints the issue and two levels beneath it, from
+one `gh api graphql` request. Each line is `#<number> <mark> <title>`,
+indented two spaces per level, in GitHub's sub-issue order:
+
+```text
+#428 [ ] Make Tenet cheaper to run
+  #429 [x] Make the paths cheaper
+  #430 [ ] Review the per-call floor
+    #432 [ ] Review and trim what the per-call floor is made of
+    #433 [ ] Re-measure the per-call floor (blocked by #432)
+```
+
+- Marks: `[ ]` open, `[x]` closed as completed, `[-]` closed as not planned.
+- ` (blocked by <ref>, ...)` lists open blockers only.
+- An issue or blocker in another repository is written `<owner>/<repo>#<number>`.
+- A closed issue prints its own line but not its sub-issues. `--all` prints them.
+- `--bodies` prints each issue's body under its line, each body line prefixed
+  with the issue's indent and `  | `. An empty body prints nothing.
+- Sub-issues are read 100 per issue and blockers 20 per issue. A longer list
+  prints `… <n> more not shown` one indent deeper. A third level is read by
+  running `tree` on the issue above it.
+
+`--ready` prints only the **ready issues**: open, with nothing beneath them as
+read, and with every blocker on them and on each ancestor in the tree closed.
+GitHub doesn't carry a parent's blockers down, so quill checks each ancestor.
+They print grouped under their parent; `--bodies` works with it and `--all`
+has no effect:
+
+```text
+#430 Review the per-call floor
+  #432 Review and trim what the per-call floor is made of
+```
+
+With none ready, it prints `No ready issues under #<root>.` and exits `0`.
+
+### Close an issue
+
+`quill issue close <number>` closes the issue as `completed`, or as not
+planned with `--reason not-planned`. `--comment-file <path>` posts that file
+as a comment first, and `-` reads it from stdin; a failed comment leaves the
+issue open. With `--cascade`, quill then closes each parent left with no open
+sub-issue, as not planned when every sub-issue was closed as not planned and
+completed otherwise, and stops at the first parent that still has one open.
+A rerun after a failure finishes the job. If the comment posted but the close
+failed, a rerun with the same `--comment-file` posts the comment again; rerun
+without it.
+An issue in another repository is written `<owner>/<repo>#<n>` in these lines.
+
+```text
+closed #<n> (completed)
+closed #<n> (not planned)
+#<n> already closed
+closed #<parent> (<reason>): no open sub-issues
+kept #<parent> open: <k> open sub-issue(s)
+```
+
+### Reorder a sub-issue
+
+`quill issue move <number> --after <sibling>` (or `--before`) moves a
+sub-issue next to a sibling under their shared parent, by issue numbers, and
+prints `moved #<n> after #<m> under #<parent>` (or `before`).
+
+### Failures
+
+Each prints to stderr and exits `1`. A gh failure prints gh's own stderr
+first.
+
+```text
+quill issue needs the GitHub CLI (gh).
+Issue #<n> not found.
+Move blocked: #<m> is not a sibling of #<n>.
+Close blocked: comment on #<n> failed.
+Tree failed: gh exited <code> on #<n>.
+Close failed: gh exited <code> on #<n>.
+Move failed: gh exited <code> on #<n>.
+<Command> failed: invalid gh response on #<n>.
+Close failed: could not read all sub-issues on #<n>.
+```
+
+Every line printed before a failure stays true.
 
 ## Config
 

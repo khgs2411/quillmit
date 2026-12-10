@@ -81,9 +81,9 @@ function fakeGh(args: string[]) {
   process.exitCode = reply.status ?? 0;
 }
 
-const parent = { number: 430, id: "parent-id" };
-const grandparent = { number: 428, id: "grandparent-id" };
-const target = { number: 432, id: "child-id", state: "OPEN", parent };
+const parent = { number: 430, id: "parent-id", repository };
+const grandparent = { number: 428, id: "grandparent-id", repository };
+const target = { number: 432, id: "child-id", state: "OPEN", repository, parent };
 const parentRead = (state: string, ...children: { state: string; stateReason: string }[]) => ({
   response: { data: { node: { ...parent, state, parent: grandparent, subIssues: page(children) } } },
 });
@@ -209,6 +209,58 @@ const cases: Record<string, () => void> = {
         status: 1,
       });
       assert.equal(f.calls().length, 4);
+    });
+  },
+  crossRepoCascade() {
+    const foreignParent = { ...parent, repository: outside };
+    const foreignGrandparent = { ...grandparent, repository: outside };
+    const child = { ...target, parent: foreignParent };
+    const readParent = (state: string) => ({
+      response: { data: { node: { ...foreignParent, state, parent: foreignGrandparent, subIssues: page([closed]) } } },
+    });
+    const readGrandparent = {
+      response: { data: { node: { ...foreignGrandparent, state: "OPEN", parent: null, subIssues: page([closed, target]) } } },
+    };
+    fixture([
+      { response: treeResponse(child) }, closeReply, readParent("OPEN"), closeReply, readGrandparent,
+      { response: treeResponse({ ...child, ...closed }) }, readParent("CLOSED"), readGrandparent,
+      { response: treeResponse({ ...child, ...closed }) }, readParent("OPEN"),
+      { status: 4, stderr: "gh: permission denied\n" },
+      { response: treeResponse({ ...child, ...closed }) },
+      { status: 4, stderr: "gh: permission denied\n" },
+    ], f => {
+      const stop = "kept other/project#428 open: 1 open sub-issue(s)\n";
+      f.run(["close", "432", "--cascade"], {
+        stdout: `closed #432 (completed)\nclosed other/project#430 (completed): no open sub-issues\n${stop}`,
+      });
+      f.run(["close", "432", "--cascade"], {
+        stdout: `#432 already closed\nother/project#430 already closed\n${stop}`,
+      });
+      for (const expectedCalls of [11, 13]) {
+        f.run(["close", "432", "--cascade"], {
+          stdout: "#432 already closed\n",
+          stderr: "gh: permission denied\nClose failed: gh exited 4 on other/project#430.\n",
+          status: 1,
+        });
+        assert.equal(f.calls().length, expectedCalls);
+      }
+      const calls = f.calls();
+      assert(calls[3].args.includes("id=parent-id"));
+      assert(calls[4].args.includes("id=grandparent-id"));
+      for (const index of [0, 2]) {
+        const query = calls[index].args.find(arg => arg.startsWith("query="))!;
+        assert.equal([...query.matchAll(/repository\s*\{\s*nameWithOwner\s*\}/g)].length, 2);
+      }
+    });
+  },
+  cascadeParentNotFound() {
+    fixture([
+      { response: treeResponse(target) }, closeReply, { response: { data: { node: {} } } },
+    ], f => {
+      f.run(["close", "432", "--cascade"], {
+        stdout: "closed #432 (completed)\n", stderr: "Issue #430 not found.\n", status: 1,
+      });
+      assert.equal(f.calls().length, 3);
     });
   },
   commentFirst() {

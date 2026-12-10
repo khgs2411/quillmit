@@ -13,7 +13,8 @@ type GraphResponse<T> = { data?: T; errors?: GraphError[] | string };
 type GhResult = { status: number; stdout: string; stderr: string };
 type IssueId = { id: string; number: number };
 type ParentedIssue = { id: string; parent: IssueId | null };
-type CloseTarget = ParentedIssue & { number: number; state: IssueState["state"] };
+type CloseIssueRef = IssueId & IssueRef;
+type CloseTarget = CloseIssueRef & { state: IssueState["state"]; parent: CloseIssueRef | null };
 type CascadeParent = CloseTarget & { subIssues: Connection<IssueState> };
 const closeReasons = {
   completed: { api: "COMPLETED", label: "completed" },
@@ -43,10 +44,14 @@ const treeQuery = `
   }
 `;
 const repositoryFields = ["-F", "owner={owner}", "-F", "repo={repo}"];
+const closeIssueFields = `
+  id number state repository { nameWithOwner }
+  parent { id number repository { nameWithOwner } }
+`;
 const closeTargetQuery = `
   query($owner: String!, $repo: String!, $number: Int!) {
     repository(owner: $owner, name: $repo) {
-      issue(number: $number) { id number state parent { id number } }
+      issue(number: $number) { ${closeIssueFields} }
     }
   }
 `;
@@ -54,7 +59,7 @@ const cascadeParentQuery = `
   query($id: ID!) {
     node(id: $id) {
       ... on Issue {
-        id number state parent { id number }
+        ${closeIssueFields}
         subIssues(first: 100) { totalCount nodes { state stateReason } }
       }
     }
@@ -82,9 +87,9 @@ function runGh(args: string[], stdin: "ignore" | "inherit" = "ignore"): GhResult
   return { status: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }
 
-function ghFailure(command: string, number: number, result: GhResult): never {
+function ghFailure(command: string, ref: string, result: GhResult): never {
   printGhStderr(result);
-  throw new IssueError(`${command} failed: gh exited ${result.status} on #${number}.`);
+  throw new IssueError(`${command} failed: gh exited ${result.status} on ${ref}.`);
 }
 
 function printGhStderr(result: GhResult) {
@@ -92,12 +97,13 @@ function printGhStderr(result: GhResult) {
 }
 
 function graphql<T>(
-  command: string, number: number, query: string, fields: string[], issues: Record<string, number> = {},
+  command: string, reference: number | string, query: string, fields: string[], issues: Record<string, number> = {},
 ): T {
+  const ref = typeof reference === "number" ? `#${reference}` : reference;
   const result = runGh(["api", "graphql", "-f", `query=${query}`, ...fields]);
   let response: GraphResponse<T> | undefined;
   try { response = JSON.parse(result.stdout); }
-  catch { if (!result.status) throw new IssueError(`${command} failed: invalid gh response on #${number}.`); }
+  catch { if (!result.status) throw new IssueError(`${command} failed: invalid gh response on ${ref}.`); }
   const errors = response?.errors;
   if (Array.isArray(errors) && errors.length && errors.every(({ type, path }) =>
     type === "NOT_FOUND" && path?.length === 2 && path[0] === "repository" && Object.hasOwn(issues, path[1]),
@@ -105,13 +111,13 @@ function graphql<T>(
     const field = Object.keys(issues).find(key => errors.some(error => error.path![1] === key))!;
     throw new IssueError(`Issue #${issues[field]} not found.`);
   }
-  if (result.status || errors?.length) ghFailure(command, number, result);
-  if (!response?.data) throw new IssueError(`${command} failed: invalid gh response on #${number}.`);
+  if (result.status || errors?.length) ghFailure(command, ref, result);
+  if (!response?.data) throw new IssueError(`${command} failed: invalid gh response on ${ref}.`);
   return response.data;
 }
 
-function requireIssue<T>(issue: T | null, number: number): T {
-  if (issue === null) throw new IssueError(`Issue #${number} not found.`);
+function requireIssue<T>(issue: T | null, number: number, ref = `#${number}`): T {
+  if (issue === null) throw new IssueError(`Issue ${ref} not found.`);
   return issue;
 }
 
@@ -185,32 +191,35 @@ function tree(number: number, flags: string[]) {
   else printOutline(root, repo, bodies, flags.includes("--all"));
 }
 
-function closeIssue(issue: IssueId, reason: CloseReason, suffix = "") {
+function closeIssue(id: string, ref: string, reason: CloseReason, suffix = "") {
   const { api, label } = closeReasons[reason];
-  graphql("Close", issue.number, closeMutation, ["-f", `id=${issue.id}`, "-f", `reason=${api}`]);
-  console.log(`closed #${issue.number} (${label})${suffix}`);
+  graphql("Close", ref, closeMutation, ["-f", `id=${id}`, "-f", `reason=${api}`]);
+  console.log(`closed ${ref} (${label})${suffix}`);
 }
 
-function cascadeClose(parent: IssueId | null) {
+function cascadeClose(parent: CloseIssueRef | null, repo: string) {
   while (parent) {
-    const { node } = graphql<{ node: CascadeParent | null }>(
-      "Close", parent.number, cascadeParentQuery, ["-f", `id=${parent.id}`],
+    const parentRef = issueReference(parent, repo);
+    const { node } = graphql<{ node: CascadeParent | { subIssues?: never } | null }>(
+      "Close", parentRef, cascadeParentQuery, ["-f", `id=${parent.id}`],
     );
-    const issue = requireIssue(node, parent.number);
+    // A non-Issue node omits all fields of the Issue fragment.
+    const issue = requireIssue(node?.subIssues ? node : null, parent.number, parentRef);
+    const ref = issueReference(issue, repo);
     const { nodes, totalCount } = issue.subIssues;
     // Closing a parent requires knowing the state of every sub-issue.
     if (nodes.length !== totalCount) {
-      throw new IssueError(`Close failed: could not read all sub-issues on #${issue.number}.`);
+      throw new IssueError(`Close failed: could not read all sub-issues on ${ref}.`);
     }
     const open = nodes.filter(child => child.state === "OPEN").length;
-    if (issue.state === "CLOSED") console.log(`#${issue.number} already closed`);
+    if (issue.state === "CLOSED") console.log(`${ref} already closed`);
     if (open) {
-      if (issue.state === "OPEN") console.log(`kept #${issue.number} open: ${open} open sub-issue(s)`);
+      if (issue.state === "OPEN") console.log(`kept ${ref} open: ${open} open sub-issue(s)`);
       return;
     }
     if (issue.state === "OPEN") {
       const reason = nodes.every(child => child.stateReason === "NOT_PLANNED") ? "not-planned" : "completed";
-      closeIssue(issue, reason, ": no open sub-issues");
+      closeIssue(issue.id, ref, reason, ": no open sub-issues");
     }
     parent = issue.parent;
   }
@@ -241,18 +250,20 @@ function close(number: number, flags: string[]) {
   }
   checkGh();
   const issue = readIssue<CloseTarget>("Close", number, closeTargetQuery);
-  if (issue.state === "CLOSED") console.log(`#${number} already closed`);
+  const repo = issue.repository.nameWithOwner;
+  const ref = issueReference(issue, repo);
+  if (issue.state === "CLOSED") console.log(`${ref} already closed`);
   else {
     if (commentFile) {
       const result = runGh(["issue", "comment", String(number), `--body-file=${commentFile}`], "inherit");
       if (result.status) {
         printGhStderr(result);
-        throw new IssueError(`Close blocked: comment on #${number} failed.`);
+        throw new IssueError(`Close blocked: comment on ${ref} failed.`);
       }
     }
-    closeIssue(issue, reason);
+    closeIssue(issue.id, ref, reason);
   }
-  if (cascade) cascadeClose(issue.parent);
+  if (cascade) cascadeClose(issue.parent, repo);
 }
 
 function move(number: number, flags: string[]) {

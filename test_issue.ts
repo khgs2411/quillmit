@@ -1,0 +1,328 @@
+/** Issue command contracts through real quill and a fake gh. No network. */
+import assert from "node:assert/strict";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const repository = { nameWithOwner: "example/project" };
+const outside = { nameWithOwner: "other/project" };
+const page = <T>(nodes: T[], totalCount = nodes.length) => ({ nodes, totalCount });
+const issue = (number: number, title: string, extra = {}) => ({
+  number, title, repository, state: "OPEN", stateReason: null, body: "",
+  blockedBy: page([]), issueDependenciesSummary: { blockedBy: 0 }, subIssues: page([]), ...extra,
+});
+const closed = { state: "CLOSED", stateReason: "COMPLETED" };
+const notPlanned = { state: "CLOSED", stateReason: "NOT_PLANNED" };
+const root = issue(428, "Root", {
+  subIssues: page([
+    issue(429, "Finished", { ...closed, blockedBy: page([issue(4, "Blocker", closed)]), subIssues: page([issue(431, "Hidden")]) }),
+    issue(430, "Parent", { blockedBy: page([issue(429, "Finished", closed)]), subIssues: page([
+      issue(432, "First", { body: "Read [this](https://example.org).\n\nThen continue.\r\n \t\r\n" }),
+      issue(433, "Second", { repository: outside, blockedBy: page([
+        issue(432, "First"), issue(429, "Finished", closed), issue(55, "External", { repository: outside }),
+      ]), issueDependenciesSummary: { blockedBy: 2 } }),
+    ]) }),
+    issue(434, "Dropped", notPlanned),
+  ]),
+});
+const treeResponse = (node: unknown) => ({ data: { repository: { issue: node } } });
+
+type Reply = { response?: unknown; stderr?: string; status?: number };
+type Call = { args: string[]; cwd: string; input?: string };
+class Fixture {
+  directory = realpathSync(mkdtempSync(join(tmpdir(), "quill-issue-")));
+  bin = join(this.directory, "bin");
+  log = join(this.directory, "calls");
+  env = { ...process.env, PATH: this.bin, ISSUE_FIXTURE: this.directory, GH_REPO: "example/project" };
+
+  constructor(replies: Reply[]) {
+    mkdirSync(this.bin);
+    for (const tool of ["bun", "cat", "dirname", "tr"]) symlinkSync(Bun.which(tool)!, join(this.bin, tool));
+    writeFileSync(this.log, "");
+    writeFileSync(join(this.directory, "replies"), JSON.stringify(replies));
+    if (replies.length) {
+      writeFileSync(join(this.bin, "gh"),
+        "#!/bin/sh\nexec bun --no-env-file --config=/dev/null " +
+        '"$ISSUE_TEST_SCRIPT" --fake-gh "$@"\n', { mode: 0o755 });
+    }
+  }
+
+  run(args: string[], expected: { stdout?: string; stderr?: string; status?: number } = {}, input?: string) {
+    const result = Bun.spawnSync([join(import.meta.dir, "quill"), "issue", ...args], {
+      cwd: this.directory, env: { ...this.env, ISSUE_TEST_SCRIPT: import.meta.path },
+      stdout: "pipe", stderr: "pipe", stdin: input === undefined ? "ignore" : Buffer.from(input),
+    });
+    assert.equal(result.exitCode, expected.status ?? 0, result.stderr.toString());
+    assert.equal(result.stdout.toString(), expected.stdout ?? "");
+    assert.equal(result.stderr.toString(), expected.stderr ?? "");
+  }
+
+  calls(): Call[] {
+    return readFileSync(this.log, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
+  }
+}
+
+function fixture(replies: Reply[], verify: (f: Fixture) => void) {
+  const f = new Fixture(replies);
+  try { verify(f); }
+  finally { rmSync(f.directory, { recursive: true, force: true }); }
+}
+
+function fakeGh(args: string[]) {
+  const directory = process.env.ISSUE_FIXTURE!;
+  const log = join(directory, "calls");
+  const index = readFileSync(log, "utf8").split("\n").length - 1;
+  const input = args.includes("--body-file=-") ? readFileSync(0, "utf8") : undefined;
+  appendFileSync(log, JSON.stringify({ args, cwd: process.cwd(), input }) + "\n");
+  const reply: Reply = JSON.parse(readFileSync(join(directory, "replies"), "utf8"))[index];
+  assert(reply, `Unexpected gh call: ${args.join(" ")}`);
+  if (reply.response !== undefined) console.log(JSON.stringify(reply.response));
+  if (reply.stderr) process.stderr.write(reply.stderr);
+  process.exitCode = reply.status ?? 0;
+}
+
+const parent = { number: 430, id: "parent-id", repository };
+const grandparent = { number: 428, id: "grandparent-id", repository };
+const target = { number: 432, id: "child-id", state: "OPEN", repository, parent };
+const parentRead = (state: string, ...children: { state: string; stateReason: string }[]) => ({
+  response: { data: { node: { ...parent, state, parent: grandparent, subIssues: page(children) } } },
+});
+const grandparentRead = {
+  response: { data: { node: { ...grandparent, state: "OPEN", parent: null, subIssues: page([closed, target]) } } },
+};
+const closeReply = { response: { data: { closeIssue: { issue: { state: "CLOSED" } } } } };
+
+const outline = "#428 [ ] Root\n  #429 [x] Finished\n  #430 [ ] Parent\n    #432 [ ] First\n    other/project#433 [ ] Second (blocked by #432, other/project#55)\n  #434 [-] Dropped\n";
+const cases: Record<string, () => void> = {
+  outline() {
+    fixture(Array.from({ length: 3 }, () => ({ response: treeResponse(root) })), f => {
+      f.run(["tree", "428"], { stdout: outline });
+      f.run(["tree", "428", "--all"], { stdout: outline.replace("Finished\n", "Finished\n    #431 [ ] Hidden\n") });
+      f.run(["tree", "428", "--bodies"], {
+        stdout: outline.replace("First\n", "First\n      | Read [this](https://example.org).\n      | \n      | Then continue.\n"),
+      });
+      const calls = f.calls();
+      assert.equal(calls.length, 3);
+      assert.deepEqual(calls[1], calls[0]);
+      assert.deepEqual(calls[2], calls[0]);
+      assert.equal(calls[0].cwd, f.directory);
+      const { args } = calls[0];
+      assert.deepEqual(args.slice(0, 2), ["api", "graphql"]);
+      for (const field of ["owner={owner}", "repo={repo}", "number=428"]) assert(args.includes(field));
+      const query = args.find(arg => arg.startsWith("query="))!;
+      assert.equal([...query.matchAll(/subIssues\(first: 100\)/g)].length, 2);
+      assert.match(query, /blockedBy\(first: 20\)/);
+    });
+  },
+  truncation() {
+    fixture([{ response: treeResponse(issue(428, "Root", {
+      blockedBy: page([issue(1, "Blocker")], 22),
+      subIssues: page([issue(2, "Child")], 101),
+    })) }], f => {
+      f.run(["tree", "428"], {
+        stdout: "#428 [ ] Root (blocked by #1)\n  … 21 more not shown\n  … 100 more not shown\n  #2 [ ] Child\n",
+      });
+      assert.equal(f.calls().length, 1);
+    });
+  },
+  failures() {
+    fixture([], f => f.run(["tree", "428"], { stderr: "quill issue needs the GitHub CLI (gh).\n", status: 1 }));
+    fixture([
+      { response: { ...treeResponse(null), errors: [{ type: "NOT_FOUND", path: ["repository", "issue"] }] }, stderr: "gh: Could not resolve issue\n", status: 1 },
+      { stderr: "gh: network error\n", status: 7 },
+      { response: { errors: "rate limit exceeded" }, stderr: "gh: rate limit exceeded\n", status: 1 },
+    ], f => {
+      f.run(["tree", "428"], { stderr: "Issue #428 not found.\n", status: 1 });
+      f.run(["tree", "428"], { stderr: "gh: network error\nTree failed: gh exited 7 on #428.\n", status: 1 });
+      f.run(["tree", "428"], { stderr: "gh: rate limit exceeded\nTree failed: gh exited 1 on #428.\n", status: 1 });
+    });
+  },
+  usage() {
+    fixture([], f => {
+      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue --help\n";
+      f.run(["--help"], { stdout: usage });
+      f.run(["tree", "428", "--repo", "here"], { stderr: usage, status: 1 });
+      f.run(["tree", "-428"], { stderr: usage, status: 1 });
+      f.run(["close", "432", "--reason", "duplicate"], { stderr: usage, status: 1 });
+      f.run(["close", "432", "--comment-file"], { stderr: usage, status: 1 });
+      f.run(["move", "432"], { stderr: usage, status: 1 });
+      f.run(["move", "432", "--before", "433", "--after", "434"], { stderr: usage, status: 1 });
+    });
+  },
+  ready() {
+    const [finished, parent] = root.subIssues.nodes;
+    const reopened = { ...root, subIssues: page([
+      { ...finished, state: "OPEN", blockedBy: page([issue(4, "Blocker")]), issueDependenciesSummary: { blockedBy: 1 } },
+      { ...parent, blockedBy: page([issue(429, "Finished")]), issueDependenciesSummary: { blockedBy: 1 } },
+    ]) };
+    fixture([
+      { response: treeResponse(root) },
+      { response: treeResponse(root) },
+      { response: treeResponse(reopened) },
+      { response: treeResponse(issue(428, "Root", { subIssues: page([issue(430, "Leaf")]) })) },
+      { response: treeResponse({ ...root, issueDependenciesSummary: { blockedBy: 1 } }) },
+    ], f => {
+      f.run(["tree", "428", "--ready"], { stdout: "#430 Parent\n  #432 First\n" });
+      f.run(["tree", "428", "--ready", "--all", "--bodies"], {
+        stdout: "#430 Parent\n  #432 First\n    | Read [this](https://example.org).\n    | \n    | Then continue.\n",
+      });
+      f.run(["tree", "428", "--ready"], { stdout: "No ready issues under #428.\n" });
+      f.run(["tree", "428", "--ready"], { stdout: "#428 Root\n  #430 Leaf\n" });
+      f.run(["tree", "428", "--ready"], { stdout: "No ready issues under #428.\n" });
+      assert.equal(f.calls().length, 5);
+      const calls = f.calls();
+      for (const call of calls) assert.deepEqual(call, calls[0]);
+    });
+  },
+  cascade() {
+    for (const { children, reason, stateReason } of [
+      { children: [notPlanned, closed], reason: "completed", stateReason: "COMPLETED" },
+      { children: [notPlanned, notPlanned], reason: "not planned", stateReason: "NOT_PLANNED" },
+    ]) {
+      fixture([
+        { response: treeResponse(target) }, closeReply, parentRead("OPEN", ...children), closeReply, grandparentRead,
+        { response: treeResponse({ ...target, ...notPlanned }) }, parentRead("CLOSED", ...children), grandparentRead,
+      ], f => {
+        const stop = "kept #428 open: 1 open sub-issue(s)\n";
+        f.run(["close", "432", "--reason", "not-planned", "--cascade"], {
+          stdout: `closed #432 (not planned)\nclosed #430 (${reason}): no open sub-issues\n${stop}`,
+        });
+        f.run(["close", "432", "--cascade"], { stdout: `#432 already closed\n#430 already closed\n${stop}` });
+        const calls = f.calls();
+        assert.equal(calls.length, 8);
+        assert(calls[1].args.includes("id=child-id"));
+        assert(calls[1].args.includes("reason=NOT_PLANNED"));
+        assert(calls[3].args.includes("id=parent-id"));
+        assert(calls[3].args.includes(`reason=${stateReason}`));
+        assert.deepEqual(calls[4], calls[7]);
+      });
+    }
+  },
+  closeFailure() {
+    fixture([
+      { response: treeResponse(target) }, closeReply, parentRead("OPEN", closed),
+      { status: 4, stderr: "gh: permission denied\n" },
+    ], f => {
+      f.run(["close", "432", "--cascade"], {
+        stdout: "closed #432 (completed)\n",
+        stderr: "gh: permission denied\nClose failed: gh exited 4 on #430.\n",
+        status: 1,
+      });
+      assert.equal(f.calls().length, 4);
+    });
+  },
+  crossRepoCascade() {
+    const foreignParent = { ...parent, repository: outside };
+    const foreignGrandparent = { ...grandparent, repository: outside };
+    const child = { ...target, parent: foreignParent };
+    const readParent = (state: string) => ({
+      response: { data: { node: { ...foreignParent, state, parent: foreignGrandparent, subIssues: page([closed]) } } },
+    });
+    const readGrandparent = {
+      response: { data: { node: { ...foreignGrandparent, state: "OPEN", parent: null, subIssues: page([closed, target]) } } },
+    };
+    fixture([
+      { response: treeResponse(child) }, closeReply, readParent("OPEN"), closeReply, readGrandparent,
+      { response: treeResponse({ ...child, ...closed }) }, readParent("CLOSED"), readGrandparent,
+      { response: treeResponse({ ...child, ...closed }) }, readParent("OPEN"),
+      { status: 4, stderr: "gh: permission denied\n" },
+      { response: treeResponse({ ...child, ...closed }) },
+      { status: 4, stderr: "gh: permission denied\n" },
+    ], f => {
+      const stop = "kept other/project#428 open: 1 open sub-issue(s)\n";
+      f.run(["close", "432", "--cascade"], {
+        stdout: `closed #432 (completed)\nclosed other/project#430 (completed): no open sub-issues\n${stop}`,
+      });
+      f.run(["close", "432", "--cascade"], {
+        stdout: `#432 already closed\nother/project#430 already closed\n${stop}`,
+      });
+      for (const expectedCalls of [11, 13]) {
+        f.run(["close", "432", "--cascade"], {
+          stdout: "#432 already closed\n",
+          stderr: "gh: permission denied\nClose failed: gh exited 4 on other/project#430.\n",
+          status: 1,
+        });
+        assert.equal(f.calls().length, expectedCalls);
+      }
+      const calls = f.calls();
+      assert(calls[3].args.includes("id=parent-id"));
+      assert(calls[4].args.includes("id=grandparent-id"));
+      for (const index of [0, 2]) {
+        const query = calls[index].args.find(arg => arg.startsWith("query="))!;
+        assert.equal([...query.matchAll(/repository\s*\{\s*nameWithOwner\s*\}/g)].length, 2);
+      }
+    });
+  },
+  cascadeParentNotFound() {
+    fixture([
+      { response: treeResponse(target) }, closeReply, { response: { data: { node: {} } } },
+    ], f => {
+      f.run(["close", "432", "--cascade"], {
+        stdout: "closed #432 (completed)\n", stderr: "Issue #430 not found.\n", status: 1,
+      });
+      assert.equal(f.calls().length, 3);
+    });
+  },
+  commentFirst() {
+    fixture([
+      { response: treeResponse(target) }, { status: 1, stderr: "gh: comment rejected\n" },
+      { response: treeResponse(target) }, {}, closeReply,
+    ], f => {
+      f.run(["close", "432", "--comment-file", "file with spaces"], {
+        stderr: "gh: comment rejected\nClose blocked: comment on #432 failed.\n",
+        status: 1,
+      });
+      assert.equal(f.calls().length, 2);
+      f.run(["close", "432", "--comment-file", "-"], { stdout: "closed #432 (completed)\n" }, "Ship it.\n");
+      const calls = f.calls();
+      assert.deepEqual(calls[1].args, ["issue", "comment", "432", "--body-file=file with spaces"]);
+      assert.deepEqual(calls[3].args, ["issue", "comment", "432", "--body-file=-"]);
+      assert.equal(calls[3].input, "Ship it.\n");
+      assert(calls[4].args.some(arg => arg.includes("closeIssue")));
+    });
+  },
+  move() {
+    const sibling = { id: "sibling-id", parent };
+    const lookup = (child: unknown, relative: unknown) => ({ response: { data: { repository: { child, sibling: relative } } } });
+    const mutation = { response: { data: { reprioritizeSubIssue: { issue: { id: parent.id } } } } };
+    fixture([
+      lookup(target, sibling), mutation, lookup(target, sibling), mutation,
+      lookup(target, { ...sibling, parent: { ...parent, id: "different-parent" } }),
+      lookup({ ...target, parent: null }, { ...sibling, parent: null }),
+      lookup(target, null),
+    ], f => {
+      f.run(["move", "432", "--after", "433"], { stdout: "moved #432 after #433 under #430\n" });
+      f.run(["move", "432", "--before", "433"], { stdout: "moved #432 before #433 under #430\n" });
+      assert.equal(f.calls().length, 4);
+      for (const direction of ["--after", "--before"]) {
+        f.run(["move", "432", direction, "433"], { stderr: "Move blocked: #433 is not a sibling of #432.\n", status: 1 });
+      }
+      f.run(["move", "432", "--after", "433"], { stderr: "Issue #433 not found.\n", status: 1 });
+      const calls = f.calls();
+      assert.equal(calls.length, 7);
+      for (const index of [0, 2, 4, 5, 6]) {
+        assert.deepEqual(calls[index], calls[0]);
+        assert(calls[index].args.includes("number=432"));
+        assert(calls[index].args.includes("sibling=433"));
+      }
+      for (const [index, direction] of [[1, "afterId"], [3, "beforeId"]] as const) {
+        const args = calls[index].args;
+        const query = args.find(arg => arg.startsWith("query="))!;
+        assert.match(query, /reprioritizeSubIssue/);
+        assert(query.includes(`${direction}: $sibling`));
+        for (const field of ["parent=parent-id", "child=child-id", "sibling=sibling-id"]) assert(args.includes(field));
+      }
+    });
+  },
+};
+
+const [mode, name, ...other] = process.argv.slice(2);
+if (mode === "--fake-gh") fakeGh([name, ...other]);
+else if (mode === "--list-cases" && !name) console.log(Object.keys(cases).join("\n"));
+else {
+  assert(!mode || (mode === "--case" && Object.hasOwn(cases, name) && !other.length), "Unknown test case");
+  for (const test of name ? [name] : Object.keys(cases)) {
+    cases[test]();
+    console.log(`PASS ${test}`);
+  }
+}

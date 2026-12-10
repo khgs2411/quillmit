@@ -15,6 +15,7 @@ const worktreeSuite = "test_worktree.ts";
 const suiteCommands: [string, string[]][] = [
   ["test_quill.sh", ["zsh", "test_quill.sh"]],
   ["test_large_context.ts", ["bun", "--no-env-file", "--config=/dev/null", "test_large_context.ts"]],
+  ["test_issue.ts", ["bun", "--no-env-file", "--config=/dev/null", "test_issue.ts"]],
   ["test_release.sh", ["zsh", "test_release.sh"]],
   ["test_tui.ts", ["bun", "--no-env-file", "--config=/dev/null", "test_tui.ts"]],
   [worktreeSuite, ["bun", "--no-env-file", "--config=/dev/null", worktreeSuite]],

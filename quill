@@ -14,11 +14,13 @@ Usage:
   quill [--prepare|--commit|--copy|--quit|--add|--push|--full|--verbose] [repo]
   quill pr [--remote name] [--base branch] [--no-preview] [--no-assignment] [--closes n[,n...]] [--prompt text] [--prepare] [provider options] [repo]
   quill pr --create-from file [--no-assignment] [repo]
+  quill issue --help
   quill [--model name|default] [--reasoning effort] [--fast true|false] [provider options] [--config file]
   quill --which [provider options] [--config file]
   quill --help | --version
 
 See quill worktree --help for linked worktree commands.
+See quill issue --help for GitHub issue commands.
 
 Commit message examples:
   quill                         Generate, prepare, and choose an action.
@@ -161,6 +163,29 @@ Use --repo to select a repository. List, remove, land and sweep need no AI,
 fzf or terminal. See the README's Worktrees section for output and exit codes.
 TEXT
 }
+
+issue_usage() {
+  cat <<'TEXT'
+Usage:
+  quill issue tree <number> [--ready] [--bodies] [--all]
+  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]
+  quill issue move <number> (--after <sibling> | --before <sibling>)
+  quill issue --help
+TEXT
+}
+
+if [[ "${1:-}" == issue ]]; then
+  shift
+  if [[ $# -eq 1 && ( "$1" == --help || "$1" == -h ) ]]; then
+    issue_usage
+    exit 0
+  fi
+  bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/issue.ts" "$@" || {
+    [[ $? -ne 2 ]] || issue_usage >&2
+    exit 1
+  }
+  exit 0
+fi
 
 WORKFLOW="commit"
 MODE="interactive"

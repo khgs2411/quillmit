@@ -1,6 +1,6 @@
 # Spec: Issue tree commands — V1
 
-Status: proposed
+Status: approved 2026-12-10
 
 ## Objective
 
@@ -162,6 +162,16 @@ quill issue move <number> (--after <sibling> | --before <sibling>)
 - **I3.2** When the two issues have different parents, or none, it changes
   nothing and exits 1 with `Move blocked: #<m> is not a sibling of #<n>.`
 
+### I4a Auto mode allowance
+
+The installer's auto mode cleanup allowance gains `Bash(quill issue tree)` and
+`Bash(quill issue tree *)`, under the consent it already asks for; its prompt
+and the README name `quill issue tree` beside the worktree commands. `tree`
+only reads, and agents call it most. `close` and `move` change GitHub, so they
+get no rule and go to Claude Code's classifier each time, as `land` does
+([ADR 0009](../../adr/0009-commits-are-pre-approved-and-land-is-not.md)).
+Opting out removes the two rules with the others.
+
 ### I4 Shared failures and exit codes
 
 | Case | Output (stderr) | Exit |
@@ -189,6 +199,7 @@ As [CONSTRAINTS.md](../../../CONSTRAINTS.md): `./scripts/check` and
 | --- | --- |
 | `quill` | Dispatch `issue`, its usage text and `quill issue --help` |
 | `scripts/issue.ts` | New: the three commands |
+| `install` | I4a: the two `tree` rules, the prompt text |
 | `test_issue.ts` | New: contract tests, run by `./scripts/check` |
 | `README.md`, `QUILLMIT.md` | Every flag, output line and exit code above |
 | `GLOSSARY.md` | Done with this spec: the wider opening line, *Issue tree*, *Ready issue*, *Cascade*, and the `issue` branch kind told apart from a GitHub issue |
@@ -225,6 +236,9 @@ responses. No network.
   non-siblings produce no mutation and the I3.2 line.
 - **T7 Failures.** gh missing, issue not found and gh exiting non-zero each
   print their I4 line and exit 1.
+- **T8 Allowance.** The installer's existing allowance tests see the two
+  `tree` rules added with consent and removed on opt-out, and no rule for
+  `close` or `move`.
 
 One live check by hand before release: `quill issue tree 428` and
 `quill issue tree 428 --ready` in the tenet repository match T1 and T2.
@@ -233,9 +247,7 @@ One live check by hand before release: `quill issue tree 428` and
 
 - **Always:** README, `QUILLMIT.md` and usage text change with every flag;
   `./scripts/check` passes.
-- **Ask first:** pre-approving `quill issue tree` in the installer's
-  permission rules ([ADR 0008](../../adr/0008-installer-writes-permission-rules-for-worktree-commands.md));
-  any live write against a real repository.
+- **Ask first:** any live write against a real repository.
 - **Never:** roadmap, step or label vocabulary in quill; a call to the GitHub
   API other than through gh; a change to an existing command's output.
 
@@ -249,6 +261,8 @@ One live check by hand before release: `quill issue tree 428` and
    one; T6 proves a move by issue numbers.
 5. Every flag, output line and exit code appears in the README and
    `QUILLMIT.md`.
+6. With consent, install writes the two `tree` rules and none for `close` or
+   `move` (T8).
 
 ## Out of Scope (Deferred)
 

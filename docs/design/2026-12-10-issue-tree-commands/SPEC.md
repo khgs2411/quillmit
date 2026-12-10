@@ -56,7 +56,7 @@ below is part of it, because callers parse them.
 ```
 # scripts/issue.ts, run by quill with bun as quill runs its other .ts helpers
 
-tree(root, ready) -> outline
+tree(root, ready, bodies, all) -> outline
   # crosses: network (one gh api graphql call)
   # fails: GhMissing, GhFailed, NotFound
 close(issue, reason, commentFile?, cascade) -> closed[] + stop line
@@ -72,22 +72,24 @@ New glossary terms: *Issue tree*, *Ready issue*, *Cascade*.
 ### I1 `tree`
 
 ```
-quill issue tree <number> [--ready]
+quill issue tree <number> [--ready] [--bodies] [--all]
 ```
 
 - **I1.1 Outline.** One line per issue, indented two spaces per level:
-  `#<number> <mark> <title>`, then ` (blocked by <ref> <mark>, ...)` when the
-  issue has blockers. Marks: `[ ]` open, `[x]` closed as completed, `[-]`
-  closed as not planned. A blocker in another repository is written
+  `#<number> <mark> <title>`, then ` (blocked by <ref>, ...)` listing the
+  issue's open blockers only; a closed blocker no longer blocks, so it isn't
+  printed. Marks: `[ ]` open, `[x]` closed as completed, `[-]` closed as not
+  planned. A blocker or sub-issue in another repository is written
   `<owner>/<repo>#<number>`. Sub-issues print in GitHub's sub-issue order.
+  A closed issue prints its own line but not its sub-issues, so finished work
+  costs one line however much it held.
 
   ```
   #428 [ ] Make Tenet cheaper to run
     #429 [x] Make the paths cheaper
-      #431 [x] Re-measure the lead paths after the overhaul
-    #430 [ ] Review the per-call floor (blocked by #429 [x])
+    #430 [ ] Review the per-call floor
       #432 [ ] Review and trim what the per-call floor is made of
-      #433 [ ] Re-measure the per-call floor (blocked by #432 [ ])
+      #433 [ ] Re-measure the per-call floor (blocked by #432)
   ```
 
 - **I1.2 One call.** The whole outline comes from one `gh api graphql` request.
@@ -100,9 +102,10 @@ quill issue tree <number> [--ready]
   `  … <n> more not shown` under that issue, never a silent cut.
 - **I1.4 `--ready`.** Prints only the **ready issues**, grouped under their
   parent: `#<parent> <title>`, then each ready issue indented. An issue is
-  ready when it is open, it is a leaf of the tree as read (at the second level,
-  or with no sub-issues), and every blocker on it and on each of its ancestors
-  in the tree is closed. GitHub doesn't carry a parent's blockers down, which
+  ready when it is open, nothing is beneath it as read (it sits at the second
+  level, or has no sub-issues at any level), and every blocker on it and on
+  each of its ancestors in the tree is closed. A first-level issue with no
+  sub-issues yet counts. GitHub doesn't carry a parent's blockers down, which
   is why quill checks every ancestor. With none ready, it prints
   `No ready issues under #<root>.` and exits 0.
 
@@ -110,6 +113,16 @@ quill issue tree <number> [--ready]
   #430 Review the per-call floor
     #432 Review and trim what the per-call floor is made of
   ```
+
+- **I1.5 `--bodies`.** Prints each printed issue's body under its line, every
+  body line prefixed with the issue's indent and `  | `. An empty body prints
+  nothing. Works with the outline and with `--ready`. The body is printed
+  whole, links included: they are what a caller reads it for.
+- **I1.6 `--all`.** Prints the sub-issues of closed issues too. It has no
+  effect with `--ready`, since a closed issue is never ready.
+- **I1.7 Same call.** `--bodies` and `--all` change what is printed, never how
+  many calls are made: the one request of I1.2 fetches state, blockers and
+  bodies for the whole tree.
 
 ### I2 `close`
 
@@ -125,8 +138,11 @@ quill issue close <number> [--reason completed|not-planned] [--comment-file <pat
   `#<n> already closed` and carries on, so a rerun after a failure finishes
   the job.
 - **I2.2 `--cascade`.** After the close, reads the parent's sub-issues. When
-  none is open, it closes the parent as completed and prints
-  `closed #<parent> (completed): no open sub-issues`, then repeats with that
+  none is open, it closes the parent and prints
+  `closed #<parent> (<reason>): no open sub-issues`. The reason is
+  `not planned` when every sub-issue was closed as not planned, since a parent
+  whose children were all dropped was dropped too, and `completed` otherwise.
+  Then it repeats with that
   parent's parent. It stops at the first parent with an open sub-issue,
   printing `kept #<parent> open: <k> open sub-issue(s)`, or at an issue with
   no parent, printing nothing more.
@@ -175,7 +191,7 @@ As [CONSTRAINTS.md](../../../CONSTRAINTS.md): `./scripts/check` and
 | `scripts/issue.ts` | New: the three commands |
 | `test_issue.ts` | New: contract tests, run by `./scripts/check` |
 | `README.md`, `QUILLMIT.md` | Every flag, output line and exit code above |
-| `GLOSSARY.md` | *Issue tree*, *Ready issue*, *Cascade* |
+| `GLOSSARY.md` | Done with this spec: the wider opening line, *Issue tree*, *Ready issue*, *Cascade*, and the `issue` branch kind told apart from a GitHub issue |
 
 ## Code Style
 
@@ -191,7 +207,9 @@ fake `gh` on `PATH` that records its arguments and replays canned GraphQL
 responses. No network.
 
 - **T1 Outline.** The canned #428 tree prints exactly the I1.1 outline, from
-  exactly one recorded gh call.
+  exactly one recorded gh call: #429's closed sub-issue hidden, #433's open
+  blocker shown, no closed blocker shown. `--all` adds #431 under #429;
+  `--bodies` adds each body's `  | ` lines, still from one gh call.
 - **T2 Ready.** The same tree with `--ready` prints only #432; with #429
   reopened, it prints `No ready issues under #428.`, proving the parent's
   blocker holds back its children.
@@ -199,7 +217,9 @@ responses. No network.
   the `… more not shown` line.
 - **T4 Cascade.** Closing the last open child closes its parent and stops at
   the grandparent with an open child, with the I2.2 lines in order; a rerun
-  prints `already closed` and the same stop line.
+  prints `already closed` and the same stop line. A parent whose children
+  were all closed as not planned closes as not planned; one with any
+  completed child closes as completed.
 - **T5 Comment first.** A failing comment leaves no close call recorded.
 - **T6 Move.** Sibling numbers produce one reorder mutation carrying both IDs;
   non-siblings produce no mutation and the I3.2 line.

@@ -167,7 +167,7 @@ TEXT
 issue_usage() {
   cat <<'TEXT'
 Usage:
-  quill issue tree <number> [--bodies] [--all]
+  quill issue tree <number> [--ready] [--bodies] [--all]
   quill issue --help
 TEXT
 }

@@ -9,18 +9,18 @@ const outside = { nameWithOwner: "other/project" };
 const page = <T>(nodes: T[], totalCount = nodes.length) => ({ nodes, totalCount });
 const issue = (number: number, title: string, extra = {}) => ({
   number, title, repository, state: "OPEN", stateReason: null, body: "",
-  blockedBy: page([]), subIssues: page([]), ...extra,
+  blockedBy: page([]), issueDependenciesSummary: { blockedBy: 0 }, subIssues: page([]), ...extra,
 });
 const closed = { state: "CLOSED", stateReason: "COMPLETED" };
 const notPlanned = { state: "CLOSED", stateReason: "NOT_PLANNED" };
 const root = issue(428, "Root", {
   subIssues: page([
-    issue(429, "Finished", { ...closed, subIssues: page([issue(431, "Hidden")]) }),
-    issue(430, "Parent", { subIssues: page([
+    issue(429, "Finished", { ...closed, blockedBy: page([issue(4, "Blocker", closed)]), subIssues: page([issue(431, "Hidden")]) }),
+    issue(430, "Parent", { blockedBy: page([issue(429, "Finished", closed)]), subIssues: page([
       issue(432, "First", { body: "Read [this](https://example.org).\n\nThen continue." }),
       issue(433, "Second", { repository: outside, blockedBy: page([
         issue(432, "First"), issue(429, "Finished", closed), issue(55, "External", { repository: outside }),
-      ]) }),
+      ]), issueDependenciesSummary: { blockedBy: 2 } }),
     ]) }),
     issue(434, "Dropped", notPlanned),
   ]),
@@ -125,10 +125,35 @@ const cases: Record<string, () => void> = {
   },
   usage() {
     fixture([], f => {
-      const usage = "Usage:\n  quill issue tree <number> [--bodies] [--all]\n  quill issue --help\n";
+      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue --help\n";
       f.run(["--help"], { stdout: usage });
       f.run(["tree", "428", "--repo", "here"], { stderr: usage, status: 1 });
       f.run(["tree", "-428"], { stderr: usage, status: 1 });
+    });
+  },
+  ready() {
+    const [finished, parent] = root.subIssues.nodes;
+    const reopened = { ...root, subIssues: page([
+      { ...finished, state: "OPEN", blockedBy: page([issue(4, "Blocker")]), issueDependenciesSummary: { blockedBy: 1 } },
+      { ...parent, blockedBy: page([issue(429, "Finished")]), issueDependenciesSummary: { blockedBy: 1 } },
+    ]) };
+    fixture([
+      { response: treeResponse(root) },
+      { response: treeResponse(root) },
+      { response: treeResponse(reopened) },
+      { response: treeResponse(issue(428, "Root", { subIssues: page([issue(430, "Leaf")]) })) },
+      { response: treeResponse({ ...root, issueDependenciesSummary: { blockedBy: 1 } }) },
+    ], f => {
+      f.run(["tree", "428", "--ready"], { stdout: "#430 Parent\n  #432 First\n" });
+      f.run(["tree", "428", "--ready", "--all", "--bodies"], {
+        stdout: "#430 Parent\n  #432 First\n    | Read [this](https://example.org).\n    | \n    | Then continue.\n",
+      });
+      f.run(["tree", "428", "--ready"], { stdout: "No ready issues under #428.\n" });
+      f.run(["tree", "428", "--ready"], { stdout: "#428 Root\n  #430 Leaf\n" });
+      f.run(["tree", "428", "--ready"], { stdout: "No ready issues under #428.\n" });
+      assert.equal(f.calls().length, 5);
+      const calls = f.calls();
+      for (const call of calls) assert.deepEqual(call, calls[0]);
     });
   },
 };

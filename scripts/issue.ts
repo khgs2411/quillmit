@@ -5,6 +5,7 @@ type TreeIssue = IssueRef & IssueState & {
   title: string;
   body: string;
   blockedBy: Connection<IssueRef & IssueState>;
+  issueDependenciesSummary: { blockedBy: number };
   subIssues?: Connection<TreeIssue>;
 };
 type GraphError = { type?: string; path?: string[] };
@@ -29,6 +30,7 @@ const treeQuery = `
   fragment TreeIssue on Issue {
     number title body state stateReason repository { nameWithOwner }
     blockedBy(first: 20) { totalCount nodes { number state repository { nameWithOwner } } }
+    issueDependenciesSummary { blockedBy }
   }
 `;
 const repositoryFields = ["-F", "owner={owner}", "-F", "repo={repo}"];
@@ -97,14 +99,40 @@ function printOutline(issue: TreeIssue, repo: string, bodies: boolean, all: bool
   for (const child of children?.nodes ?? []) printOutline(child, repo, bodies, all, indent + "  ");
 }
 
+function printReady(root: TreeIssue, repo: string, bodies: boolean) {
+  const eligible = (issue: TreeIssue) => issue.state === "OPEN" && issue.issueDependenciesSummary.blockedBy === 0;
+  const leaf = (issue: TreeIssue) => !issue.subIssues?.totalCount;
+  let printed = false;
+  if (eligible(root)) {
+    const children = root.subIssues!.nodes.filter(eligible);
+    const groups = [root, ...children.filter(child => !leaf(child))];
+    for (const parent of groups) {
+      const candidates = parent === root ? children : parent.subIssues!.nodes.filter(eligible);
+      const ready = candidates.filter(leaf);
+      if (!ready.length) continue;
+      console.log(`${issueReference(parent, repo)} ${parent.title}`);
+      printBody(parent, "", bodies);
+      for (const issue of ready) {
+        console.log(`  ${issueReference(issue, repo)} ${issue.title}`);
+        printBody(issue, "  ", bodies);
+      }
+      printed = true;
+    }
+  }
+  if (!printed) console.log(`No ready issues under #${root.number}.`);
+}
+
 function tree(number: number, flags: string[]) {
-  if (flags.some(flag => flag !== "--bodies" && flag !== "--all")) throw new UsageError();
+  if (flags.some(flag => !["--ready", "--bodies", "--all"].includes(flag))) throw new UsageError();
   checkGh();
   const { repository } = graphql<{ repository: { issue: TreeIssue | null } }>(
     "Tree", number, treeQuery, [...repositoryFields, "-F", `number=${number}`], { issue: number },
   );
   const root = requireIssue(repository.issue, number);
-  printOutline(root, root.repository.nameWithOwner, flags.includes("--bodies"), flags.includes("--all"));
+  const repo = root.repository.nameWithOwner;
+  const bodies = flags.includes("--bodies");
+  if (flags.includes("--ready")) printReady(root, repo, bodies);
+  else printOutline(root, repo, bodies, flags.includes("--all"));
 }
 
 function checkGh() {

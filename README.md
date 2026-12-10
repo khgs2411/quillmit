@@ -1162,7 +1162,10 @@ as a comment first, and `-` reads it from stdin; a failed comment leaves the
 issue open. With `--cascade`, quill then closes each parent left with no open
 sub-issue, as not planned when every sub-issue was closed as not planned and
 completed otherwise, and stops at the first parent that still has one open.
-A rerun after a failure finishes the job.
+A rerun after a failure finishes the job. If the comment posted but the close
+failed, a rerun with the same `--comment-file` posts the comment again; rerun
+without it.
+An issue in another repository is written `<owner>/<repo>#<n>` in these lines.
 
 ```text
 closed #<n> (completed)

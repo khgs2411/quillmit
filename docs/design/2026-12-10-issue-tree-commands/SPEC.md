@@ -1,6 +1,6 @@
 # Spec: Issue tree commands — V1
 
-Status: approved 2026-12-10
+Status: implemented
 
 ## Objective
 
@@ -145,7 +145,8 @@ quill issue close <number> [--reason completed|not-planned] [--comment-file <pat
   Then it repeats with that
   parent's parent. It stops at the first parent with an open sub-issue,
   printing `kept #<parent> open: <k> open sub-issue(s)`, or at an issue with
-  no parent, printing nothing more.
+  no parent, printing nothing more. An issue in another repository is
+  written `<owner>/<repo>#<n>` in these lines, as in `tree`.
 - **I2.3 Failure midway.** A gh failure prints
   `Close failed: gh exited <code> on #<n>.` and exits 1. Every line printed
   before it stays true.
@@ -180,6 +181,8 @@ Opting out removes the two rules with the others.
 | gh not on `PATH` | `quill issue needs the GitHub CLI (gh).` | 1 |
 | The issue doesn't exist in the repository | `Issue #<n> not found.` | 1 |
 | Any other gh failure | gh's own stderr, then the command's failure line | 1 |
+| gh succeeds with an unreadable response | `<Command> failed: invalid gh response on #<n>.` | 1 |
+| A cascade parent has more sub-issues than one page | `Close failed: could not read all sub-issues on #<n>.`, before closing it | 1 |
 | Bad flags or arguments | quill's existing usage error | quill's existing usage exit |
 
 ## Tech Stack

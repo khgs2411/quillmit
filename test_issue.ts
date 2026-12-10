@@ -28,7 +28,7 @@ const root = issue(428, "Root", {
 const treeResponse = (node: unknown) => ({ data: { repository: { issue: node } } });
 
 type Reply = { response?: unknown; stderr?: string; status?: number };
-type Call = { args: string[]; cwd: string };
+type Call = { args: string[]; cwd: string; input?: string };
 class Fixture {
   directory = realpathSync(mkdtempSync(join(tmpdir(), "quill-issue-")));
   bin = join(this.directory, "bin");
@@ -47,10 +47,10 @@ class Fixture {
     }
   }
 
-  run(args: string[], expected: { stdout?: string; stderr?: string; status?: number } = {}) {
+  run(args: string[], expected: { stdout?: string; stderr?: string; status?: number } = {}, input?: string) {
     const result = Bun.spawnSync([join(import.meta.dir, "quill"), "issue", ...args], {
       cwd: this.directory, env: { ...this.env, ISSUE_TEST_SCRIPT: import.meta.path },
-      stdout: "pipe", stderr: "pipe",
+      stdout: "pipe", stderr: "pipe", stdin: input === undefined ? "ignore" : Buffer.from(input),
     });
     assert.equal(result.exitCode, expected.status ?? 0, result.stderr.toString());
     assert.equal(result.stdout.toString(), expected.stdout ?? "");
@@ -72,13 +72,25 @@ function fakeGh(args: string[]) {
   const directory = process.env.ISSUE_FIXTURE!;
   const log = join(directory, "calls");
   const index = readFileSync(log, "utf8").split("\n").length - 1;
-  appendFileSync(log, JSON.stringify({ args, cwd: process.cwd() }) + "\n");
+  const input = args.includes("--body-file=-") ? readFileSync(0, "utf8") : undefined;
+  appendFileSync(log, JSON.stringify({ args, cwd: process.cwd(), input }) + "\n");
   const reply: Reply = JSON.parse(readFileSync(join(directory, "replies"), "utf8"))[index];
   assert(reply, `Unexpected gh call: ${args.join(" ")}`);
   if (reply.response !== undefined) console.log(JSON.stringify(reply.response));
   if (reply.stderr) process.stderr.write(reply.stderr);
   process.exitCode = reply.status ?? 0;
 }
+
+const parent = { number: 430, id: "parent-id" };
+const grandparent = { number: 428, id: "grandparent-id" };
+const target = { number: 432, id: "child-id", state: "OPEN", parent };
+const parentRead = (state: string, ...children: { state: string; stateReason: string }[]) => ({
+  response: { data: { node: { ...parent, state, parent: grandparent, subIssues: page(children) } } },
+});
+const grandparentRead = {
+  response: { data: { node: { ...grandparent, state: "OPEN", parent: null, subIssues: page([closed, target]) } } },
+};
+const closeReply = { response: { data: { closeIssue: { issue: { state: "CLOSED" } } } } };
 
 const outline = "#428 [ ] Root\n  #429 [x] Finished\n  #430 [ ] Parent\n    #432 [ ] First\n    other/project#433 [ ] Second (blocked by #432, other/project#55)\n  #434 [-] Dropped\n";
 const cases: Record<string, () => void> = {
@@ -125,10 +137,12 @@ const cases: Record<string, () => void> = {
   },
   usage() {
     fixture([], f => {
-      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue --help\n";
+      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue --help\n";
       f.run(["--help"], { stdout: usage });
       f.run(["tree", "428", "--repo", "here"], { stderr: usage, status: 1 });
       f.run(["tree", "-428"], { stderr: usage, status: 1 });
+      f.run(["close", "432", "--reason", "duplicate"], { stderr: usage, status: 1 });
+      f.run(["close", "432", "--comment-file"], { stderr: usage, status: 1 });
     });
   },
   ready() {
@@ -154,6 +168,61 @@ const cases: Record<string, () => void> = {
       assert.equal(f.calls().length, 5);
       const calls = f.calls();
       for (const call of calls) assert.deepEqual(call, calls[0]);
+    });
+  },
+  cascade() {
+    for (const { children, reason, stateReason } of [
+      { children: [notPlanned, closed], reason: "completed", stateReason: "COMPLETED" },
+      { children: [notPlanned, notPlanned], reason: "not planned", stateReason: "NOT_PLANNED" },
+    ]) {
+      fixture([
+        { response: treeResponse(target) }, closeReply, parentRead("OPEN", ...children), closeReply, grandparentRead,
+        { response: treeResponse({ ...target, ...notPlanned }) }, parentRead("CLOSED", ...children), grandparentRead,
+      ], f => {
+        const stop = "kept #428 open: 1 open sub-issue(s)\n";
+        f.run(["close", "432", "--reason", "not-planned", "--cascade"], {
+          stdout: `closed #432 (not planned)\nclosed #430 (${reason}): no open sub-issues\n${stop}`,
+        });
+        f.run(["close", "432", "--cascade"], { stdout: `#432 already closed\n#430 already closed\n${stop}` });
+        const calls = f.calls();
+        assert.equal(calls.length, 8);
+        assert(calls[1].args.includes("id=child-id"));
+        assert(calls[1].args.includes("reason=NOT_PLANNED"));
+        assert(calls[3].args.includes("id=parent-id"));
+        assert(calls[3].args.includes(`reason=${stateReason}`));
+        assert.deepEqual(calls[4], calls[7]);
+      });
+    }
+  },
+  closeFailure() {
+    fixture([
+      { response: treeResponse(target) }, closeReply, parentRead("OPEN", closed),
+      { status: 4, stderr: "gh: permission denied\n" },
+    ], f => {
+      f.run(["close", "432", "--cascade"], {
+        stdout: "closed #432 (completed)\n",
+        stderr: "gh: permission denied\nClose failed: gh exited 4 on #430.\n",
+        status: 1,
+      });
+      assert.equal(f.calls().length, 4);
+    });
+  },
+  commentFirst() {
+    fixture([
+      { response: treeResponse(target) }, { status: 1, stderr: "gh: comment rejected\n" },
+      { response: treeResponse(target) }, {}, closeReply,
+    ], f => {
+      f.run(["close", "432", "--comment-file", "file with spaces"], {
+        stderr: "gh: comment rejected\nClose blocked: comment on #432 failed.\n",
+        status: 1,
+      });
+      assert.equal(f.calls().length, 2);
+      f.run(["close", "432", "--comment-file", "-"], { stdout: "closed #432 (completed)\n" }, "Ship it.\n");
+      const calls = f.calls();
+      assert.deepEqual(calls[1].args, ["issue", "comment", "432", "--body-file=file with spaces"]);
+      assert.deepEqual(calls[3].args, ["issue", "comment", "432", "--body-file=-"]);
+      assert.equal(calls[3].input, "Ship it.\n");
+      assert(calls[4].args.some(arg => arg.includes("closeIssue")));
     });
   },
 };

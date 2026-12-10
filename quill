@@ -168,6 +168,7 @@ issue_usage() {
   cat <<'TEXT'
 Usage:
   quill issue tree <number> [--ready] [--bodies] [--all]
+  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]
   quill issue --help
 TEXT
 }

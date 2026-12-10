@@ -169,6 +169,7 @@ issue_usage() {
 Usage:
   quill issue tree <number> [--ready] [--bodies] [--all]
   quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]
+  quill issue move <number> (--after <sibling> | --before <sibling>)
   quill issue --help
 TEXT
 }

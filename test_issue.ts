@@ -130,19 +130,23 @@ const cases: Record<string, () => void> = {
     fixture([
       { response: { ...treeResponse(null), errors: [{ type: "NOT_FOUND", path: ["repository", "issue"] }] }, stderr: "gh: Could not resolve issue\n", status: 1 },
       { stderr: "gh: network error\n", status: 7 },
+      { response: { errors: "rate limit exceeded" }, stderr: "gh: rate limit exceeded\n", status: 1 },
     ], f => {
       f.run(["tree", "428"], { stderr: "Issue #428 not found.\n", status: 1 });
       f.run(["tree", "428"], { stderr: "gh: network error\nTree failed: gh exited 7 on #428.\n", status: 1 });
+      f.run(["tree", "428"], { stderr: "gh: rate limit exceeded\nTree failed: gh exited 1 on #428.\n", status: 1 });
     });
   },
   usage() {
     fixture([], f => {
-      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue --help\n";
+      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue --help\n";
       f.run(["--help"], { stdout: usage });
       f.run(["tree", "428", "--repo", "here"], { stderr: usage, status: 1 });
       f.run(["tree", "-428"], { stderr: usage, status: 1 });
       f.run(["close", "432", "--reason", "duplicate"], { stderr: usage, status: 1 });
       f.run(["close", "432", "--comment-file"], { stderr: usage, status: 1 });
+      f.run(["move", "432"], { stderr: usage, status: 1 });
+      f.run(["move", "432", "--before", "433", "--after", "434"], { stderr: usage, status: 1 });
     });
   },
   ready() {
@@ -223,6 +227,39 @@ const cases: Record<string, () => void> = {
       assert.deepEqual(calls[3].args, ["issue", "comment", "432", "--body-file=-"]);
       assert.equal(calls[3].input, "Ship it.\n");
       assert(calls[4].args.some(arg => arg.includes("closeIssue")));
+    });
+  },
+  move() {
+    const sibling = { id: "sibling-id", parent };
+    const lookup = (child: unknown, relative: unknown) => ({ response: { data: { repository: { child, sibling: relative } } } });
+    const mutation = { response: { data: { reprioritizeSubIssue: { issue: { id: parent.id } } } } };
+    fixture([
+      lookup(target, sibling), mutation, lookup(target, sibling), mutation,
+      lookup(target, { ...sibling, parent: { ...parent, id: "different-parent" } }),
+      lookup({ ...target, parent: null }, { ...sibling, parent: null }),
+      lookup(target, null),
+    ], f => {
+      f.run(["move", "432", "--after", "433"], { stdout: "moved #432 after #433 under #430\n" });
+      f.run(["move", "432", "--before", "433"], { stdout: "moved #432 before #433 under #430\n" });
+      assert.equal(f.calls().length, 4);
+      for (const direction of ["--after", "--before"]) {
+        f.run(["move", "432", direction, "433"], { stderr: "Move blocked: #433 is not a sibling of #432.\n", status: 1 });
+      }
+      f.run(["move", "432", "--after", "433"], { stderr: "Issue #433 not found.\n", status: 1 });
+      const calls = f.calls();
+      assert.equal(calls.length, 7);
+      for (const index of [0, 2, 4, 5, 6]) {
+        assert.deepEqual(calls[index], calls[0]);
+        assert(calls[index].args.includes("number=432"));
+        assert(calls[index].args.includes("sibling=433"));
+      }
+      for (const [index, direction] of [[1, "afterId"], [3, "beforeId"]] as const) {
+        const args = calls[index].args;
+        const query = args.find(arg => arg.startsWith("query="))!;
+        assert.match(query, /reprioritizeSubIssue/);
+        assert(query.includes(`${direction}: $sibling`));
+        for (const field of ["parent=parent-id", "child=child-id", "sibling=sibling-id"]) assert(args.includes(field));
+      }
     });
   },
 };

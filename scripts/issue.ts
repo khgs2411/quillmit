@@ -9,10 +9,11 @@ type TreeIssue = IssueRef & IssueState & {
   subIssues?: Connection<TreeIssue>;
 };
 type GraphError = { type?: string; path?: string[] };
-type GraphResponse<T> = { data?: T; errors?: GraphError[] };
+type GraphResponse<T> = { data?: T; errors?: GraphError[] | string };
 type GhResult = { status: number; stdout: string; stderr: string };
 type IssueId = { id: string; number: number };
-type CloseTarget = IssueId & { state: IssueState["state"]; parent: IssueId | null };
+type ParentedIssue = { id: string; parent: IssueId | null };
+type CloseTarget = ParentedIssue & { number: number; state: IssueState["state"] };
 type CascadeParent = CloseTarget & { subIssues: Connection<IssueState> };
 const closeReasons = {
   completed: { api: "COMPLETED", label: "completed" },
@@ -64,6 +65,14 @@ const closeMutation = `
     closeIssue(input: { issueId: $id, stateReason: $reason }) { issue { state } }
   }
 `;
+const moveQuery = `
+  query($owner: String!, $repo: String!, $number: Int!, $sibling: Int!) {
+    repository(owner: $owner, name: $repo) {
+      child: issue(number: $number) { id parent { id number } }
+      sibling: issue(number: $sibling) { id parent { id number } }
+    }
+  }
+`;
 
 class IssueError extends Error {}
 class UsageError extends Error {}
@@ -89,13 +98,14 @@ function graphql<T>(
   let response: GraphResponse<T> | undefined;
   try { response = JSON.parse(result.stdout); }
   catch { if (!result.status) throw new IssueError(`${command} failed: invalid gh response on #${number}.`); }
-  const error = response?.errors?.[0];
-  const [parent, field] = error?.path ?? [];
-  if (response?.errors?.length === 1 && error?.type === "NOT_FOUND"
-      && parent === "repository" && field && Object.hasOwn(issues, field)) {
+  const errors = response?.errors;
+  if (Array.isArray(errors) && errors.length && errors.every(({ type, path }) =>
+    type === "NOT_FOUND" && path?.length === 2 && path[0] === "repository" && Object.hasOwn(issues, path[1]),
+  )) {
+    const field = Object.keys(issues).find(key => errors.some(error => error.path![1] === key))!;
     throw new IssueError(`Issue #${issues[field]} not found.`);
   }
-  if (result.status || response?.errors?.length) ghFailure(command, number, result);
+  if (result.status || errors?.length) ghFailure(command, number, result);
   if (!response?.data) throw new IssueError(`${command} failed: invalid gh response on #${number}.`);
   return response.data;
 }
@@ -243,6 +253,35 @@ function close(number: number, flags: string[]) {
   if (cascade) cascadeClose(issue.parent);
 }
 
+function move(number: number, flags: string[]) {
+  const [direction, relative] = flags;
+  if (flags.length !== 2 || (direction !== "--after" && direction !== "--before")) throw new UsageError();
+  const siblingNumber = issueNumber(relative);
+  checkGh();
+  const { repository } = graphql<{ repository: { child: ParentedIssue | null; sibling: ParentedIssue | null } }>(
+    "Move", number, moveQuery, [...repositoryFields, "-F", `number=${number}`, "-F", `sibling=${siblingNumber}`],
+    { child: number, sibling: siblingNumber },
+  );
+  const child = requireIssue(repository.child, number);
+  const sibling = requireIssue(repository.sibling, siblingNumber);
+  const parent = child.parent;
+  if (!parent || parent.id !== sibling.parent?.id || child.id === sibling.id) {
+    throw new IssueError(`Move blocked: #${siblingNumber} is not a sibling of #${number}.`);
+  }
+  const position = direction === "--after" ? "after" : "before";
+  const mutation = `
+    mutation($parent: ID!, $child: ID!, $sibling: ID!) {
+      reprioritizeSubIssue(input: { issueId: $parent, subIssueId: $child, ${position}Id: $sibling }) {
+        issue { id }
+      }
+    }
+  `;
+  graphql("Move", number, mutation, [
+    "-f", `parent=${parent.id}`, "-f", `child=${child.id}`, "-f", `sibling=${sibling.id}`,
+  ]);
+  console.log(`moved #${number} ${position} #${siblingNumber} under #${parent.number}`);
+}
+
 function checkGh() {
   if (!Bun.which("gh")) throw new IssueError("quill issue needs the GitHub CLI (gh).");
 }
@@ -257,6 +296,7 @@ try {
   switch (command) {
     case "tree": tree(issueNumber(number), flags); break;
     case "close": close(issueNumber(number), flags); break;
+    case "move": move(issueNumber(number), flags); break;
     default: throw new UsageError();
   }
 } catch (error) {

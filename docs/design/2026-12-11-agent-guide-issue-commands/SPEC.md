@@ -1,6 +1,6 @@
 # Spec Delta: the Agent Guide names `quill issue`
 
-Status: proposed
+Status: implemented
 
 Changes the Agent Guide section of
 [the agent install pipeline spec](../2026-11-29-agent-install-pipeline/SPEC.md).

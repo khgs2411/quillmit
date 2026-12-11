@@ -7,6 +7,8 @@ import {
 
 const usage = "Usage: scripts/measure [--repo <path>] [--issue <n>] [--record] [--exact [--model <m>]]";
 const defaultModel = "haiku";
+const emptySamples = 3;
+const maxTextAttempts = 3;
 
 function inputUsage(text: string, model: string, cwd: string) {
   const { stdout } = execute([
@@ -24,15 +26,19 @@ function inputUsage(text: string, model: string, cwd: string) {
 }
 
 function exactCounter(model: string, cwd: string) {
-  const empty = inputUsage("", model, cwd);
+  const empty = Math.min(...Array.from({ length: emptySamples }, () => inputUsage("", model, cwd)));
   const counted = new Map([["", 0]]);
   return (value: string) => {
     const cached = counted.get(value);
     if (cached !== undefined) return cached;
-    const count = inputUsage(value, model, cwd) - empty;
-    if (count < 0) throw new Error("Claude Code reported fewer input tokens than for empty text");
-    counted.set(value, count);
-    return count;
+    for (let attempt = 0; attempt < maxTextAttempts; attempt++) {
+      const count = inputUsage(value, model, cwd) - empty;
+      if (count >= 0) {
+        counted.set(value, count);
+        return count;
+      }
+    }
+    throw new Error("Claude Code reported fewer input tokens than for empty text");
   };
 }
 
@@ -86,7 +92,13 @@ function main() {
   const gh = Bun.which("gh");
   if (!gh) throw new Error("scripts/measure needs the GitHub CLI (gh)");
   const env = { ...process.env, GH_REPO: undefined, GH_PROMPT_DISABLED: "1" };
-  const repository = execute(["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], repo, env).stdout.trim();
+  const fields = values.record ? "nameWithOwner,visibility" : "nameWithOwner";
+  const { nameWithOwner: repository, visibility } = JSON.parse(
+    execute(["gh", "repo", "view", "--json", fields], repo, env).stdout,
+  );
+  if (values.record && visibility !== "PUBLIC") {
+    throw new Error(`Record blocked: ${repository} is private; fixtures would publish its issues.`);
+  }
   // When no root is selected, use the repository's most recent open issue.
   const issueArg = values.issue ?? execute(["gh", "issue", "list", "--state", "open", "--limit", "1", "--json", "number", "--jq", ".[0].number"], repo, env).stdout.trim();
   const issue = Number(issueArg);

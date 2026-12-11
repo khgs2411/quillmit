@@ -12,6 +12,7 @@ type Case = { suite: string; name: string; command: string[] };
 const poolWidth = os.cpus().length || 1;
 const realSuite = "test_tui_real.ts";
 const worktreeSuite = "test_worktree.ts";
+const costSuite = "test_cost.ts";
 const suiteCommands: [string, string[]][] = [
   ["test_quill.sh", ["zsh", "test_quill.sh"]],
   ["test_large_context.ts", ["bun", "--no-env-file", "--config=/dev/null", "test_large_context.ts"]],
@@ -19,6 +20,7 @@ const suiteCommands: [string, string[]][] = [
   ["test_release.sh", ["zsh", "test_release.sh"]],
   ["test_tui.ts", ["bun", "--no-env-file", "--config=/dev/null", "test_tui.ts"]],
   [worktreeSuite, ["bun", "--no-env-file", "--config=/dev/null", worktreeSuite]],
+  [costSuite, ["bun", "--no-env-file", "--config=/dev/null", costSuite]],
   [realSuite, ["bun", "--no-env-file", "--config=/dev/null", realSuite]],
 ];
 
@@ -94,6 +96,11 @@ function reportSuite(suite: string, cases: Case[], results: TimedOutcome[]) {
   console.log(`${suite}: ${duration.toFixed(2)}s, ${passed} passed, ${skipped} skipped, ${failed} failed`);
   for (const [name, { outcome }] of entries) {
     if (!outcome.passed && !outcome.skipped) console.log(`  FAIL ${name}\n${outcome.output.trimEnd()}`);
+    else if (suite === costSuite) {
+      for (const line of outcome.output.split("\n")) {
+        if (line.endsWith(": lower the budget")) console.log(line);
+      }
+    }
   }
   return failed === 0;
 }

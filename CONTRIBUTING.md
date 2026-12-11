@@ -36,7 +36,8 @@ performs dependency setup inside its release staging directory.
 ```
 
 This runs syntax checks, the CLI and release suites, PR and worktree contracts,
-and real fzf terminal tests. It downloads the pinned private fzf binary. It needs
+the token cost budgets (`test_cost.ts`, see the README's "Token cost"), and real
+fzf terminal tests. It downloads the pinned private fzf binary. It needs
 Bun 1.4.4, Python 3.9 or later, and pseudo-terminal access. AI and GitHub commands
 are fake in these suites. Git repositories, worktrees, and local bare remotes are real.
 

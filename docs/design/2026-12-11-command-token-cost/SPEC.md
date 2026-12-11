@@ -24,9 +24,15 @@ No quill user sees any change to a command.
 
 1. **Tokens are estimated as UTF-8 bytes ÷ 4**, a named default in one place
    (`BYTES_PER_TOKEN = 4`). Both sides of a comparison use the same estimate,
-   so the ratio holds even where the absolute count is off. The live report
-   uses Anthropic's token counting endpoint instead when `ANTHROPIC_API_KEY`
-   is set. That endpoint costs nothing per call.
+   so the ratio holds even where the absolute count is off. Anthropic ships no
+   local tokenizer for current models, and its counting endpoint needs an API
+   key, which this effort doesn't use (Liad, 2026-12-11). For exact counts,
+   `./scripts/measure --exact` counts through Claude Code on Liad's
+   subscription: it sends each text with `claude -p --output-format json` and
+   takes the total input tokens (`input_tokens` + `cache_creation_input_tokens`
+   + `cache_read_input_tokens`) minus the same total for an empty text. The
+   model is `--model`, `haiku` by default. `--exact` also prints the observed
+   bytes per token, so `BYTES_PER_TOKEN` can be checked against it.
 2. **Each call costs a fixed amount on top of its text**, the agent's turn
    for the tool call. This is a named default, `PER_CALL_TOKENS = 50`, labelled
    as an estimate in the report. The report shows the call count beside the
@@ -97,7 +103,7 @@ route. Scenario ids are stable.
 ### M2 Live report
 
 ```
-./scripts/measure [--repo <path>] [--issue <n>] [--record]
+./scripts/measure [--repo <path>] [--issue <n>] [--record] [--exact [--model <m>]]
 ```
 
 - **M2.1** Runs the read-only scenarios (C1, C2, C6) against a real
@@ -113,7 +119,8 @@ route. Scenario ids are stable.
   ```
 
   Then one line naming the estimates in force: the bytes-per-token rule or
-  the counting endpoint, and `PER_CALL_TOKENS`.
+  `--exact` with its model and the observed bytes per token, and
+  `PER_CALL_TOKENS`.
 - **M2.3 `--record`** saves the live `gh` responses for C1 to C4 and C10
   under `test_fixtures/cost/`, as M1.2 reads them, and prints each file
   written. It scrubs nothing; the lead reviews the files before committing,
@@ -121,8 +128,7 @@ route. Scenario ids are stable.
 
 ## Tech Stack
 
-Bun TypeScript, as the other `.ts` suites and helpers. No new dependency. The
-counting endpoint is called with `fetch`, only from `./scripts/measure`.
+Bun TypeScript, as the other `.ts` suites and helpers. No new dependency. `--exact` runs the `claude` CLI, only from `./scripts/measure`.
 
 ## Commands
 
@@ -151,7 +157,7 @@ routes, read by both M1 and M2, so a new scenario is a row, not new code.
   call count, and a baseline that quill no longer beats. Misses changes in
   real `gh` output since recording; M2 covers that.
 - **S2 `./scripts/measure`** (M2), run by hand. Catches drift between the
-  recordings and live GitHub, and gives exact counts with a key set. Misses
+  recordings and live GitHub, and gives exact counts with `--exact`. Misses
   nothing M1 checks, but runs only when someone runs it.
 - The measure itself gets direct cases in `test_cost.ts`: a known string's
   token estimate, and a two-call route's total including `PER_CALL_TOKENS`.

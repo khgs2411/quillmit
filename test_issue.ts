@@ -7,8 +7,11 @@ import { join } from "node:path";
 const repository = { nameWithOwner: "example/project" };
 const outside = { nameWithOwner: "other/project" };
 const page = <T>(nodes: T[], totalCount = nodes.length) => ({ nodes, totalCount });
+const pullRequest = (number: number, repo = repository) => ({ number, repository: repo });
+const linkedBranch = (name: string, repo = repository) => ({ ref: { name, repository: repo } });
 const issue = (number: number, title: string, extra = {}) => ({
   number, title, repository, state: "OPEN", stateReason: null, body: "",
+  linkedBranches: page([]), closedByPullRequestsReferences: page([]),
   blockedBy: page([]), issueDependenciesSummary: { blockedBy: 0 }, subIssues: page([]), ...extra,
 });
 const closed = { state: "CLOSED", stateReason: "COMPLETED" };
@@ -18,7 +21,7 @@ const root = issue(428, "Root", {
     issue(429, "Finished", { ...closed, blockedBy: page([issue(4, "Blocker", closed)]), subIssues: page([issue(431, "Hidden")]) }),
     issue(430, "Parent", { blockedBy: page([issue(429, "Finished", closed)]), subIssues: page([
       issue(432, "First", { body: "Read [this](https://example.org).\n\nThen continue.\r\n \t\r\n" }),
-      issue(433, "Second", { repository: outside, blockedBy: page([
+      issue(433, "Second", { repository: outside, linkedBranches: page([linkedBranch("feature/blocked", outside)]), blockedBy: page([
         issue(432, "First"), issue(429, "Finished", closed), issue(55, "External", { repository: outside }),
       ]), issueDependenciesSummary: { blockedBy: 2 } }),
     ]) }),
@@ -139,7 +142,7 @@ const cases: Record<string, () => void> = {
   },
   usage() {
     fixture([], f => {
-      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue --help\n";
+      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue --help\n\n--ready skips issues with linked work and lists them on a claimed: line.\nIt ends with a finished, still open: line for open parents with all sub-issues closed.\n";
       f.run(["--help"], { stdout: usage });
       f.run(["tree", "428", "--repo", "here"], { stderr: usage, status: 1 });
       f.run(["tree", "-428"], { stderr: usage, status: 1 });
@@ -172,6 +175,79 @@ const cases: Record<string, () => void> = {
       assert.equal(f.calls().length, 5);
       const calls = f.calls();
       for (const call of calls) assert.deepEqual(call, calls[0]);
+    });
+  },
+  claimed() {
+    const [closedParent, parent, dropped] = root.subIssues.nodes;
+    const [first, second] = parent.subIssues.nodes;
+    for (const { links, label } of [
+      {
+        links: { closedByPullRequestsReferences: page([pullRequest(451)], 2), linkedBranches: page([linkedBranch("feature/ignored")]) },
+        label: "pull request #451",
+      },
+      {
+        links: { linkedBranches: page([linkedBranch("feature/first")], 2) },
+        label: "branch feature/first",
+      },
+    ]) {
+      const claimedRoot = { ...root, subIssues: page([
+        closedParent, { ...parent, subIssues: page([{ ...first, ...links }, second]) }, dropped,
+      ]) };
+      fixture([{ response: treeResponse(claimedRoot) }], f => {
+        f.run(["tree", "428", "--ready"], {
+          stdout: `No ready issues under #428.\nclaimed: #432 (${label})\n`,
+        });
+        const calls = f.calls();
+        assert.equal(calls.length, 1);
+        const query = calls[0].args.find(arg => arg.startsWith("query="))!;
+        assert.match(query, /linkedBranches\(first: 1\)\s*\{\s*totalCount/);
+        assert.match(query, /closedByPullRequestsReferences\(first: 1, includeClosedPrs: false\)\s*\{\s*totalCount/);
+      });
+    }
+  },
+  claimedAcrossRepositories() {
+    const response = treeResponse(issue(428, "Root", { subIssues: page([
+      issue(430, "Foreign PR", { closedByPullRequestsReferences: page([pullRequest(451, outside)]) }),
+      issue(431, "Foreign branch", { repository: outside, linkedBranches: page([linkedBranch("feature/linked", outside)]) }),
+      issue(432, "Ready"),
+    ]) }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], {
+        stdout: "#428 Root\n  #432 Ready\nclaimed: #430 (pull request other/project#451), other/project#431 (branch other/project:feature/linked)\n",
+      });
+      assert.equal(f.calls().length, 1);
+    });
+  },
+  finishedParents() {
+    const response = treeResponse(issue(428, "Root", { subIssues: page([
+      issue(429, "Finished", { subIssues: page([issue(440, "Done", closed)]) }),
+      issue(430, "Still open", { subIssues: page([issue(441, "Claimed", {
+        linkedBranches: page([linkedBranch("feature/claimed")]),
+      })]) }),
+      issue(431, "Dropped", { repository: outside, subIssues: page([issue(442, "Dropped", notPlanned)]) }),
+      issue(432, "Closed parent", { ...closed, subIssues: page([issue(443, "Done", closed)]) }),
+      issue(433, "Incomplete page", { subIssues: page([issue(444, "Done", closed)], 2) }),
+    ]) }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], {
+        stdout: "No ready issues under #428.\nclaimed: #441 (branch feature/claimed)\nfinished, still open: #429, other/project#431\n",
+      });
+      const calls = f.calls();
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0].args.slice(0, 2), ["api", "graphql"]);
+      assert.match(calls[0].args[3], /^query=\s*query\(/);
+    });
+  },
+  finishedRoot() {
+    const response = treeResponse(issue(428, "Root", {
+      issueDependenciesSummary: { blockedBy: 1 },
+      subIssues: page([issue(429, "Done", closed)]),
+    }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], {
+        stdout: "No ready issues under #428.\nfinished, still open: #428\n",
+      });
+      assert.equal(f.calls().length, 1);
     });
   },
   cascade() {

@@ -57,8 +57,16 @@ A GitHub issue, its sub-issues and theirs, with the blocked-by links between the
 _Avoid_: hierarchy, epic
 
 **Ready issue**:
-An open issue in an **Issue tree** with nothing beneath it as read, whose own blockers and every ancestor's blockers are closed.
+An open issue in an **Issue tree** with nothing beneath it as read, whose own blockers and every ancestor's blockers are closed, and that is not a **Claimed issue**.
 _Avoid_: free, unblocked, available
+
+**Claimed issue**:
+An open issue with a branch linked to it, or with an open pull request that will close it: someone has started it.
+_Avoid_: in progress, taken, assigned
+
+**Finished parent**:
+An open issue in an **Issue tree** that has sub-issues, all of them closed. It is what a **Cascade** would close.
+_Avoid_: stale parent, done epic
 
 **Cascade**:
 Closing a parent issue because its last open sub-issue just closed, repeated up the **Issue tree** until a parent still has an open sub-issue.

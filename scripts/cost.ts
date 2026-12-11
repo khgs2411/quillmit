@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fixtureDirectory, ghFixturePath, ghProxy, readGhFixture, type GhFixture } from "./cost-gh";
 import { installTuiFake } from "../test_tui_fixtures";
 
-export const BYTES_PER_TOKEN = 4;
+export const BYTES_PER_TOKEN = 2.2;
 export const PER_CALL_TOKENS = 50;
 
 const quillPath = join(import.meta.dir, "..", "quill");

@@ -1,0 +1,96 @@
+{
+  "repository": "example/project",
+  "issue": 428,
+  "quill": [
+    {
+      "args": [
+        "api",
+        "graphql",
+        "-f",
+        "query=\n  query($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      issue(number: $number) {\n        ...TreeIssue\n        subIssues(first: 100) {\n          totalCount\n          nodes {\n            ...TreeIssue\n            subIssues(first: 100) { totalCount nodes { ...TreeIssue } }\n          }\n        }\n      }\n    }\n  }\n  fragment TreeIssue on Issue {\n    number title body state stateReason repository { nameWithOwner }\n    blockedBy(first: 20) { totalCount nodes { number state repository { nameWithOwner } } }\n    issueDependenciesSummary { blockedBy }\n    linkedBranches(first: 1) {\n      totalCount\n      nodes { ref { name repository { nameWithOwner } } }\n    }\n    closedByPullRequestsReferences(first: 1, includeClosedPrs: false) {\n      totalCount\n      nodes { number repository { nameWithOwner } }\n    }\n  }\n",
+        "-F",
+        "owner={owner}",
+        "-F",
+        "repo={repo}",
+        "-F",
+        "number=428"
+      ],
+      "stdout": "{\"data\":{\"repository\":{\"issue\":{\"number\":428,\"title\":\"Prepare command measurements\",\"state\":\"OPEN\",\"body\":\"\",\"stateReason\":null,\"repository\":{\"nameWithOwner\":\"example/project\"},\"blockedBy\":{\"nodes\":[],\"totalCount\":0},\"issueDependenciesSummary\":{\"blockedBy\":0},\"linkedBranches\":{\"nodes\":[],\"totalCount\":0},\"closedByPullRequestsReferences\":{\"nodes\":[],\"totalCount\":0},\"subIssues\":{\"nodes\":[{\"number\":429,\"title\":\"Review budget rules\",\"state\":\"CLOSED\",\"body\":\"\",\"stateReason\":\"COMPLETED\",\"repository\":{\"nameWithOwner\":\"example/project\"},\"blockedBy\":{\"nodes\":[],\"totalCount\":0},\"issueDependenciesSummary\":{\"blockedBy\":0},\"linkedBranches\":{\"nodes\":[],\"totalCount\":0},\"closedByPullRequestsReferences\":{\"nodes\":[],\"totalCount\":0},\"subIssues\":{\"nodes\":[],\"totalCount\":0}},{\"number\":430,\"title\":\"Measure worktree commands\",\"state\":\"OPEN\",\"body\":\"\",\"stateReason\":null,\"repository\":{\"nameWithOwner\":\"example/project\"},\"blockedBy\":{\"nodes\":[],\"totalCount\":0},\"issueDependenciesSummary\":{\"blockedBy\":0},\"linkedBranches\":{\"nodes\":[],\"totalCount\":0},\"closedByPullRequestsReferences\":{\"nodes\":[],\"totalCount\":0},\"subIssues\":{\"nodes\":[{\"number\":432,\"title\":\"Build the local fixture\",\"state\":\"OPEN\",\"body\":\"\",\"stateReason\":null,\"repository\":{\"nameWithOwner\":\"example/project\"},\"blockedBy\":{\"nodes\":[],\"totalCount\":0},\"issueDependenciesSummary\":{\"blockedBy\":0},\"linkedBranches\":{\"nodes\":[],\"totalCount\":0},\"closedByPullRequestsReferences\":{\"nodes\":[],\"totalCount\":0}},{\"number\":433,\"title\":\"Compare the baseline\",\"state\":\"OPEN\",\"body\":\"\",\"stateReason\":null,\"repository\":{\"nameWithOwner\":\"example/project\"},\"blockedBy\":{\"nodes\":[{\"number\":432,\"state\":\"OPEN\",\"repository\":{\"nameWithOwner\":\"example/project\"}}],\"totalCount\":1},\"issueDependenciesSummary\":{\"blockedBy\":1},\"linkedBranches\":{\"nodes\":[],\"totalCount\":0},\"closedByPullRequestsReferences\":{\"nodes\":[],\"totalCount\":0}},{\"number\":434,\"title\":\"Review the offline gate\",\"state\":\"OPEN\",\"body\":\"\",\"stateReason\":null,\"repository\":{\"nameWithOwner\":\"example/project\"},\"blockedBy\":{\"nodes\":[],\"totalCount\":0},\"issueDependenciesSummary\":{\"blockedBy\":0},\"linkedBranches\":{\"nodes\":[{\"ref\":{\"name\":\"feature/offline-gate\",\"repository\":{\"nameWithOwner\":\"example/project\"}}}],\"totalCount\":1},\"closedByPullRequestsReferences\":{\"nodes\":[],\"totalCount\":0}}],\"totalCount\":3}}],\"totalCount\":2}}}}}\n",
+      "stderr": "",
+      "status": 0
+    }
+  ],
+  "baseline": [
+    {
+      "args": [
+        "issue",
+        "view",
+        "428",
+        "--json",
+        "number,title,state,subIssues,blockedBy"
+      ],
+      "stdout": "{\"blockedBy\":{\"nodes\":[],\"totalCount\":0},\"number\":428,\"title\":\"Prepare command measurements\",\"state\":\"OPEN\",\"subIssues\":{\"nodes\":[{\"id\":\"I_429\",\"number\":429,\"title\":\"Review budget rules\",\"state\":\"CLOSED\",\"url\":\"https://github.com/example/project/issues/429\"},{\"id\":\"I_430\",\"number\":430,\"title\":\"Measure worktree commands\",\"state\":\"OPEN\",\"url\":\"https://github.com/example/project/issues/430\"}],\"totalCount\":2}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "issue",
+        "view",
+        "430",
+        "--json",
+        "number,title,state,subIssues,blockedBy"
+      ],
+      "stdout": "{\"blockedBy\":{\"nodes\":[],\"totalCount\":0},\"number\":430,\"title\":\"Measure worktree commands\",\"state\":\"OPEN\",\"subIssues\":{\"nodes\":[{\"id\":\"I_432\",\"number\":432,\"title\":\"Build the local fixture\",\"state\":\"OPEN\",\"url\":\"https://github.com/example/project/issues/432\"},{\"id\":\"I_433\",\"number\":433,\"title\":\"Compare the baseline\",\"state\":\"OPEN\",\"url\":\"https://github.com/example/project/issues/433\"},{\"id\":\"I_434\",\"number\":434,\"title\":\"Review the offline gate\",\"state\":\"OPEN\",\"url\":\"https://github.com/example/project/issues/434\"}],\"totalCount\":3}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "issue",
+        "view",
+        "432",
+        "--json",
+        "number,title,state,subIssues,blockedBy"
+      ],
+      "stdout": "{\"blockedBy\":{\"nodes\":[],\"totalCount\":0},\"number\":432,\"title\":\"Build the local fixture\",\"state\":\"OPEN\",\"subIssues\":{\"nodes\":[],\"totalCount\":0}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "issue",
+        "view",
+        "433",
+        "--json",
+        "number,title,state,subIssues,blockedBy"
+      ],
+      "stdout": "{\"blockedBy\":{\"nodes\":[{\"id\":\"I_432\",\"number\":432,\"title\":\"Build the local fixture\",\"state\":\"OPEN\",\"url\":\"https://github.com/example/project/issues/432\"}],\"totalCount\":1},\"number\":433,\"title\":\"Compare the baseline\",\"state\":\"OPEN\",\"subIssues\":{\"nodes\":[],\"totalCount\":0}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "issue",
+        "view",
+        "434",
+        "--json",
+        "number,title,state,subIssues,blockedBy"
+      ],
+      "stdout": "{\"blockedBy\":{\"nodes\":[],\"totalCount\":0},\"number\":434,\"title\":\"Review the offline gate\",\"state\":\"OPEN\",\"subIssues\":{\"nodes\":[{\"id\":\"I_435\",\"number\":435,\"title\":\"Follow up on the offline gate\",\"state\":\"OPEN\",\"url\":\"https://github.com/example/project/issues/435\"}],\"totalCount\":1}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "-f",
+        "query=query { nodes(ids:[\"I_432\",\"I_434\"]) { ... on Issue { linkedBranches(first:1) { nodes { ref { name repository { nameWithOwner } } } } closedByPullRequestsReferences(first:1,includeClosedPrs:false) { nodes { number repository { nameWithOwner } } } } } }"
+      ],
+      "stdout": "{\"data\":{\"nodes\":[{\"linkedBranches\":{\"nodes\":[]},\"closedByPullRequestsReferences\":{\"nodes\":[]}},{\"linkedBranches\":{\"nodes\":[{\"ref\":{\"name\":\"feature/offline-gate\",\"repository\":{\"nameWithOwner\":\"example/project\"}}}]},\"closedByPullRequestsReferences\":{\"nodes\":[]}}]}}\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

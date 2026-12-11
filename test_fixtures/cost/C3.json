@@ -1,0 +1,154 @@
+{
+  "repository": "example/project",
+  "issue": 432,
+  "parents": [
+    430,
+    428
+  ],
+  "quill": [
+    {
+      "args": [
+        "api",
+        "graphql",
+        "-f",
+        "query=\n  query($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      issue(number: $number) { \n  id number state repository { nameWithOwner }\n  parent { id number repository { nameWithOwner } }\n }\n    }\n  }\n",
+        "-F",
+        "owner={owner}",
+        "-F",
+        "repo={repo}",
+        "-F",
+        "number=432"
+      ],
+      "stdout": "{\"data\":{\"repository\":{\"issue\":{\"id\":\"I_432\",\"number\":432,\"repository\":{\"nameWithOwner\":\"example/project\"},\"state\":\"OPEN\",\"parent\":{\"id\":\"I_430\",\"number\":430,\"repository\":{\"nameWithOwner\":\"example/project\"}}}}}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "-f",
+        "query=\n  mutation($id: ID!, $reason: IssueClosedStateReason!) {\n    closeIssue(input: { issueId: $id, stateReason: $reason }) { issue { state } }\n  }\n",
+        "-f",
+        "id=I_432",
+        "-f",
+        "reason=COMPLETED"
+      ],
+      "stdout": "{\"data\":{\"closeIssue\":{\"issue\":{\"state\":\"CLOSED\"}}}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "-f",
+        "query=\n  query($id: ID!) {\n    node(id: $id) {\n      ... on Issue {\n        \n  id number state repository { nameWithOwner }\n  parent { id number repository { nameWithOwner } }\n\n        subIssues(first: 100) { totalCount nodes { state stateReason } }\n      }\n    }\n  }\n",
+        "-f",
+        "id=I_430"
+      ],
+      "stdout": "{\"data\":{\"node\":{\"id\":\"I_430\",\"number\":430,\"repository\":{\"nameWithOwner\":\"example/project\"},\"state\":\"OPEN\",\"parent\":{\"id\":\"I_428\",\"number\":428,\"repository\":{\"nameWithOwner\":\"example/project\"}},\"subIssues\":{\"nodes\":[{\"state\":\"CLOSED\",\"stateReason\":\"COMPLETED\"},{\"state\":\"CLOSED\",\"stateReason\":\"COMPLETED\"},{\"state\":\"CLOSED\",\"stateReason\":\"COMPLETED\"}],\"totalCount\":3}}}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "-f",
+        "query=\n  mutation($id: ID!, $reason: IssueClosedStateReason!) {\n    closeIssue(input: { issueId: $id, stateReason: $reason }) { issue { state } }\n  }\n",
+        "-f",
+        "id=I_430",
+        "-f",
+        "reason=COMPLETED"
+      ],
+      "stdout": "{\"data\":{\"closeIssue\":{\"issue\":{\"state\":\"CLOSED\"}}}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "-f",
+        "query=\n  query($id: ID!) {\n    node(id: $id) {\n      ... on Issue {\n        \n  id number state repository { nameWithOwner }\n  parent { id number repository { nameWithOwner } }\n\n        subIssues(first: 100) { totalCount nodes { state stateReason } }\n      }\n    }\n  }\n",
+        "-f",
+        "id=I_428"
+      ],
+      "stdout": "{\"data\":{\"node\":{\"id\":\"I_428\",\"number\":428,\"repository\":{\"nameWithOwner\":\"example/project\"},\"state\":\"OPEN\",\"parent\":null,\"subIssues\":{\"nodes\":[{\"state\":\"CLOSED\",\"stateReason\":\"COMPLETED\"},{\"state\":\"CLOSED\",\"stateReason\":\"COMPLETED\"}],\"totalCount\":2}}}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "-f",
+        "query=\n  mutation($id: ID!, $reason: IssueClosedStateReason!) {\n    closeIssue(input: { issueId: $id, stateReason: $reason }) { issue { state } }\n  }\n",
+        "-f",
+        "id=I_428",
+        "-f",
+        "reason=COMPLETED"
+      ],
+      "stdout": "{\"data\":{\"closeIssue\":{\"issue\":{\"state\":\"CLOSED\"}}}}\n",
+      "stderr": "",
+      "status": 0
+    }
+  ],
+  "baseline": [
+    {
+      "args": [
+        "issue",
+        "close",
+        "432"
+      ],
+      "stdout": "",
+      "stderr": "✓ Closed issue example/project#432 (Build the local fixture)\n",
+      "status": 0
+    },
+    {
+      "args": [
+        "issue",
+        "view",
+        "430",
+        "--json",
+        "subIssues"
+      ],
+      "stdout": "{\"subIssues\":{\"nodes\":[{\"id\":\"I_432\",\"number\":432,\"title\":\"Build the local fixture\",\"state\":\"CLOSED\",\"url\":\"https://github.com/example/project/issues/432\"},{\"id\":\"I_433\",\"number\":433,\"title\":\"Compare the baseline\",\"state\":\"CLOSED\",\"url\":\"https://github.com/example/project/issues/433\"},{\"id\":\"I_434\",\"number\":434,\"title\":\"Review the offline gate\",\"state\":\"CLOSED\",\"url\":\"https://github.com/example/project/issues/434\"}],\"totalCount\":3}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "issue",
+        "close",
+        "430"
+      ],
+      "stdout": "",
+      "stderr": "✓ Closed issue example/project#430 (Measure worktree commands)\n",
+      "status": 0
+    },
+    {
+      "args": [
+        "issue",
+        "view",
+        "428",
+        "--json",
+        "subIssues"
+      ],
+      "stdout": "{\"subIssues\":{\"nodes\":[{\"id\":\"I_429\",\"number\":429,\"title\":\"Review budget rules\",\"state\":\"CLOSED\",\"url\":\"https://github.com/example/project/issues/429\"},{\"id\":\"I_430\",\"number\":430,\"title\":\"Measure worktree commands\",\"state\":\"CLOSED\",\"url\":\"https://github.com/example/project/issues/430\"}],\"totalCount\":2}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "issue",
+        "close",
+        "428"
+      ],
+      "stdout": "",
+      "stderr": "✓ Closed issue example/project#428 (Prepare command measurements)\n",
+      "status": 0
+    }
+  ]
+}

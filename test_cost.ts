@@ -30,7 +30,8 @@ const cases = {
     });
   },
   ...Object.fromEntries(scenarios.map(scenario => [scenario.id, () => {
-    const { quill, baseline } = runScenario(scenario);
+    const { quill, baseline, ghCalls } = runScenario(scenario);
+    if (scenario.gh) console.log(`${scenario.id} replayed ${ghCalls.baseline} baseline gh calls`);
     const q = measureRoute(quill);
     const b = measureRoute(baseline);
     const budget = budgets[scenario.id as keyof typeof budgets];

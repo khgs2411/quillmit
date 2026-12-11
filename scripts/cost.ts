@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ghFixturePath, ghProxy, readGhFixture, type GhCall, type GhFixture } from "./cost-gh";
 
 export const BYTES_PER_TOKEN = 4;
 export const PER_CALL_TOKENS = 50;
@@ -44,10 +45,11 @@ function shellWord(value: string) {
   return /^[\w./:=@,^+%-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
-function execute(command: string[], cwd: string, env: NodeJS.ProcessEnv) {
+export function execute(command: string[], cwd: string, env: NodeJS.ProcessEnv, input?: string) {
   const executable = command[0] === "quill" ? quillPath : command[0];
   const result = spawnSync(executable, command.slice(1), {
-    cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    cwd, env, encoding: "utf8", maxBuffer: Infinity, input,
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -61,14 +63,57 @@ type Context = {
   start: string;
   run: (...command: string[]) => string;
   git: (...args: string[]) => string;
+  issue: number;
+  repository: string;
+  parents: number[];
+  sibling: number;
 };
 type Scenario = {
   id: string;
   job: string;
+  live?: boolean;
+  gh?: boolean;
   prepare?: (context: Context) => void;
   quill: (context: Context) => void;
   baseline: (context: Context) => void;
 };
+
+type LinkedIssue = { id: string; number: number; url: string; state: string };
+type IssueConnection = { nodes: LinkedIssue[]; totalCount: number };
+type Issue = { number: number; state: string; subIssues: IssueConnection; blockedBy: IssueConnection };
+const treeFields = "number,title,state,subIssues,blockedBy";
+
+function readIssueTree(context: Context) {
+  const read = (ref: number | string): Issue =>
+    JSON.parse(context.run("gh", "issue", "view", String(ref), "--json", treeFields));
+  const readChild = (child: LinkedIssue) => {
+    const repository = new URL(child.url).pathname.split("/").slice(1, 3).join("/");
+    return { ...read(repository === context.repository ? child.number : child.url), id: child.id };
+  };
+  const root = read(context.issue);
+  const children = root.state === "OPEN" ? root.subIssues.nodes.filter(child => child.state === "OPEN").map(readChild) : [];
+  const groups = children.map(child => ({
+    parent: child,
+    children: child.subIssues.nodes.filter(child => child.state === "OPEN").map(readChild),
+  }));
+  return { root, groups };
+}
+
+function readClaims(context: Context) {
+  const { root, groups } = readIssueTree(context);
+  const eligible = (issue: Issue) => issue.state === "OPEN" &&
+    issue.blockedBy.totalCount === issue.blockedBy.nodes.length &&
+    issue.blockedBy.nodes.every(blocker => blocker.state !== "OPEN");
+  if (!eligible(root)) return;
+  // The tree view stops at the second level, where every candidate is a leaf.
+  const candidates = groups.filter(({ parent }) => eligible(parent)).flatMap(({ parent, children }) =>
+    parent.subIssues.totalCount ? children.filter(eligible) : [parent]);
+  if (!candidates.length) return;
+  const ids = JSON.stringify(candidates.map(issue => issue.id));
+  // gh issue view has no linkedBranches field. Batch both claims in the same read.
+  context.run("gh", "api", "graphql", "-f",
+    `query=query { nodes(ids:${ids}) { ... on Issue { linkedBranches(first:1) { nodes { ref { name repository { nameWithOwner } } } } closedByPullRequestsReferences(first:1,includeClosedPrs:false) { nodes { number repository { nameWithOwner } } } } } }`);
+}
 
 function setup(repo: string, root: string, git: Context["git"]) {
   git("init", "-q", "-b", "main");
@@ -97,6 +142,48 @@ function workerChange(context: Context) {
 
 export const scenarios: Scenario[] = [
   {
+    id: "C1",
+    job: "Read a two-level issue tree",
+    live: true,
+    gh: true,
+    quill: ({ run, issue }) => { run("quill", "issue", "tree", String(issue)); },
+    baseline: readIssueTree,
+  },
+  {
+    id: "C2",
+    job: "List ready issues and claims",
+    live: true,
+    gh: true,
+    quill: ({ run, issue }) => { run("quill", "issue", "tree", String(issue), "--ready"); },
+    baseline: readClaims,
+  },
+  {
+    id: "C3",
+    job: "Close an issue and finished parents",
+    gh: true,
+    quill: ({ run, issue }) => { run("quill", "issue", "close", String(issue), "--cascade"); },
+    baseline: ({ run, issue, parents }) => {
+      run("gh", "issue", "close", String(issue));
+      for (const parent of parents) {
+        const { subIssues }: Issue = JSON.parse(run("gh", "issue", "view", String(parent), "--json", "subIssues"));
+        if (subIssues.totalCount !== subIssues.nodes.length || subIssues.nodes.some(child => child.state === "OPEN")) break;
+        run("gh", "issue", "close", String(parent));
+      }
+    },
+  },
+  {
+    id: "C4",
+    job: "Move a sub-issue after a sibling",
+    gh: true,
+    quill: ({ run, issue, sibling }) => { run("quill", "issue", "move", String(issue), "--after", String(sibling)); },
+    baseline: ({ run, issue, sibling, parents }) => {
+      const id = (number: number): string => JSON.parse(run("gh", "issue", "view", String(number), "--json", "id")).id;
+      run("gh", "api", "graphql", "-f",
+        "query=mutation($parent:ID!,$child:ID!,$sibling:ID!){reprioritizeSubIssue(input:{issueId:$parent,subIssueId:$child,afterId:$sibling}){issue{id}}}",
+        "-f", `child=${id(issue)}`, "-f", `sibling=${id(sibling)}`, "-f", `parent=${id(parents[0])}`);
+    },
+  },
+  {
     id: "C5",
     job: "Create a task worktree",
     quill: ({ run }) => { run("quill", "worktree", "create", "--branch", branch, "--from", "main", "--no-preview"); },
@@ -105,6 +192,7 @@ export const scenarios: Scenario[] = [
   {
     id: "C6",
     job: "List worktrees and their state",
+    live: true,
     prepare: context => {
       worktree(context);
       writeFileSync(join(context.repo, target, "file"), "pending change\n");
@@ -150,42 +238,78 @@ export const scenarios: Scenario[] = [
   },
 ];
 
-function runRoute(scenario: Scenario, side: "quill" | "baseline"): Route {
+type Live = { repo: string; issue: number; repository: string; gh: string };
+
+function runRoute(scenario: Scenario, side: "quill" | "baseline", fixture?: GhFixture, live?: Live) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "quill-cost-")));
   try {
-    const repo = join(root, "repo");
+    const repo = live?.repo ?? join(root, "repo");
     const bin = join(root, "bin");
-    mkdirSync(repo);
+    if (!live) mkdirSync(repo);
     mkdirSync(bin);
-    writeFileSync(join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' 'Unexpected gh call in offline cost scenario' >&2\nexit 1\n", { mode: 0o755 });
-    const env = {
-      ...process.env,
-      PATH: `${bin}:${process.env.PATH}`, LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1",
+    const proxy = ghProxy(bin, root, fixture?.[side], scenario.gh ? live?.gh : undefined);
+    const isolated = {
+      LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_COUNT: "0", GIT_ALLOW_PROTOCOL: "file",
       GIT_AUTHOR_NAME: "Cost Fixture", GIT_COMMITTER_NAME: "Cost Fixture",
       GIT_AUTHOR_EMAIL: "fixture@example.com", GIT_COMMITTER_EMAIL: "fixture@example.com",
       GIT_AUTHOR_DATE: "2026-12-11T00:00:00Z", GIT_COMMITTER_DATE: "2026-12-11T00:00:00Z",
       XDG_CONFIG_HOME: join(root, "config"), XDG_CACHE_HOME: join(root, "cache"),
     };
+    // A caller's Git directory, index, template, or config overrides must not leak into a fixture.
+    const environment = live ? process.env : Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+    );
+    const env = {
+      ...environment, ...(!live && isolated), ...proxy.env,
+      PATH: `${bin}:${process.env.PATH}`, GH_PROMPT_DISABLED: "1",
+      GH_REPO: fixture?.repository, GIT_OPTIONAL_LOCKS: "0",
+    };
     const git = (...args: string[]) => execute(["git", ...args], repo, env).stdout;
-    const start = setup(repo, root, git);
+    const start = live ? "" : setup(repo, root, git);
     const calls: Call[] = [];
     // The machine's temporary directory name is irrelevant to the fixture's cost.
-    const stable = (value: string) => value.replaceAll(root, fixturePath);
+    const stable = (value: string) => live ? value : value.replaceAll(root, fixturePath);
     const run = (...command: string[]) => {
       const { stdout, stderr } = execute(command, repo, env);
       calls.push({ command: command.map(arg => shellWord(stable(arg))).join(" "), stdout: stable(stdout), stderr: stable(stderr) });
       return stdout;
     };
-    const context = { repo, start, run, git };
-    scenario.prepare?.(context);
+    const context = {
+      repo, start, run, git,
+      issue: live?.issue ?? fixture?.issue ?? 0,
+      repository: live?.repository ?? fixture?.repository ?? "",
+      parents: fixture?.parents ?? [],
+      sibling: fixture?.sibling ?? 0,
+    };
+    if (!live) scenario.prepare?.(context);
     scenario[side](context);
-    return { calls };
+    const gh = proxy.calls();
+    if (fixture && gh.length !== fixture[side].length) {
+      throw new Error(`${scenario.id} ${side} used ${gh.length} of ${fixture[side].length} recorded gh calls`);
+    }
+    return { route: { calls } satisfies Route, gh };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }
 
-export function runScenario(scenario: Scenario) {
-  return { quill: runRoute(scenario, "quill"), baseline: runRoute(scenario, "baseline") };
+export function runScenario(scenario: Scenario, live?: Live) {
+  const current = scenario.live ? live : undefined;
+  const fixture = scenario.gh && !current ? readGhFixture(scenario.id) : undefined;
+  const quill = runRoute(scenario, "quill", fixture, current);
+  const baseline = runRoute(scenario, "baseline", fixture, current);
+  return {
+    quill: quill.route, baseline: baseline.route,
+    ghCalls: { quill: quill.gh.length, baseline: baseline.gh.length },
+    recording: current && scenario.gh ? {
+      issue: current.issue, repository: current.repository, quill: quill.gh, baseline: baseline.gh,
+    } satisfies GhFixture : undefined,
+  };
+}
+
+export function writeGhRecording(id: string, recording: GhFixture) {
+  const path = ghFixturePath(id);
+  writeFileSync(path, JSON.stringify(recording, null, 2) + "\n");
+  return path;
 }

@@ -119,7 +119,7 @@ const cases = {
       ["C1.json", "C2.json"]);
   },
   "UTF-8 estimate"() {
-    assert.equal(estimateTokens("é🙂ab"), 2);
+    assert.equal(estimateTokens("é🙂ab"), 8 / 2.2);
   },
   "two-call route includes overhead and both streams"() {
     assert.equal(measureRoute({
@@ -127,7 +127,7 @@ const cases = {
         { command: "git status", stdout: "OK", stderr: "" },
         { command: "git diff", stdout: "", stderr: "warn" },
       ],
-    }), 106);
+    }), 111);
   },
   "lowered budget fails with the regression message"() {
     assert.deepEqual(budgetMessages("C5", 101, 120, { quill: 100, baseline: 120 }), {
@@ -151,12 +151,13 @@ const cases = {
       id, job: "Job", baseline,
       quill: { calls: [call], providerTokens: id === "C8" ? undefined : 2600 },
     }));
-    assert.equal(measureRoute(rows[1].quill), 52);
-    assert.equal(measureRoute(baseline), 53);
-    const [, worktree, commit, pr] = formatReport(rows).split("\n");
-    assert.match(worktree, /^C8\s+Job\s+1 \/ 52\s+1 \/ 53\s+0.98\s+-$/);
-    assert.match(commit, /^C9\s+Job\s+1 \/ 52\s+1 \/ 53\s+0.98\s+2600$/);
-    assert.match(pr, /^C10\s+Job\s+1 \/ 52\s+1 \/ 53\s+0.98\s+2600$/);
+    assert.equal(measureRoute(rows[1].quill), 54);
+    assert.equal(measureRoute(baseline), 56);
+    const [, worktree, commit, pr, estimates] = formatReport(rows).split("\n");
+    assert.match(worktree, /^C8\s+Job\s+1 \/ 54\s+1 \/ 56\s+0.96\s+-$/);
+    assert.match(commit, /^C9\s+Job\s+1 \/ 54\s+1 \/ 56\s+0.96\s+2600$/);
+    assert.match(pr, /^C10\s+Job\s+1 \/ 54\s+1 \/ 56\s+0.96\s+2600$/);
+    assert.equal(estimates, "estimated UTF-8 bytes ÷ BYTES_PER_TOKEN (2.2); estimated PER_CALL_TOKENS = 50; estimated provider tokens from fake prompt and response bytes ÷ BYTES_PER_TOKEN (2.2).");
   },
   ...Object.fromEntries(scenarios.map(scenario => [scenario.id, () => {
     const { quill, baseline, ghCalls } = runScenario(scenario);

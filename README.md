@@ -1154,6 +1154,30 @@ has no effect:
 
 With none ready, it prints `No ready issues under #<root>.` and exits `0`.
 
+An issue someone has started is **claimed**: it has a linked branch (from
+`gh issue develop`, say), or an open pull request that will close it. A claimed
+issue is left out of the ready list and named on a line after it, with its
+first pull request, or its first branch when it has none, so an abandoned
+claim stays visible:
+
+```text
+claimed: #433 (pull request #451), #434 (branch feature/floor-measure)
+```
+
+A **finished parent** is an open issue whose sub-issues are all closed, which
+happens when a pull request's `Closes #n` closes the last one: GitHub doesn't
+close the parent. `--ready` names those it read in full (the root and the first
+level) on the last line:
+
+```text
+finished, still open: #441
+```
+
+`--ready` changes nothing. To close a finished parent and any parents it
+finishes, run `quill issue close <parent> --cascade`. A pull request or branch
+in another repository is written `<owner>/<repo>#<n>` or
+`<owner>/<repo>:<branch>`.
+
 ### Close an issue
 
 `quill issue close <number>` closes the issue as `completed`, or as not

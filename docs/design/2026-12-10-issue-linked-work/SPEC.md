@@ -56,8 +56,9 @@ claimed: #433 (pull request #451), #434 (branch feature/floor-measure)
 ### I1.4b Finished parents are named
 
 A **finished parent** is an open issue in the tree that has sub-issues, all of
-them closed. `--ready` ends with one line naming each finished parent, after
-the `claimed:` line:
+them closed. `--ready` ends with one line naming each finished parent whose
+sub-issues it read in full (the root and the first level; I1.3 bounds the
+depth), after the `claimed:` line:
 
 ```
 finished, still open: #441

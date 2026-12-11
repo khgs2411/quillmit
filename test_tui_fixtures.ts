@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const SOURCE = import.meta.dir;
+export function installTuiFake(bin: string, name: "codex" | "gh") {
+  const path = join(bin, name);
+  writeFileSync(path, `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$TUI_FIXTURE_SCRIPT" --fake-${name} "$@"\n`);
+  chmodSync(path, 0o755);
+}
+
 export class Fixture {
   root = realpathSync(mkdtempSync(join(tmpdir(), "quill-tui-")));
   repo: string;
@@ -41,11 +47,8 @@ export class Fixture {
         writeFileSync(join(this.repo, "file"), "feature\n");
         this.git("commit", "-qam", "Feature");
       } else writeFileSync(join(this.root, "proposal"), "Branch: issue/retries\nExisting: -\nReason: A focused branch for retry behavior.\n");
-      for (const name of kind === "pr" ? ["codex", "gh"] : ["codex"]) {
-        const path = join(this.bin, name);
-        writeFileSync(path, `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$TUI_FIXTURE_SCRIPT" --fake-${name} "$@"\n`);
-        chmodSync(path, 0o755);
-      }
+      installTuiFake(this.bin, "codex");
+      if (kind === "pr") installTuiFake(this.bin, "gh");
     } catch (error) { this.cleanup(); throw error; }
   }
   git(...args: (string | { cwd: string })[]) {
@@ -62,19 +65,25 @@ if (import.meta.main) {
   const [mode, ...args] = process.argv.slice(2), root = process.env.FLOW_ROOT!;
   if (mode === "--fake-codex") {
     const prompt = await Bun.stdin.text();
+    let response: string;
     if (process.env.TUI_FIXTURE_KIND === "pr") {
       const base = prompt.match(/Base branch: (.*)/)![1];
       const generated = join(root, "generated");
-      const { appendFileSync } = await import("node:fs");
       appendFileSync(generated, base + "\n");
-      writeFileSync(args[args.indexOf("-o") + 1], `Title for ${base}\n\nBody for ${base}\n`);
+      response = `Title for ${base}\n\nBody for ${base}\n`;
     } else {
       writeFileSync(join(root, "prompt"), prompt);
       const { existsSync } = await import("node:fs");
       if (existsSync(join(root, "fail-provider"))) process.exit(1);
-      const outputIndex = args.indexOf("-o");
-      assert(outputIndex >= 0 && outputIndex + 1 < args.length);
-      writeFileSync(args[outputIndex + 1], readFileSync(join(root, "proposal")));
+      response = readFileSync(join(root, "proposal"), "utf8");
+    }
+    const draft = process.env.TUI_FIXTURE_DRAFT;
+    if (draft) response = readFileSync(draft, "utf8");
+    const outputIndex = args.indexOf("-o");
+    assert(outputIndex >= 0 && outputIndex + 1 < args.length);
+    writeFileSync(args[outputIndex + 1], response);
+    if (process.env.TUI_FIXTURE_USAGE) {
+      appendFileSync(process.env.TUI_FIXTURE_USAGE, JSON.stringify({ prompt, response }) + "\n");
     }
   } else if (mode === "--fake-gh") {
     if (args[0] === "repo" && args[1] === "view") console.log("test/repo");

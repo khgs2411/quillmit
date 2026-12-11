@@ -1,0 +1,101 @@
+{
+  "repository": "example/project",
+  "issue": 432,
+  "parents": [
+    430
+  ],
+  "sibling": 433,
+  "quill": [
+    {
+      "args": [
+        "api",
+        "graphql",
+        "-f",
+        "query=\n  query($owner: String!, $repo: String!, $number: Int!, $sibling: Int!) {\n    repository(owner: $owner, name: $repo) {\n      child: issue(number: $number) { id parent { id number } }\n      sibling: issue(number: $sibling) { id parent { id number } }\n    }\n  }\n",
+        "-F",
+        "owner={owner}",
+        "-F",
+        "repo={repo}",
+        "-F",
+        "number=432",
+        "-F",
+        "sibling=433"
+      ],
+      "stdout": "{\"data\":{\"repository\":{\"child\":{\"id\":\"I_432\",\"parent\":{\"id\":\"I_430\",\"number\":430}},\"sibling\":{\"id\":\"I_433\",\"parent\":{\"id\":\"I_430\",\"number\":430}}}}}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "-f",
+        "query=\n    mutation($parent: ID!, $child: ID!, $sibling: ID!) {\n      reprioritizeSubIssue(input: { issueId: $parent, subIssueId: $child, afterId: $sibling }) {\n        issue { id }\n      }\n    }\n  ",
+        "-f",
+        "parent=I_430",
+        "-f",
+        "child=I_432",
+        "-f",
+        "sibling=I_433"
+      ],
+      "stdout": "{\"data\":{\"reprioritizeSubIssue\":{\"issue\":{\"id\":\"I_430\"}}}}\n",
+      "stderr": "",
+      "status": 0
+    }
+  ],
+  "baseline": [
+    {
+      "args": [
+        "issue",
+        "view",
+        "432",
+        "--json",
+        "id"
+      ],
+      "stdout": "{\"id\":\"I_432\"}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "issue",
+        "view",
+        "433",
+        "--json",
+        "id"
+      ],
+      "stdout": "{\"id\":\"I_433\"}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "issue",
+        "view",
+        "430",
+        "--json",
+        "id"
+      ],
+      "stdout": "{\"id\":\"I_430\"}\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "api",
+        "graphql",
+        "-f",
+        "query=mutation($parent:ID!,$child:ID!,$sibling:ID!){reprioritizeSubIssue(input:{issueId:$parent,subIssueId:$child,afterId:$sibling}){issue{id}}}",
+        "-f",
+        "child=I_432",
+        "-f",
+        "sibling=I_433",
+        "-f",
+        "parent=I_430"
+      ],
+      "stdout": "{\"data\":{\"reprioritizeSubIssue\":{\"issue\":{\"id\":\"I_430\"}}}}\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

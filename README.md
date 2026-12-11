@@ -360,6 +360,17 @@ installer does not retain previous packages for offline rollback.
 Use `./quill` to run the source checkout. Changes in the checkout do not update
 an installed copy. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and checks.
 
+`./scripts/measure --exact` counts input tokens through Claude Code (`haiku`
+by default, or the model named by `--model`). It uses the lowest of three
+empty-input counts and retries negative differences twice. Three negative
+differences for the same text exit 1 with
+`Claude Code reported fewer input tokens than for empty text`.
+
+`./scripts/measure --record` writes the C1 and C2 GitHub fixtures for a public
+repository and prints `Wrote <path>` for each. For a private repository it
+exits 1 without writing fixtures and prints
+`Record blocked: <owner>/<repo> is private; fixtures would publish its issues.`
+
 Maintainers use `./deploy` to commit and publish all working-tree changes.
 It runs all tests, including live AI smoke tests, verifies an isolated install,
 waits for CI, publishes the release, then

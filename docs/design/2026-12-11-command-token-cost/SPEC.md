@@ -31,6 +31,10 @@ No quill user sees any change to a command.
    subscription: it sends each text with `claude -p --output-format json` and
    takes the total input tokens (`input_tokens` + `cache_creation_input_tokens`
    + `cache_read_input_tokens`) minus the same total for an empty text. The
+   empty total is the lowest of three calls, and a text whose delta comes out
+   negative is counted again, up to two more times, before the run fails:
+   live runs on 2026-12-11 showed occasional negative deltas from the same
+   inputs. The
    model is `--model`, `haiku` by default. `--exact` also prints the observed
    bytes per token, so `BYTES_PER_TOKEN` can be checked against it.
 2. **Each call costs a fixed amount on top of its text**, the agent's turn
@@ -121,10 +125,14 @@ route. Scenario ids are stable.
   Then one line naming the estimates in force: the bytes-per-token rule or
   `--exact` with its model and the observed bytes per token, and
   `PER_CALL_TOKENS`.
-- **M2.3 `--record`** saves the live `gh` responses for C1 to C4 and C10
-  under `test_fixtures/cost/`, as M1.2 reads them, and prints each file
-  written. It scrubs nothing; the lead reviews the files before committing,
-  and gitleaks runs over them.
+- **M2.3 `--record`** saves the live `gh` responses for the read-only
+  scenarios C1 and C2 under `test_fixtures/cost/`, as M1.2 reads them, and
+  prints each file written. C3, C4 and C10 change GitHub, so their fixtures
+  stay synthetic, in the shape of the real responses. Quillmit is public, so
+  `--record` refuses a private repository with
+  `Record blocked: <owner>/<repo> is private; fixtures would publish its issues.`
+  and exits 1. It scrubs nothing; the lead reviews the files before
+  committing, and gitleaks runs over them.
 
 ## Tech Stack
 

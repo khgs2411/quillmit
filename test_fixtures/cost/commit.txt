@@ -1,0 +1,4 @@
+Bound delivery retries by elapsed time
+
+Keep the worker responsive during a sustained outage. Retain the existing
+attempt limit and document the backoff in the delivery configuration.

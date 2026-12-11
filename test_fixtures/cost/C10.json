@@ -1,0 +1,59 @@
+{
+  "repository": "example/project",
+  "issue": 0,
+  "quill": [
+    {
+      "args": [
+        "repo",
+        "view",
+        "<fixture>/remote.git",
+        "--json",
+        "nameWithOwner",
+        "--jq",
+        ".nameWithOwner"
+      ],
+      "stdout": "example/project\n",
+      "stderr": "",
+      "status": 0
+    },
+    {
+      "args": [
+        "pr",
+        "create",
+        "--repo",
+        "<fixture>/remote.git",
+        "--base",
+        "main",
+        "--assignee",
+        "@me",
+        "--title",
+        "Bound delivery retries by elapsed time",
+        "--body-file",
+        "<body-file>"
+      ],
+      "stdout": "https://github.com/example/project/pull/19\n",
+      "stderr": "",
+      "status": 0,
+      "body": "Add an elapsed-time limit alongside the attempt limit so a failing destination\ncannot hold a worker indefinitely. Expose the delay and ceiling together in the\ndelivery configuration so operators can tune them for slow destinations.\n\nThe defaults keep the current retry schedule within a single delivery window.\n"
+    }
+  ],
+  "baseline": [
+    {
+      "args": [
+        "pr",
+        "create",
+        "--base",
+        "main",
+        "--assignee",
+        "@me",
+        "--title",
+        "Bound delivery retries by elapsed time",
+        "--body",
+        "Add an elapsed-time limit alongside the attempt limit so a failing destination\ncannot hold a worker indefinitely. Expose the delay and ceiling together in the\ndelivery configuration so operators can tune them for slow destinations.\n\nThe defaults keep the current retry schedule within a single delivery window."
+      ],
+      "stdout": "https://github.com/example/project/pull/19\n",
+      "stderr": "",
+      "status": 0
+    }
+  ]
+}

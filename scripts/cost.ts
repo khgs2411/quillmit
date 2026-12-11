@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ghFixturePath, ghProxy, readGhFixture, type GhCall, type GhFixture } from "./cost-gh";
+import { fixtureDirectory, ghFixturePath, ghProxy, readGhFixture, type GhFixture } from "./cost-gh";
+import { installTuiFake } from "../test_tui_fixtures";
 
 export const BYTES_PER_TOKEN = 4;
 export const PER_CALL_TOKENS = 50;
@@ -67,12 +68,14 @@ type Context = {
   repository: string;
   parents: number[];
   sibling: number;
+  draft: string;
 };
 type Scenario = {
   id: string;
   job: string;
   live?: boolean;
   gh?: boolean;
+  providerDraft?: string;
   prepare?: (context: Context) => void;
   quill: (context: Context) => void;
   baseline: (context: Context) => void;
@@ -138,6 +141,18 @@ function workerChange(context: Context) {
   worktree(context);
   writeFileSync(join(context.repo, target, "file"), "worker change\n");
   context.git("-C", target, "commit", "-qam", "Worker change");
+}
+
+function stageDeliveryConfig({ repo, git }: Context) {
+  writeFileSync(join(repo, "delivery.conf"), [
+    "# Retry failed deliveries while the worker still owns the job.",
+    "delivery.retry.max_attempts=5",
+    "delivery.retry.initial_delay_ms=200",
+    "delivery.retry.max_delay_ms=2000",
+    "delivery.retry.max_elapsed_ms=10000",
+    "",
+  ].join("\n"));
+  git("add", "delivery.conf");
 }
 
 export const scenarios: Scenario[] = [
@@ -236,9 +251,48 @@ export const scenarios: Scenario[] = [
       run("git", "branch", "-d", branch);
     },
   },
+  {
+    id: "C9",
+    job: "Commit staged changes",
+    providerDraft: "commit.txt",
+    prepare: stageDeliveryConfig,
+    quill: ({ run }) => { run("quill", "-c"); },
+    baseline: ({ run, draft }) => {
+      run("git", "diff", "--staged");
+      run("git", "commit", "-m", draft.trimEnd());
+    },
+  },
+  {
+    id: "C10",
+    job: "Open a pull request",
+    gh: true,
+    providerDraft: "pr.txt",
+    prepare: context => {
+      context.git("switch", "-qc", branch);
+      stageDeliveryConfig(context);
+      context.git("commit", "-qm", "Set delivery retry limits");
+      context.git("push", "-qu", "origin", branch);
+    },
+    quill: ({ run }) => { run("quill", "pr", "--base", "main", "--no-preview"); },
+    baseline: ({ run, draft }) => {
+      const [title, ...body] = draft.trimEnd().split("\n\n");
+      run("git", "log", "--oneline", "main..HEAD");
+      run("git", "diff", "main...HEAD");
+      run("gh", "pr", "create", "--base", "main", "--assignee", "@me", "--title", title, "--body", body.join("\n\n"));
+    },
+  },
 ];
 
 type Live = { repo: string; issue: number; repository: string; gh: string };
+
+function providerUsage(path: string) {
+  const calls = readFileSync(path, "utf8").trimEnd().split("\n");
+  const tokens = calls.reduce((total, line) => {
+    const { prompt, response }: { prompt: string; response: string } = JSON.parse(line);
+    return total + estimateTokens(prompt) + estimateTokens(response);
+  }, 0);
+  return Math.ceil(tokens);
+}
 
 function runRoute(scenario: Scenario, side: "quill" | "baseline", fixture?: GhFixture, live?: Live) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "quill-cost-")));
@@ -248,6 +302,15 @@ function runRoute(scenario: Scenario, side: "quill" | "baseline", fixture?: GhFi
     if (!live) mkdirSync(repo);
     mkdirSync(bin);
     const proxy = ghProxy(bin, root, fixture?.[side], scenario.gh ? live?.gh : undefined);
+    const draftPath = scenario.providerDraft && join(fixtureDirectory, scenario.providerDraft);
+    const usage = join(root, "provider.jsonl");
+    if (draftPath && side === "quill") {
+      installTuiFake(bin, "codex");
+      const config = join(root, "config", "quillmit");
+      mkdirSync(config, { recursive: true });
+      writeFileSync(join(config, "quill.config"), "DEFAULT_PROVIDER=codex\nCODEX_FALLBACK_MODEL=\n");
+      if (!scenario.gh) writeFileSync(join(root, "proposal"), readFileSync(draftPath));
+    }
     const isolated = {
       LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_COUNT: "0", GIT_ALLOW_PROTOCOL: "file",
@@ -264,6 +327,11 @@ function runRoute(scenario: Scenario, side: "quill" | "baseline", fixture?: GhFi
       ...environment, ...(!live && isolated), ...proxy.env,
       PATH: `${bin}:${process.env.PATH}`, GH_PROMPT_DISABLED: "1",
       GH_REPO: fixture?.repository, GIT_OPTIONAL_LOCKS: "0",
+      ...(draftPath && {
+        FLOW_ROOT: root, TUI_FIXTURE_SCRIPT: join(import.meta.dir, "..", "test_tui_fixtures.ts"),
+        TUI_FIXTURE_KIND: scenario.gh ? "pr" : "worktree", TUI_FIXTURE_DRAFT: draftPath,
+        TUI_FIXTURE_USAGE: usage, TMPDIR: root,
+      }),
     };
     const git = (...args: string[]) => execute(["git", ...args], repo, env).stdout;
     const start = live ? "" : setup(repo, root, git);
@@ -281,6 +349,7 @@ function runRoute(scenario: Scenario, side: "quill" | "baseline", fixture?: GhFi
       repository: live?.repository ?? fixture?.repository ?? "",
       parents: fixture?.parents ?? [],
       sibling: fixture?.sibling ?? 0,
+      draft: draftPath ? readFileSync(draftPath, "utf8") : "",
     };
     if (!live) scenario.prepare?.(context);
     scenario[side](context);
@@ -288,7 +357,12 @@ function runRoute(scenario: Scenario, side: "quill" | "baseline", fixture?: GhFi
     if (fixture && gh.length !== fixture[side].length) {
       throw new Error(`${scenario.id} ${side} used ${gh.length} of ${fixture[side].length} recorded gh calls`);
     }
-    return { route: { calls } satisfies Route, gh };
+    const route: Route = { calls };
+    if (draftPath) {
+      if (side === "quill") route.providerTokens = providerUsage(usage);
+      else route.written = context.draft.trimEnd();
+    }
+    return { route, gh };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -1,0 +1,7 @@
+Bound delivery retries by elapsed time
+
+Add an elapsed-time limit alongside the attempt limit so a failing destination
+cannot hold a worker indefinitely. Expose the delay and ceiling together in the
+delivery configuration so operators can tune them for slow destinations.
+
+The defaults keep the current retry schedule within a single delivery window.

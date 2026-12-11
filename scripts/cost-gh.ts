@@ -1,9 +1,9 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 export const fixtureDirectory = join(import.meta.dir, "..", "test_fixtures", "cost");
-export type GhCall = { args: string[]; stdout: string; stderr: string; status: number };
+export type GhCall = { args: string[]; stdout: string; stderr: string; status: number; body?: string };
 export type GhFixture = { issue: number; repository: string; parents?: number[]; sibling?: number } &
   Record<"quill" | "baseline", GhCall[]>;
 
@@ -50,7 +50,11 @@ function proxyMain(args: string[]) {
   } else {
     const index = readFileSync(log, "utf8").split("\n").length - 1;
     const expected: GhCall | undefined = JSON.parse(readFileSync(replay, "utf8"))[index];
-    if (!expected || JSON.stringify(expected.args) !== JSON.stringify(args)) {
+    const actualArgs = args.map(arg => arg.replaceAll(dirname(log), "<fixture>"));
+    const bodyIndex = args.indexOf("--body-file");
+    const body = bodyIndex < 0 ? undefined : readFileSync(args[bodyIndex + 1], "utf8");
+    if (bodyIndex >= 0) actualArgs[bodyIndex + 1] = "<body-file>";
+    if (!expected || JSON.stringify(expected.args) !== JSON.stringify(actualArgs) || expected.body !== body) {
       throw new Error(`Unexpected gh call #${index + 1}: ${args.join(" ")}`);
     }
     reply = expected;

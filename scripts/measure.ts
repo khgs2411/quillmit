@@ -61,7 +61,10 @@ export function formatReport(
   const textRule = model
     ? `--exact (${model}), observed ${textTokens ? (bytes / textTokens).toFixed(2) : "unavailable"} bytes/token`
     : `estimated UTF-8 bytes ÷ BYTES_PER_TOKEN (${BYTES_PER_TOKEN})`;
-  return [...table, `${textRule}; estimated PER_CALL_TOKENS = ${PER_CALL_TOKENS}.`].join("\n");
+  const providerRule = rows.some(row => row.quill.providerTokens !== undefined)
+    ? `; estimated provider tokens from fake prompt and response bytes ÷ BYTES_PER_TOKEN (${BYTES_PER_TOKEN})`
+    : "";
+  return [...table, `${textRule}; estimated PER_CALL_TOKENS = ${PER_CALL_TOKENS}${providerRule}.`].join("\n");
 }
 
 function main() {

@@ -6,5 +6,7 @@
   "C5": { "quill": 111, "baseline": 220 },
   "C6": { "quill": 104, "baseline": 223 },
   "C7": { "quill": 84, "baseline": 344 },
-  "C8": { "quill": 121, "baseline": 265 }
+  "C8": { "quill": 121, "baseline": 265 },
+  "C9": { "quill": 264, "baseline": 315 },
+  "C10": { "quill": 187, "baseline": 456 }
 }

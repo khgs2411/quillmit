@@ -1,6 +1,6 @@
 # Spec Delta: `--ready` sees linked work and finished parents
 
-Status: proposed
+Status: implemented
 
 Changes [Issue tree commands — V1](../2026-12-10-issue-tree-commands/SPEC.md),
 section I1.4. Everything else in that spec stands.

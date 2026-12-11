@@ -22,8 +22,9 @@ No quill user sees any change to a command.
 
 ### Assumptions (correct any before approval)
 
-1. **Tokens are estimated as UTF-8 bytes ÷ 4**, a named default in one place
-   (`BYTES_PER_TOKEN = 4`). Both sides of a comparison use the same estimate,
+1. **Tokens are estimated as UTF-8 bytes ÷ 2.2**, a named default in one place
+   (`BYTES_PER_TOKEN = 2.2`), the ratio `--exact` observed on Haiku for
+   these outputs on 2026-12-11 (Liad chose it over the first guess of 4). Both sides of a comparison use the same estimate,
    so the ratio holds even where the absolute count is off. Anthropic ships no
    local tokenizer for current models, and its counting endpoint needs an API
    key, which this effort doesn't use (Liad, 2026-12-11). For exact counts,

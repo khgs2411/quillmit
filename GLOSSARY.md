@@ -71,3 +71,17 @@ _Avoid_: stale parent, done epic
 **Cascade**:
 Closing a parent issue because its last open sub-issue just closed, repeated up the **Issue tree** until a parent still has an open sub-issue.
 _Avoid_: auto-close, roll-up
+
+### Token cost
+
+**Token cost**:
+The tokens one job puts through the calling agent's context when done one way: the commands it types, the output it reads, a fixed amount per call, and any text it must read or write for the job.
+_Avoid_: price, overhead, verbosity
+
+**Baseline route**:
+The cheapest plain `git` or `gh` calls an agent would plausibly make for the same job a quill command does, against which that command's **Token cost** is compared.
+_Avoid_: naive route, manual way
+
+**Known loss**:
+A job whose quill command doesn't cost fewer tokens than its **Baseline route**, recorded with the issue that tracks making it cheaper.
+_Avoid_: exception, waiver

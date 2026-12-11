@@ -329,7 +329,7 @@ test_help_documents_non_interactive_workflows() {
 test_agent_guide_keeps_commit_and_pr_basics_within_budget() {
   local guide="$(<"$ROOT/QUILLMIT.md")" bytes
   bytes=$(wc -c < "$ROOT/QUILLMIT.md")
-  (( bytes <= 900 )) || fail "Agent Guide exceeds the 900-byte budget: $bytes bytes"
+  (( bytes <= 1200 )) || fail "Agent Guide exceeds the 1,200-byte budget: $bytes bytes"
   assert_contains "$guide" '`quill -c`'
   assert_contains "$guide" '`quill -a -c`'
   assert_contains "$guide" '`cd` to the worktree in one call, then `quill -c` alone. The shell keeps its directory.'
@@ -344,6 +344,7 @@ test_agent_guide_keeps_commit_and_pr_basics_within_budget() {
   assert_contains "$guide" '`--prompt '
   assert_contains "$guide" '`sweep --pull` fast-forwards the main checkout first.'
   assert_contains "$guide" 'Failed pull sweeps nothing.'
+  assert_contains "$guide" '`quill issue tree <n>`'
 
   local worktree_pointer
   worktree_pointer=$(grep -F -- '- **Worktrees:**' "$ROOT/QUILLMIT.md") || fail 'Agent Guide is missing the Worktree pointer'
@@ -1818,6 +1819,7 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
 - `quill --prepare` writes the message only.
 - PR: after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
 - **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`. `list`, `remove`, `land` (local). `sweep --pull` fast-forwards the main checkout first. Failed pull sweeps nothing. `--discard-ignored` (remove/land/sweep) deletes ignored files, even `.env`. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
+- **Issues:** `quill issue tree <n>` reads sub-issues and open blockers in one call, cheaper than `gh`. `--ready` lists free ones, `--bodies` adds text. `close <n> --cascade` closes finished parents. `quill issue --help`.
 
 Plain `quill` needs a TTY.
 GUIDE

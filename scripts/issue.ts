@@ -1,11 +1,14 @@
 type IssueRef = { number: number; repository: { nameWithOwner: string } };
 type IssueState = { state: "OPEN" | "CLOSED"; stateReason: string | null };
 type Connection<T> = { totalCount: number; nodes: T[] };
+type BranchRef = { name: string; repository: IssueRef["repository"] };
 type TreeIssue = IssueRef & IssueState & {
   title: string;
   body: string;
   blockedBy: Connection<IssueRef & IssueState>;
   issueDependenciesSummary: { blockedBy: number };
+  linkedBranches: Connection<{ ref: BranchRef | null } | null>;
+  closedByPullRequestsReferences: Connection<IssueRef | null> | null;
   subIssues?: Connection<TreeIssue>;
 };
 type GraphError = { type?: string; path?: string[] };
@@ -41,6 +44,14 @@ const treeQuery = `
     number title body state stateReason repository { nameWithOwner }
     blockedBy(first: 20) { totalCount nodes { number state repository { nameWithOwner } } }
     issueDependenciesSummary { blockedBy }
+    linkedBranches(first: 1) {
+      totalCount
+      nodes { ref { name repository { nameWithOwner } } }
+    }
+    closedByPullRequestsReferences(first: 1, includeClosedPrs: false) {
+      totalCount
+      nodes { number repository { nameWithOwner } }
+    }
   }
 `;
 const repositoryFields = ["-F", "owner={owner}", "-F", "repo={repo}"];
@@ -158,16 +169,32 @@ function printOutline(issue: TreeIssue, repo: string, bodies: boolean, all: bool
   for (const child of children?.nodes ?? []) printOutline(child, repo, bodies, all, indent + "  ");
 }
 
+function claimReference(issue: TreeIssue, repo: string): string | undefined {
+  const pullRequest = issue.closedByPullRequestsReferences?.nodes?.[0];
+  if (pullRequest) return `pull request ${issueReference(pullRequest, repo)}`;
+  const branch = issue.linkedBranches.nodes?.[0]?.ref;
+  if (branch) {
+    const name = branch.repository.nameWithOwner;
+    return `branch ${name === repo ? branch.name : `${name}:${branch.name}`}`;
+  }
+}
+
 function printReady(root: TreeIssue, repo: string, bodies: boolean) {
   const eligible = (issue: TreeIssue) => issue.state === "OPEN" && issue.issueDependenciesSummary.blockedBy === 0;
   const leaf = (issue: TreeIssue) => !issue.subIssues?.totalCount;
+  const claimed: string[] = [];
   let printed = false;
   if (eligible(root)) {
     const children = root.subIssues!.nodes.filter(eligible);
     const groups = [root, ...children.filter(child => !leaf(child))];
     for (const parent of groups) {
       const candidates = parent === root ? children : parent.subIssues!.nodes.filter(eligible);
-      const ready = candidates.filter(leaf);
+      const ready: TreeIssue[] = [];
+      for (const issue of candidates.filter(leaf)) {
+        const claim = claimReference(issue, repo);
+        if (claim) claimed.push(`${issueReference(issue, repo)} (${claim})`);
+        else ready.push(issue);
+      }
       if (!ready.length) continue;
       console.log(`${issueReference(parent, repo)} ${parent.title}`);
       printBody(parent, "", bodies);
@@ -179,6 +206,7 @@ function printReady(root: TreeIssue, repo: string, bodies: boolean) {
     }
   }
   if (!printed) console.log(`No ready issues under #${root.number}.`);
+  if (claimed.length) console.log(`claimed: ${claimed.join(", ")}`);
 }
 
 function tree(number: number, flags: string[]) {

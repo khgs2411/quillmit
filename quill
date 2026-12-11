@@ -173,6 +173,7 @@ Usage:
   quill issue --help
 
 --ready skips issues with linked work and lists them on a claimed: line.
+It ends with a finished, still open: line for open parents with all sub-issues closed.
 TEXT
 }
 

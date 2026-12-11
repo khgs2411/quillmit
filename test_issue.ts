@@ -142,7 +142,7 @@ const cases: Record<string, () => void> = {
   },
   usage() {
     fixture([], f => {
-      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue --help\n\n--ready skips issues with linked work and lists them on a claimed: line.\n";
+      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue --help\n\n--ready skips issues with linked work and lists them on a claimed: line.\nIt ends with a finished, still open: line for open parents with all sub-issues closed.\n";
       f.run(["--help"], { stdout: usage });
       f.run(["tree", "428", "--repo", "here"], { stderr: usage, status: 1 });
       f.run(["tree", "-428"], { stderr: usage, status: 1 });
@@ -214,6 +214,38 @@ const cases: Record<string, () => void> = {
     fixture([{ response }], f => {
       f.run(["tree", "428", "--ready"], {
         stdout: "#428 Root\n  #432 Ready\nclaimed: #430 (pull request other/project#451), other/project#431 (branch other/project:feature/linked)\n",
+      });
+      assert.equal(f.calls().length, 1);
+    });
+  },
+  finishedParents() {
+    const response = treeResponse(issue(428, "Root", { subIssues: page([
+      issue(429, "Finished", { subIssues: page([issue(440, "Done", closed)]) }),
+      issue(430, "Still open", { subIssues: page([issue(441, "Claimed", {
+        linkedBranches: page([linkedBranch("feature/claimed")]),
+      })]) }),
+      issue(431, "Dropped", { repository: outside, subIssues: page([issue(442, "Dropped", notPlanned)]) }),
+      issue(432, "Closed parent", { ...closed, subIssues: page([issue(443, "Done", closed)]) }),
+      issue(433, "Incomplete page", { subIssues: page([issue(444, "Done", closed)], 2) }),
+    ]) }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], {
+        stdout: "No ready issues under #428.\nclaimed: #441 (branch feature/claimed)\nfinished, still open: #429, other/project#431\n",
+      });
+      const calls = f.calls();
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0].args.slice(0, 2), ["api", "graphql"]);
+      assert.match(calls[0].args[3], /^query=\s*query\(/);
+    });
+  },
+  finishedRoot() {
+    const response = treeResponse(issue(428, "Root", {
+      issueDependenciesSummary: { blockedBy: 1 },
+      subIssues: page([issue(429, "Done", closed)]),
+    }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], {
+        stdout: "No ready issues under #428.\nfinished, still open: #428\n",
       });
       assert.equal(f.calls().length, 1);
     });

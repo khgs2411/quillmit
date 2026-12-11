@@ -179,16 +179,24 @@ function claimReference(issue: TreeIssue, repo: string): string | undefined {
   }
 }
 
+function isFinishedParent(issue: TreeIssue) {
+  const children = issue.subIssues;
+  return issue.state === "OPEN" && children !== undefined && children.totalCount > 0
+    && children.totalCount === children.nodes.length
+    && children.nodes.every(child => child.state === "CLOSED");
+}
+
 function printReady(root: TreeIssue, repo: string, bodies: boolean) {
   const eligible = (issue: TreeIssue) => issue.state === "OPEN" && issue.issueDependenciesSummary.blockedBy === 0;
   const leaf = (issue: TreeIssue) => !issue.subIssues?.totalCount;
+  const children = root.subIssues!.nodes;
   const claimed: string[] = [];
   let printed = false;
   if (eligible(root)) {
-    const children = root.subIssues!.nodes.filter(eligible);
-    const groups = [root, ...children.filter(child => !leaf(child))];
+    const eligibleChildren = children.filter(eligible);
+    const groups = [root, ...eligibleChildren.filter(child => !leaf(child))];
     for (const parent of groups) {
-      const candidates = parent === root ? children : parent.subIssues!.nodes.filter(eligible);
+      const candidates = parent === root ? eligibleChildren : parent.subIssues!.nodes.filter(eligible);
       const ready: TreeIssue[] = [];
       for (const issue of candidates.filter(leaf)) {
         const claim = claimReference(issue, repo);
@@ -207,6 +215,8 @@ function printReady(root: TreeIssue, repo: string, bodies: boolean) {
   }
   if (!printed) console.log(`No ready issues under #${root.number}.`);
   if (claimed.length) console.log(`claimed: ${claimed.join(", ")}`);
+  const finished = [root, ...children].filter(isFinishedParent).map(issue => issueReference(issue, repo));
+  if (finished.length) console.log(`finished, still open: ${finished.join(", ")}`);
 }
 
 function tree(number: number, flags: string[]) {

@@ -1,6 +1,6 @@
 # Spec: Command token cost — V1
 
-Status: proposed
+Status: implemented
 
 ## Objective
 

@@ -81,12 +81,17 @@ Options:
   -f, --full       Same as --add --commit --push.
   --codex, --claude, --gemini, --provider name
                    Select the provider for execution, settings, or --which.
+                   --gemini requires Antigravity CLI (agy). Both Gemini models
+                   default to gemini-4-hydrogen-low.
   --config file    Read this config for execution or --which; settings edit it.
   --verbose        Show provider output while generating.
   --help           Show this guide. --version prints the installed version.
 
 Settings are saved in a personal quill.config and loaded by future runs.
 Settings target the selected provider, otherwise DEFAULT_PROVIDER (Codex by default).
+After model retries, a usage limit switches once to FALLBACK_PROVIDER (codex).
+Set FALLBACK_PROVIDER= to disable it. The same provider is ignored.
+Example: Gemini usage limit reached; switching to Codex
 Reasoning is Codex only. Fast mode supports Codex and Claude; Haiku has no fast mode.
 Claude fast mode is billed as extra usage, not from the subscription allowance.
 TEXT
@@ -240,6 +245,7 @@ WT_CONFIG_REFUSED=0
 INFO_REQUEST=""
 
 DEFAULT_PROVIDER=codex
+FALLBACK_PROVIDER=codex
 CODEX_MODEL=gpt-6-luna
 CODEX_REASONING_EFFORT=low
 CODEX_SERVICE_TIER=fast
@@ -248,8 +254,8 @@ CODEX_FALLBACK_REASONING_EFFORT=low
 CLAUDE_MODEL=claude-haiku-5-5
 CLAUDE_FALLBACK_MODEL=claude-haiku-5-5
 CLAUDE_FAST=false
-GEMINI_MODEL=gemini-3-flash-preview
-GEMINI_FALLBACK_MODEL=gemini-3-flash-preview
+GEMINI_MODEL=gemini-4-hydrogen-low
+GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low
 CODEX_MAX_PROMPT_BYTES=160000
 CLAUDE_MAX_PROMPT_BYTES=160000
 GEMINI_MAX_PROMPT_BYTES=160000
@@ -504,6 +510,11 @@ case "$PROVIDER" in
   *) print -u2 -- "Unknown provider: $PROVIDER"; exit 1 ;;
 esac
 
+case "$FALLBACK_PROVIDER" in
+  ""|codex|claude|gemini) ;;
+  *) print -u2 -- "Unknown fallback provider: $FALLBACK_PROVIDER"; exit 1 ;;
+esac
+
 provider_label() {
   case "$PROVIDER" in
     codex) print -- "Codex" ;;
@@ -554,7 +565,7 @@ if [[ "$SETTINGS_REQUESTED" -eq 1 ]]; then
         SETTINGS_MODEL=gpt-6-luna
         SETTINGS_REASONING=low ;;
       claude) SETTINGS_MODEL=claude-haiku-5-5 ;;
-      gemini) SETTINGS_MODEL=gemini-3-flash-preview ;;
+      gemini) SETTINGS_MODEL=gemini-4-hydrogen-low ;;
     esac
   fi
   if [[ "$PROVIDER" == claude && "$SETTINGS_FAST" == true ]]; then
@@ -638,10 +649,10 @@ if [[ "$PUSH_AFTER_COMMIT" -eq 1 && -n "$NON_COMMIT_MODE_FLAGS" ]]; then
 fi
 
 provider_command() {
-  case "$PROVIDER" in
+  case "${1:-$PROVIDER}" in
     codex) print -- "codex" ;;
     claude) print -- "claude" ;;
-    gemini) print -- "gemini" ;;
+    gemini) print -- "agy" ;;
   esac
 }
 
@@ -664,7 +675,7 @@ if [[ "$WHICH_REQUESTED" -eq 1 ]]; then
       *) print -r -- "Fast: false" ;;
     esac
   else
-    print -r -- "Reasoning: n/a (managed by the $PROVIDER CLI)"
+    print -r -- "Reasoning: n/a (managed by the $(provider_command) CLI)"
     if [[ "$PROVIDER" == claude ]]; then
       print -r -- "Fast: $CLAUDE_FAST"
     else
@@ -674,9 +685,12 @@ if [[ "$WHICH_REQUESTED" -eq 1 ]]; then
   exit 0
 fi
 
-if [[ "$PROVIDER" == claude && "$CLAUDE_FAST" == true && "$NEEDS_PROVIDER" -eq 1 ]]; then
-  validate_claude_fast "$CLAUDE_MODEL" "$CLAUDE_FALLBACK_MODEL" || exit 1
-fi
+validate_provider_settings() {
+  if [[ "$PROVIDER" == claude && "$CLAUDE_FAST" == true && "$NEEDS_PROVIDER" -eq 1 ]]; then
+    validate_claude_fast "$CLAUDE_MODEL" "$CLAUDE_FALLBACK_MODEL"
+  fi
+}
+validate_provider_settings || exit 1
 
 provider_fallback_model() {
   case "$PROVIDER" in
@@ -877,8 +891,8 @@ else
   fi
 fi
 
-if [[ -z "$PR_CREATE_FROM" && "$WT_SCRIPTED" -eq 0 ]]; then
-  CLI="$(provider_command)"
+load_provider() {
+  CLI="$1"
   MODEL="$(provider_model)"
   FALLBACK_MODEL="$(provider_fallback_model)"
   MAX_PROMPT_BYTES="$(provider_max_prompt_bytes)"
@@ -886,9 +900,12 @@ if [[ -z "$PR_CREATE_FROM" && "$WT_SCRIPTED" -eq 0 ]]; then
 
   if [[ ! "$MAX_PROMPT_BYTES" =~ '^[0-9]+$' || "$MAX_PROMPT_BYTES" -lt 20000 ]]; then
     print -u2 -- "Invalid ${PROVIDER:u}_MAX_PROMPT_BYTES: $MAX_PROMPT_BYTES (expected an integer of at least 20000)"
-    exit 1
+    return 1
   fi
+}
 
+if [[ -z "$PR_CREATE_FROM" && "$WT_SCRIPTED" -eq 0 ]]; then
+  load_provider "$(provider_command)" || exit 1
   if [[ "$NEEDS_PROVIDER" -eq 1 ]] && ! command -v "$CLI" >/dev/null 2>&1; then
     print -u2 -- "$LABEL CLI not found in PATH: $CLI"
     exit 1
@@ -940,6 +957,10 @@ if ! { mkdir -p "$LOG_DIR" && : > "$LOG_FILE"; } 2>/dev/null; then
 fi
 PROGRESS_FILE="$TMP_DIR/progress"
 PROGRESS_TIMINGS_FILE="$TMP_DIR/timings"
+# Keep switch notices visible outside the provider log, including during batches.
+exec {GENERATION_FD}>&1
+exec {GENERATION_ERR_FD}>&2
+SELECTED_PROVIDER="$PROVIDER"
 PROGRESS_PHASE=""
 FALLBACK_USED_FILE="$TMP_DIR/provider-fallback-used"
 PROGRESS_TOTAL=1
@@ -1309,7 +1330,10 @@ ui_banner() {
 
 set_progress() {
   local completed="$1"
-  [[ $# -lt 2 ]] || PROGRESS_PHASE="$2"
+  if [[ $# -ge 2 ]]; then
+    PROGRESS_PHASE="$2"
+    [[ "$PROVIDER" == "$SELECTED_PROVIDER" ]] || PROGRESS_PHASE+=" with $LABEL"
+  fi
   print -rl -- "$completed" "$PROGRESS_PHASE" > "$PROGRESS_FILE.next"
   mv "$PROGRESS_FILE.next" "$PROGRESS_FILE"
 }
@@ -1319,7 +1343,8 @@ run_timed_provider() {
   local -F started="$SECONDS"
   local result=0
   set_progress "$completed" "$phase"
-  run_provider "$prompt_file" "$message_file" || result=$?
+  run_provider "$prompt_file" "$message_file" "$completed" || result=$?
+  phase="$PROGRESS_PHASE"
   ui_duration "$((SECONDS - started))"
   if [[ "$result" -eq 0 ]]; then
     ui_log "${UI_SUCCESS}✓${UI_RESET} $phase · $UI_DURATION" >> "$PROGRESS_TIMINGS_FILE"
@@ -1461,9 +1486,13 @@ run_provider_once() {
         < "$prompt_file" > "$message_file"
       ;;
     gemini)
-      run_supervised_command gemini \
-        -p "Use stdin as the full task. Follow its output instructions exactly." \
+      # agy consumes the next flag if -p isn't explicitly empty and last.
+      run_supervised_command "$CLI" \
+        --agent=commit-writer \
+        --input-format stream-json --output-format stream-json \
+        --settings '{"permissions":{"deny":["*"]},"toolPermission":"strict"}' \
         --model "$model" \
+        -p="" \
         < "$prompt_file" > "$message_file"
       ;;
   esac
@@ -1479,71 +1508,73 @@ provider_hit_usage_limit() {
       LC_ALL=C grep -Eqi 'usage limit|rate limit' "$provider_log"
       ;;
     gemini)
-      LC_ALL=C grep -Eqi 'usage limit|rate limit|quota.*(exceeded|exhausted)|resource_exhausted' "$provider_log"
+      LC_ALL=C grep -Eqi 'usage limit|rate limit|quota.*(exceeded|exhausted)|resource_exhausted' "$provider_log" || \
+        run_supervised_command agy usage --json < /dev/null
       ;;
   esac
 }
 
 run_provider() {
-  local prompt_file="$1"
-  local message_file="$2"
-  local primary_log="$message_file.$PROVIDER-primary.log"
-  local fallback_log="$message_file.$PROVIDER-fallback.log"
-  local primary_status
-  local fallback_status
-  local primary_reasoning_effort=""
-  local fallback_reasoning_effort=""
+  local prompt_file="$1" message_file="$2" completed="${3:-0}"
+  local model="$MODEL" reasoning="$CODEX_REASONING_EFFORT" attempt=primary provider_log result
 
-  if [[ "$PROVIDER" == "codex" ]]; then
-    primary_reasoning_effort="$CODEX_REASONING_EFFORT"
-  fi
-
-  if run_provider_once \
-    "$prompt_file" \
-    "$message_file" \
-    "$MODEL" \
-    "$primary_reasoning_effort" \
-    > "$primary_log" 2>&1; then
-    cat "$primary_log"
-    if [[ -s "$message_file" ]]; then
+  while true; do
+    if [[ "$PROVIDER" != "$SELECTED_PROVIDER" && "$(wc -c < "$prompt_file")" -gt "$MAX_PROMPT_BYTES" ]]; then
+      print -u2 -- "Prompt exceeds ${PROVIDER:u}_MAX_PROMPT_BYTES ($MAX_PROMPT_BYTES)."
+      return 1
+    fi
+    provider_log="$message_file.$PROVIDER-$attempt.log"
+    result=0
+    run_provider_once "$prompt_file" "$message_file" "$model" "$reasoning" > "$provider_log" 2>&1 || result=$?
+    cat "$provider_log"
+    if [[ "$result" -eq 0 ]]; then
+      if [[ ! -s "$message_file" ]]; then
+        local source="$LABEL"
+        [[ "$attempt" != fallback ]] || source+=" fallback"
+        print -u2 -- "$source completed without writing the $OUTPUT_NAME."
+        return 1
+      fi
+      if [[ "$attempt" == fallback ]]; then
+        print -r -- "$model" > "$FALLBACK_USED_FILE"
+      fi
       return 0
     fi
-    print -u2 -- "$LABEL completed without writing the $OUTPUT_NAME."
-    return 1
-  else
-    primary_status=$?
-  fi
 
-  cat "$primary_log"
-  if [[ -z "$FALLBACK_MODEL" || "$FALLBACK_MODEL" == "$MODEL" ]] || \
-     ! provider_hit_usage_limit "$primary_log"; then
-    return "$primary_status"
-  fi
+    local retry_model=0
+    if [[ "$attempt" == primary && -n "$FALLBACK_MODEL" && "$FALLBACK_MODEL" != "$MODEL" ]]; then
+      retry_model=1
+    fi
+    if [[ "$PROVIDER" != "$SELECTED_PROVIDER" ]] ||
+       [[ "$retry_model" -eq 0 && ( -z "$FALLBACK_PROVIDER" || "$FALLBACK_PROVIDER" == "$PROVIDER" ) ]] ||
+       ! provider_hit_usage_limit "$provider_log"; then
+      return "$result"
+    fi
+    if [[ "$retry_model" -eq 1 ]]; then
+      print -u2 -- "$LABEL model $MODEL reached its usage limit. Retrying with $FALLBACK_MODEL."
+      attempt=fallback
+      model="$FALLBACK_MODEL"
+      reasoning="$CODEX_FALLBACK_REASONING_EFFORT"
+      continue
+    fi
 
-  if [[ "$PROVIDER" == "codex" ]]; then
-    fallback_reasoning_effort="$CODEX_FALLBACK_REASONING_EFFORT"
-  fi
-  print -u2 -- "$LABEL model $MODEL reached its usage limit. Retrying with $FALLBACK_MODEL."
-  if run_provider_once \
-    "$prompt_file" \
-    "$message_file" \
-    "$FALLBACK_MODEL" \
-    "$fallback_reasoning_effort" \
-    > "$fallback_log" 2>&1; then
-    fallback_status=0
-  else
-    fallback_status=$?
-  fi
-  cat "$fallback_log"
-  if [[ "$fallback_status" -ne 0 ]]; then
-    return "$fallback_status"
-  fi
-  if [[ ! -s "$message_file" ]]; then
-    print -u2 -- "$LABEL fallback completed without writing the $OUTPUT_NAME."
-    return 1
-  fi
-
-  print -r -- "$FALLBACK_MODEL" > "$FALLBACK_USED_FILE"
+    local previous="$LABEL" fallback_cli="$(provider_command "$FALLBACK_PROVIDER")"
+    if ! command -v "$fallback_cli" >/dev/null 2>&1; then
+      print -r -- "Skipping fallback to $FALLBACK_PROVIDER because its CLI is not installed." >&$GENERATION_ERR_FD
+      return "$result"
+    fi
+    PROVIDER="$FALLBACK_PROVIDER"
+    validate_provider_settings || return 1
+    load_provider "$fallback_cli" || return 1
+    rm -f "$FALLBACK_USED_FILE"
+    if [[ -n "$PROGRESS_PID" ]]; then
+      print -rn -- $'\r\e[2K' >&$GENERATION_FD
+    fi
+    ui_log "$previous usage limit reached; switching to $LABEL" >&$GENERATION_FD
+    set_progress "$completed" "$PROGRESS_PHASE"
+    model="$MODEL"
+    reasoning="$CODEX_REASONING_EFFORT"
+    attempt=primary
+  done
 }
 
 run_batched_provider() {
@@ -1571,6 +1602,9 @@ run_batched_provider() {
 }
 
 generate_message() {
+  # Keep a switch for the rest of this generation, including all later batches.
+  local PROVIDER="$PROVIDER" CLI="$CLI" LABEL="$LABEL" MODEL="$MODEL"
+  local FALLBACK_MODEL="$FALLBACK_MODEL" MAX_PROMPT_BYTES="$MAX_PROMPT_BYTES"
   GENERATION_STARTED="$SECONDS"
   BATCH_COUNT=0
   PROGRESS_TOTAL=1

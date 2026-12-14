@@ -6,7 +6,8 @@ Use zsh, Git, Bun 1.4.4, Python 3.9 or later, curl, tar, and a SHA-256 tool
 (`sha256sum` or `shasum`). Bun runs the TypeScript test suites. Python is still
 needed by inline scripts in `test_quill.sh` and the installer's Claude Code
 settings update, and is required by `deploy`. AI commands also need an
-authenticated provider CLI. PR creation needs an authenticated GitHub CLI.
+authenticated provider CLI. Use Antigravity CLI (`agy`) for `--gemini`.
+PR creation needs an authenticated GitHub CLI.
 Deterministic tests supply fake provider and GitHub commands.
 
 Clone the repository and prepare its private TUI dependency:

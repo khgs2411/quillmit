@@ -82,7 +82,9 @@ user and repository `CLAUDE.md`, hooks, plugins, MCP servers, skills, and
 auto-memory. User, project, and local settings are excluded, tools are disabled,
 and sessions are not persisted. Your normal Claude Code sessions are unchanged.
 
-Quillmit sends the full prompt to `agy` on stdin with all tools denied. It uses
+Quillmit runs `agy` in a fresh temporary directory with a minimal `commit-writer`
+agent so it does not load repository instructions. Quillmit sends the full
+prompt on stdin with all tools denied and removes the directory on exit. It uses
 only the final response. A missing result, unsuccessful status or empty response
 fails generation. If `agy` exits successfully in those cases, the provider log
 reports `agy returned no successful non-empty response.` Quota errors can trigger

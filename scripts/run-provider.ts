@@ -1,5 +1,6 @@
 // Own the command's process group until it completes or is cancelled.
 import { constants } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 let child: ReturnType<typeof Bun.spawn> | undefined;
 let cancelled = 0;
 let groupTerminated = false;
@@ -41,14 +42,31 @@ function agyResponse(output: string): string | undefined {
 
 const command = process.argv.slice(2);
 const agy = command[0] === "agy";
+let scratch: string | undefined;
 let output: Promise<string> | undefined;
 let result = 0;
 try {
   if (!cancelled) {
+    if (agy) {
+      // Even TMPDIR can be inside the repository whose instructions agy would load.
+      scratch = mkdtempSync("/tmp/quill-agy.");
+      mkdirSync(`${scratch}/.agents/agents`, { recursive: true });
+      writeFileSync(`${scratch}/.agents/agents/commit-writer.md`, `---
+name: commit-writer
+description: Writes commit messages and pull request text from the task text only.
+tools: []
+excludeDefaultComponents: true
+skills: []
+mcpServers: []
+---
+Follow the task text exactly. Output only what it asks for.
+`);
+    }
     const stdin = agy
       ? Buffer.from(JSON.stringify({ event: "user", message: { content: await Bun.stdin.text() } }) + "\n")
       : "inherit";
     child = Bun.spawn(command, {
+      cwd: scratch,
       detached: true,
       stdin,
       stdout: agy ? "pipe" : "inherit",
@@ -59,7 +77,11 @@ try {
     result = await child.exited;
   }
 } finally {
-  terminateGroup();
+  try {
+    terminateGroup();
+  } finally {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
 }
 if (output && !cancelled) {
   const response = agyResponse(await output);

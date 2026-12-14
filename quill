@@ -1465,6 +1465,7 @@ run_provider_once() {
     gemini)
       # agy consumes the next flag if -p isn't explicitly empty and last.
       run_supervised_command "$CLI" \
+        --agent=commit-writer \
         --input-format stream-json --output-format stream-json \
         --settings '{"permissions":{"deny":["*"]},"toolPermission":"strict"}' \
         --model "$model" \

@@ -99,6 +99,11 @@ set -euo pipefail
 python3 -c '
 import json, os, sys
 args = sys.argv[1:]
+assert "--agent=commit-writer" in args
+if os.getenv("AGY_REPO"): assert os.getcwd() != os.path.realpath(os.environ["AGY_REPO"])
+assert os.path.isfile(".agents/agents/commit-writer.md")
+if os.getenv("AGY_CWD_CAPTURE"):
+    with open(os.environ["AGY_CWD_CAPTURE"], "w") as f: f.write(os.getcwd())
 if os.getenv("QUILL_ARGS_JSON_CAPTURE"):
     with open(os.environ["QUILL_ARGS_JSON_CAPTURE"], "w") as f: json.dump(args, f)
 if os.getenv("AGY_CALLS"):
@@ -452,7 +457,9 @@ test_gemini_provider_uses_configured_model() {
   local args_capture="$TMP_ROOT/gemini-args.json" prompt_capture="$TMP_ROOT/gemini-prompt.json" codex_prompt="$TMP_ROOT/gemini-codex-prompt.txt"
 
   local output
-  output="$(QUILL_ARGS_JSON_CAPTURE="$args_capture" AGY_STDIN_CAPTURE="$prompt_capture" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --quit "$repo")"
+  output="$(AGY_REPO="$repo" AGY_CWD_CAPTURE="$TMP_ROOT/cwd" QUILL_ARGS_JSON_CAPTURE="$args_capture" AGY_STDIN_CAPTURE="$prompt_capture" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --quit "$repo")"
+  local scratch="$(<"$TMP_ROOT/cwd")"
+  [[ -n "$scratch" && "$scratch" != "${repo:A}" && ! -e "$scratch" ]] || fail "Gemini scratch directory was not isolated and removed"
 
   assert_contains "$output" "Generating commit message with Gemini"
   assert_contains "$output" "Add Gemini-backed commit message generation"
@@ -461,6 +468,7 @@ test_gemini_provider_uses_configured_model() {
   python3 - "$args_capture" "$prompt_capture" "$codex_prompt" <<'PY'
 import json, sys
 args = json.load(open(sys.argv[1]))
+args.remove('--agent=commit-writer')
 assert len(args) == 9 and args[-1] == '-p=', args
 assert dict(zip(args[:-1:2], args[1:-1:2])) == {
     '--input-format': 'stream-json', '--output-format': 'stream-json',
@@ -486,9 +494,10 @@ test_gemini_result_failures() {
   print -rl -- 'GEMINI_MODEL=primary' 'GEMINI_FALLBACK_MODEL=secondary' > "$config"
   for scenario in error empty missing; do
     rm -f "$calls"
-    if output="$(AGY_BEHAVIOR="$scenario" AGY_CALLS="$calls" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --config "$config" --quit "$repo" 2>&1)"; then
+    if output="$(AGY_CWD_CAPTURE="$TMP_ROOT/cwd" AGY_BEHAVIOR="$scenario" AGY_CALLS="$calls" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --config "$config" --quit "$repo" 2>&1)"; then
       fail "unexpected Gemini success: $scenario"
     fi
+    [[ ! -e "$(<"$TMP_ROOT/cwd")" ]] || fail "Gemini scratch directory survived failure"
     assert_equals "$(<"$calls")" 'primary'
   done
 }

@@ -403,12 +403,13 @@ function alive(pid: number) {
 }
 async function cancel(root: string) {
   const repo = largeRepo(root);
-  for (const [signal, number] of [
-    ["SIGINT", 2],
-    ["SIGTERM", 15],
-    ["SIGHUP", 1],
+  for (const [signal, number, provider] of [
+    ["SIGINT", 2, "codex"],
+    ["SIGTERM", 15, "codex"],
+    ["SIGHUP", 1, "codex"],
+    ["SIGHUP", 1, "gemini"],
   ] as const) {
-    const h = new Harness(join(root, `cancel-${number}`)),
+    const h = new Harness(join(root, `cancel-${provider}-${number}`), provider),
       before = snapshot(repo);
     const proc = spawn(h.command(repo)[0], h.command(repo).slice(1), {
       env: { ...h.env, FAKE_BLOCK: "1" },
@@ -437,6 +438,7 @@ async function cancel(root: string) {
       const dead = performance.now() + 5000;
       while (pids.some(alive) && performance.now() < dead) await sleep(20);
       assert(!pids.some(alive), `Provider descendants survived: ${pids}`);
+      if (provider === "gemini") assert(!existsSync(read(join(h.root, "agy-cwd"))));
       assert.equal(h.calls()[0].length, 1);
       assert.deepEqual(snapshot(repo), before);
       assert(
@@ -644,6 +646,7 @@ async function fakeProvider(args: string[]) {
   db.run("COMMIT");
   write(join(root, `prompt-${call}`), prompt);
   if (process.env.FAKE_BLOCK) {
+    if (provider === "agy") write(join(root, "agy-cwd"), process.cwd());
     const child = spawn(
       process.execPath,
       [

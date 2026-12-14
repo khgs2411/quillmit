@@ -1,0 +1,271 @@
+# Commits and pull requests
+
+[README](../README.md) · [Usage](usage.md) · [Worktrees](worktrees.md) · [Issues](issues.md) · [Configuration](configuration.md) · [Install](install.md)
+
+Run it from a Git repository. Quillmit reads the Git state locally, asks the
+selected provider to write a medium-sized commit message from that context,
+previews it, prepares Git's `COMMIT_EDITMSG` file, then asks what to do next.
+Git resolves that file separately for each worktree.
+
+If files are staged, Quillmit generates the message from staged changes only.
+If nothing is staged, it generates from the changed working tree.
+Commit actions only commit staged changes by default.
+
+When the Git context exceeds the selected provider's configured prompt budget,
+Quillmit groups complete file diffs into bounded batches, summarizes those
+batches sequentially, and makes one final provider call to synthesize the commit
+message. A single file larger than a batch is split at diff-hunk boundaries,
+with a byte-bounded fallback for an individual oversized hunk.
+
+A pull request whose Git context exceeds the budget is drafted in one provider
+call from its commit history instead of the diff: every non-merge commit's full
+message, oldest first, plus the diff `--stat`. If the full messages do not fit,
+Quillmit uses commit subjects only; if those do not fit either, it stops before
+calling the provider. The draft is only as good as the commit messages
+([why](adr/0002-large-prs-draft-from-commit-messages.md)).
+
+Before measuring or batching context, Quillmit replaces valid inline Base64 data
+URL payloads with placeholders retaining the media type, normalized encoded byte
+count, and SHA-256 fingerprint. Filtering recognizes literal JavaScript/JSON
+escapes, HTML entities, percent encoding, omitted padding, whitespace-wrapped
+payloads, and concatenated string literals. Headers and URL fragments, surrounding
+code, string joins, and diff markers are preserved. Bare Base64 and malformed
+data URLs remain untouched. No source code is evaluated.
+This only changes AI context; staged files remain untouched. Commit and PR
+generation use the same filtering. A failed batch stops
+generation before synthesis. Cancellation terminates the active provider process
+group and waits for its supervisor before removing temporary files.
+
+Status messages use local timestamps in `[DD/MM/YYYY h:mm:ss AM/PM]:` format.
+The loading bar shows the active stage and elapsed time. Status output reports
+the time spent preparing context, summarizing each batch, writing the final
+message, and the generation total. Commit and push actions also report their duration.
+Terminal output adds color and emphasizes the message title. Set `NO_COLOR` to
+disable color; redirected output and `TERM=dumb` use plain, timestamped text
+without the loading animation. Display formatting never enters the generated
+commit message or PR description.
+
+By default it uses Codex. Other providers:
+
+```sh
+quill --claude
+quill --gemini
+quill --provider codex
+```
+
+For a specific repo:
+
+```sh
+quill /absolute/path/to/repo
+```
+
+To display the generated message and commit without an approval prompt:
+
+```sh
+quill -c
+quill -c -p
+```
+
+`--commit`, `--push`, and `--yes` remain accepted for compatibility and scripts.
+
+To stage all changes before committing:
+
+```sh
+quill -a -c
+quill -a -c -p
+quill -f
+```
+
+`-a` is the short form of `--add`. It stages everything before generating the
+commit message, even in interactive or non-commit modes. `-f` is the short form
+of `--full`; both are equivalent to `quill --add --commit --push`.
+
+`-p` is the short form of `--push`. It runs `git push` only after a successful
+local commit. In interactive mode, `quill -p` pushes only if you choose
+`[c]ommit`. Push failures leave the local commit in place. Quillmit uses Git's
+configured push target and does not set an upstream. On a clean working tree, it exits
+without pushing. To retry a failed push, use `git push`.
+
+The equivalent long-form commands remain available:
+
+```sh
+quill --commit --push
+quill --add --commit --push
+quill --full
+```
+
+To create a pull request:
+
+```sh
+quill pr
+```
+
+Quillmit fetches the selected remote and opens a searchable base-branch list.
+Type to filter the branches. Use the arrow keys or click to select a branch,
+then press Enter or double-click to continue. Press Esc to cancel.
+
+Quillmit generates a title and Markdown description from the committed
+`base...HEAD` changes, then shows a scrollable preview with the source and target.
+Use the arrow keys, Page Up/Page Down, or the mouse wheel to scroll. Press Enter
+to approve and create the PR. Press Esc to choose another branch and generate
+new content. Press Ctrl-C to cancel. This workflow requires an interactive
+terminal when selection or approval is needed. Piped numeric selections are
+not supported.
+
+For scripted use, provide the target and explicitly skip approval:
+
+```sh
+quill pr --remote origin --base master --no-preview
+```
+
+`--base` skips branch selection. `--remote` skips remote selection; it is optional
+when the repository has only one remote. `--no-preview` approves PR creation
+without displaying the preview. Omit it to review the generated content in the
+TUI. Fully scripted use does not require a terminal or fzf. The branch must exist
+on the selected remote and have commits to compare with the current branch.
+If you press Esc from a preview, branch selection opens even when `--base` was
+provided. Provider flags and the optional repository path work in both modes.
+
+After approval, Quillmit calls `gh pr create`, assigns the pull request to your
+authenticated GitHub account by default, and lets GitHub CLI push or fork the head
+branch when necessary. Pass `quill pr --no-assignment` to skip assignment and assign
+it yourself on GitHub later. Uncommitted changes are
+not included. Provider and configuration flags remain available, for example
+`quill pr --claude` or `quill pr --config /path/to/quill.config`.
+
+## Agent PR review
+
+Prepare a draft, read and optionally edit it with ordinary file tools, then approve
+it with `--create-from`:
+
+```sh
+quill pr --prepare --base main --closes 3,4 --prompt "Explain the rollout"
+# Read/edit the absolute path printed by prepare, for example:
+quill pr --create-from /path/to/.git/QUILL_PR_EDITMSG
+```
+
+`--prepare` writes the same content as the preview to `QUILL_PR_EDITMSG` in Git's
+metadata directory, prints its absolute path, and exits without creating a PR.
+Each run overwrites the previous draft; linked worktrees get their own draft.
+Provide `--base` and, with multiple remotes, `--remote` to run without a terminal
+or fzf. `--prepare --no-preview` is also accepted. To decline, simply stop.
+Commit-side `quill --prepare` continues to prepare `COMMIT_EDITMSG`.
+
+The draft contains its entire target and reviewed content:
+
+```text
+From: feature
+Into: owner/repo:main
+
+Title
+
+Markdown body
+```
+
+`--create-from <file>` uses the title and body exactly as written, without a
+provider call, preview, remote selection, or fetch. It refuses a different current
+branch (including detached HEAD), malformed target, missing title, or empty body.
+It accepts `--no-assignment` and a repository path; target, generation, provider,
+and preview flags cannot be combined with it. It does not push the branch itself;
+GitHub CLI handles an unpushed head as in the existing creation flow.
+
+`--closes 3,4` appends a separate `Closes #3` and `Closes #4` line at the end of
+the generated body. GitHub needs one closing keyword per issue: `Closes #3, #4`
+does not close both, and ranges are unsupported. Only positive decimal numbers
+are accepted; `0`, leading zeros such as `03`, empty items, `#3`, signs, ranges,
+and words are rejected before
+generation. Order and duplicates are preserved. Issue numbers are not looked up
+on GitHub. Closing keywords take effect only when a PR targets the default branch.
+
+`--prompt "text"` supplies content guidance after Quillmit's output requirements,
+including in the final synthesis of large changes. It cannot override the title
+and body format. The provider is instructed not to write closing keywords;
+deterministic closing lines come from `--closes`. Both flags also work with the
+interactive preview and `--no-preview`, and closing lines survive regeneration
+when another base branch is selected. They are rejected with `--create-from`,
+which publishes the reviewed file without further generation or additions.
+
+## Non-interactive use
+
+The interactive commit prompt requires both stdin and stdout to be terminals.
+Plain `quill` and `quill -a` refuse without them before staging or calling a
+provider. A clean repository still prints "No changes to commit" and exits
+successfully. Piping answers into the prompt is unsupported: replace `c` with
+`-c`, `q` with `--quit`, and `p` with `--copy`. Editing and regeneration require
+a person at a terminal.
+
+To review a commit message before committing:
+
+```sh
+quill --prepare
+# Read or edit the COMMIT_EDITMSG path printed on the last stdout line, then:
+git commit -F /absolute/path/to/COMMIT_EDITMSG
+```
+
+`--prepare` keeps its human-readable "Prepared commit message at …" line and
+prints the bare absolute path after it. Both `quill --prepare` and
+`quill pr --prepare` report their prepared file as the last stdout line. Linked
+worktrees use their own Git metadata file. When the commit repository is clean,
+there is no prepared message or path; the successful no-op is reported instead.
+Preparation leaves the index as it was unless you also pass `-a`.
+
+For PRs, target selection and preview need a terminal. Provide `--base` and either
+`--prepare` or `--no-preview`, plus `--remote` when there are several remotes:
+
+```sh
+quill pr --prepare --base main --remote origin
+# Read or edit the QUILL_PR_EDITMSG path printed on the last stdout line, then:
+quill pr --create-from /absolute/path/to/QUILL_PR_EDITMSG
+```
+
+Use `--no-preview` to create the generated PR immediately. Use the prepare and
+`--create-from` loop above when review is needed.
+
+Worktree creation from a task description needs a terminal for its preview. Agents should first
+list existing worktrees and reuse a suitable one. When a new worktree is needed,
+supply the topic or full branch name:
+
+```sh
+quill worktree list
+quill worktree create --kind issue --topic retries
+# For a local starting point without fetching:
+quill worktree create --kind issue --topic local-retries --from HEAD
+```
+
+Review the listed worktrees, branch name, and starting point before creation.
+The default starting point is the remote's default branch.
+
+Commit flags `-c` (also `--commit` and `--yes`), `-f`, `--prepare`, `--copy`, and
+`--quit` work without a terminal. `-c` with nothing staged refuses before calling
+the provider and prints a `git add` hint; use `-a -c` to stage all changes first.
+`-f` stages, commits, and pushes immediately. Clipboard modes still require a
+working clipboard command.
+
+## Other commit modes
+
+To generate, preview, copy the message, and exit without committing:
+
+```sh
+quill --copy
+```
+
+`--copy` also prepares `.git/COMMIT_EDITMSG`.
+
+To prepare and exit immediately:
+
+```sh
+quill --prepare
+```
+
+To print only and skip preparing:
+
+```sh
+quill --quit
+```
+
+To show the provider transcript while debugging:
+
+```sh
+quill --verbose
+```
+

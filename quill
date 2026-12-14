@@ -10,90 +10,80 @@ fi
 usage() {
   cat <<'TEXT'
 Usage:
-  quill [-a|-c|-p|-f] [--codex|--claude|--gemini|--provider name] [--config file] [repo]
-  quill [--prepare|--commit|--copy|--quit|--add|--push|--full|--verbose] [repo]
-  quill pr [--remote name] [--base branch] [--no-preview] [--no-assignment] [--closes n[,n...]] [--prompt text] [--prepare] [provider options] [repo]
+  quill [-a] [-c] [-p] [-f] [--prepare|--copy|--quit] [opts] [repo]
+  quill pr [--remote name] [--base branch] [--no-preview] [--prepare]
+           [--no-assignment] [--closes n[,n...]] [--prompt text] [opts] [repo]
   quill pr --create-from file [--no-assignment] [repo]
-  quill issue --help
-  quill [--model name|default] [--reasoning effort] [--fast true|false] [provider options] [--config file]
-  quill --which [provider options] [--config file]
+  quill [--model name|default] [--reasoning effort] [--fast true|false] [opts]
+  quill --which [opts]
   quill --help | --version
 
-See quill worktree --help for linked worktree commands.
-See quill issue --help for GitHub issue commands.
-
-Commit message examples:
-  quill                         Generate, prepare, and choose an action.
+Commit messages:
+  quill                         Generate, prepare, then choose an action.
   quill -c                      Generate and commit staged changes.
   quill -a -c                   Stage all changes, then commit.
   quill -c -p                   Commit, then push.
-  quill -f                      Stage all, commit, and push (no prompt).
-  quill --prepare               Generate and prepare COMMIT_EDITMSG, then exit.
-  quill --copy                  Generate, prepare, and copy the message.
-  quill --quit                  Generate and print without preparing or committing.
-  quill --claude /path/to/repo   Use Claude for one run; --gemini also works.
+  quill -f                      Stage all, commit and push without a prompt.
+  quill --prepare               Write COMMIT_EDITMSG and exit.
+  quill --copy                  Generate, prepare and copy the message.
+  quill --quit                  Print without preparing or committing.
+  quill --claude /path/to/repo  Use Claude for this run, or try --gemini.
 
-Pull request examples:
-  quill pr                      Select a target and review the PR before creation.
-  quill pr --no-assignment       Create a PR without assigning it to your GitHub account.
+Pull requests:
+  quill pr                      Select a target and review before creating a PR.
+  quill pr --no-assignment      Skip assigning the PR to your GitHub account.
   quill pr --remote origin --base main --no-preview
-                                Create a PR without interactive selection or preview.
+                                Create a PR without target selection or preview.
   quill pr --prepare --base main --closes 3,4 --prompt "Explain the rollout"
-                                Write QUILL_PR_EDITMSG; read/edit the printed path.
-  quill pr --create-from /path/to/QUILL_PR_EDITMSG
-                                Approve the reviewed draft exactly as written.
+                                Write QUILL_PR_EDITMSG for review.
+  quill pr --create-from file   Create the PR exactly as reviewed.
 
-Non-interactive use:
-  Plain quill requires a terminal on stdin and stdout for its prompt.
-  Use --prepare, -c (--commit), --copy or --quit instead; -f stages, commits and pushes.
-  Review a commit message before acting:
-    quill --prepare
-    # Read or edit the reported COMMIT_EDITMSG path, then:
-    git commit -F /absolute/path/to/COMMIT_EDITMSG
-  quill pr requires a terminal for target selection or preview. Supply --base
-  with --no-preview or --prepare, plus --remote when multiple remotes exist.
-  Review a PR draft before acting:
-    quill pr --prepare --base main
-    # Read or edit the reported QUILL_PR_EDITMSG path, then:
-    quill pr --create-from /absolute/path/to/QUILL_PR_EDITMSG
-  Both --prepare modes print the absolute file path as the last stdout line
-  when a message is prepared; a clean commit repository reports a no-op instead.
-  Piped prompt answers are unsupported: use -c, --quit or --copy for c, q or p.
+Providers:
+  --codex   Codex (default) needs codex. Default model: gpt-6-luna.
+  --claude  Needs Claude Code (claude). Default model: claude-haiku-5-5.
+  --gemini  Needs Antigravity CLI (agy). Both defaults: gemini-4-hydrogen-low.
+  DEFAULT_PROVIDER and FALLBACK_PROVIDER both default to codex.
+  After model retries, a usage limit triggers one switch to FALLBACK_PROVIDER.
+  Example: Gemini usage limit reached; switching to Codex
+  Set FALLBACK_PROVIDER= to disable switching. The same provider is ignored.
+  Only Codex supports reasoning. Codex and Claude support fast mode, except
+  Haiku. Claude fast is billed as extra usage outside your subscription.
 
-Settings examples (no Git or AI work):
-  quill --model gpt-6-sol --reasoning high
+Settings:
+  No Git or AI work. Settings persist in your personal quill.config and apply
+  to the selected provider or DEFAULT_PROVIDER.
+  quill --which                 Show configured provider and active settings.
+  quill --which --config file   Inspect a specific config file.
+  quill --fast true             Turn fast mode on. --fast false turns it off.
+  quill --claude --fast false   Turn off Claude fast mode (the default).
+  quill --model default         Reset the selected provider's model.
+                                Keep fast mode. Reset Codex reasoning to low.
+  quill --codex --model gpt-6-sol --reasoning high
                                 Save the Codex model and reasoning effort.
-  quill --reasoning high        Change reasoning without changing the model.
-  quill --model default         Restore gpt-6-luna and low reasoning; keep fast as is.
-  quill --claude --model default
-                                Restore claude-haiku-5-5; keep fast as is.
-  quill --fast true             Turn the selected provider's fast mode on.
-  quill --fast false            Turn the selected provider's fast mode off.
-  quill --claude --fast false   Turn Claude fast mode off (the default).
-  quill --which                 Show the configured provider and active settings.
-  quill --which --config /path/to/quill.config
-                                Inspect a specific config file.
+  quill --reasoning high        Change only the reasoning effort for Codex.
+
+Non-interactive and agent use:
+  Plain quill needs a terminal on stdin and stdout. Use --prepare, -c, --copy,
+  --quit or -f instead. Piped answers are unsupported. For c, q or p use
+  -c, --quit or --copy respectively.
+  PR selection and preview need a terminal. Pass --base with --no-preview or
+  --prepare. Add --remote if there are multiple remotes.
+  Both --prepare modes print the absolute file path as the last stdout line.
+  Clean repos report a no-op for commits. Review or edit the file, then use
+    git commit -F /absolute/path/to/COMMIT_EDITMSG
+    quill pr --create-from /absolute/path/to/QUILL_PR_EDITMSG
 
 Options:
   -a, --add        Stage all changes before generation.
   -c, --commit     Commit without an approval prompt (--yes also works).
   -p, --push       Push only after a successful commit.
   -f, --full       Same as --add --commit --push.
-  --codex, --claude, --gemini, --provider name
-                   Select the provider for execution, settings, or --which.
-                   --gemini requires Antigravity CLI (agy). Both Gemini models
-                   default to gemini-4-hydrogen-low.
-  --config file    Read this config for execution or --which; settings edit it.
+  --provider name  Select a provider for runs, settings or --which.
+  --config file    Read this file for runs or --which. Settings edit it.
   --verbose        Show provider output while generating.
-  --help           Show this guide. --version prints the installed version.
+  -h, --help       Show this guide. --version prints the installed version.
 
-Settings are saved in a personal quill.config and loaded by future runs.
-Settings target the selected provider, otherwise DEFAULT_PROVIDER (Codex by default).
-After model retries, a usage limit switches once to FALLBACK_PROVIDER (codex).
-Set FALLBACK_PROVIDER= to disable it. The same provider is ignored.
-Example: Gemini usage limit reached; switching to Codex
-Reasoning is Codex only. Fast mode supports Codex and Claude; Haiku has no fast mode.
-Claude fast mode is billed as extra usage, not from the subscription allowance.
+quill worktree --help, quill issue --help, https://github.com/khgs2411/quillmit
 TEXT
 }
 

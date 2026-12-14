@@ -2,6 +2,8 @@
 
 Read [CONSTRAINTS.md](CONSTRAINTS.md) before changing code: it is the definition of done. Never weaken it to make a change pass.
 
+The user documentation is canonical: `README.md` is the front door, and the reference pages it links (`docs/usage.md`, `docs/configuration.md`, `docs/worktrees.md`, `docs/issues.md`, `docs/install.md`, `docs/development.md`, `docs/troubleshooting.md`, `docs/releasing.md`) hold the documented contract. A behaviour change updates the page that owns it.
+
 `./scripts/check` runs `test_tui_real.ts`, which drives the pinned fzf in a real pseudo-terminal. A sandbox without terminal access fails it with `operation not permitted`, which is not a regression: run the full check with scoped terminal access, and if that approval is missing, say so before starting the check.
 
 ## Agent skills

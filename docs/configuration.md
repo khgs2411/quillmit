@@ -1,0 +1,156 @@
+# Providers and configuration
+
+[README](../README.md) · [Usage](usage.md) · [Worktrees](worktrees.md) · [Issues](issues.md) · [Configuration](configuration.md) · [Install](install.md)
+
+## Provider isolation
+
+Claude uses your existing Claude Code login; no `ANTHROPIC_API_KEY` is required.
+Calls use [safe mode](https://code.claude.com/docs/en/cli-reference) to exclude
+user and repository `CLAUDE.md`, hooks, plugins, MCP servers, skills, and
+auto-memory. User, project, and local settings are excluded, tools are disabled,
+and sessions are not persisted. Your normal Claude Code sessions are unchanged.
+
+Quillmit runs `agy` in a fresh temporary directory with a minimal `commit-writer`
+agent so it does not load repository instructions. Quillmit sends the full
+prompt on stdin with all tools denied and removes the directory on exit. It uses
+only the final response. A missing result, unsuccessful status or empty response
+fails generation. If `agy` exits successfully in those cases, the provider log
+reports `agy returned no successful non-empty response.` Both Gemini models
+default to `gemini-4-hydrogen-low`, so a usage limit switches directly to Codex
+by default. Use `quill --gemini --model default` to reset the primary
+model and check any existing `GEMINI_FALLBACK_MODEL` override separately.
+
+## Settings
+
+Quillmit loads the `quill.config` beside the executable until a personal config
+exists at `${XDG_CONFIG_HOME:-$HOME/.config}/quillmit/quill.config`. It then loads
+the personal config automatically. An installed release has its own bundled
+copy; editing the source checkout does not change that copy.
+
+Settings commands create the personal config from the bundled copy when needed
+and update only the selected provider's settings. `--codex`, `--claude`, or
+`--provider name` selects the provider; otherwise `DEFAULT_PROVIDER` applies
+(`codex` by default). They do not run Git or an AI CLI:
+
+```sh
+quill --model gpt-6-sol --reasoning high
+quill --model default              # gpt-6-luna, reasoning low
+quill --claude --model default     # claude-haiku-5-5
+quill --fast true                  # fast service tier
+quill --fast false                 # standard service tier
+quill --claude --fast false        # Claude fast mode off (the default)
+quill --which                      # show the settings Quillmit will use
+quill --help                       # commands, options, and examples
+```
+
+`--model` alone keeps the current reasoning effort. `--reasoning` can also be
+used alone for Codex; it is refused for Claude and Gemini. `--model default`
+restores the selected provider's model (and low reasoning for Codex), leaving
+fast mode as it was. Pass `--config /path/to/quill.config` with a settings command
+to update that existing file instead. Settings flags cannot be combined with an
+execution command. `--which` reads the active config and prints its path, selected
+provider, model, reasoning, and fast status without starting Git or an AI CLI.
+Use `quill --which --config /path/to/quill.config` to inspect another file. For
+Claude and Gemini, the CLI manages reasoning. Gemini shows `Provider: gemini`
+and `Reasoning: n/a (managed by the agy CLI)`. Claude's fast status comes
+from `CLAUDE_FAST`; Gemini has no Quillmit fast setting. Provider flags also apply
+to `--which`, for example `quill --claude --which`.
+
+`CLAUDE_FAST=false` is the default. When true, Quillmit passes
+`--settings '{"fastMode":true}'` for that Claude invocation only. Haiku has no
+fast mode: enabling it is refused if either the primary or fallback model name
+contains `haiku` (case-insensitive), including hand-edited configs at execution.
+Choose non-Haiku primary and fallback models in your config before enabling it
+with `quill --claude --fast true`. [Claude fast mode](https://code.claude.com/docs/en/fast-mode)
+is billed as extra usage, not from the subscription allowance.
+
+For other personal settings, edit the personal config directly. To create it
+without changing a provider setting, copy the bundled config to that path:
+
+```sh
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/quillmit"
+cp quill.config "${XDG_CONFIG_HOME:-$HOME/.config}/quillmit/quill.config"
+```
+
+Run the copy command from a source checkout or extracted release. Quillmit reads
+that file automatically. Do not repeat the copy when updating Quillmit, since
+that would overwrite your settings.
+Configuration files contain shell assignments and are executed by zsh; use files
+you trust.
+
+Example configuration:
+
+```sh
+DEFAULT_PROVIDER=codex
+FALLBACK_PROVIDER=codex
+
+CODEX_MODEL=gpt-6-luna
+CODEX_REASONING_EFFORT=low
+CODEX_SERVICE_TIER=fast
+CODEX_FALLBACK_MODEL=gpt-6-luna
+CODEX_FALLBACK_REASONING_EFFORT=low
+CLAUDE_MODEL=claude-haiku-5-5
+CLAUDE_FALLBACK_MODEL=claude-haiku-5-5
+CLAUDE_FAST=false
+GEMINI_MODEL=gemini-4-hydrogen-low
+GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low
+
+CODEX_MAX_PROMPT_BYTES=160000
+CLAUDE_MAX_PROMPT_BYTES=160000
+GEMINI_MAX_PROMPT_BYTES=160000
+```
+
+If a primary model reports a usage limit, Quillmit retries the same request once
+with that provider's fallback model. A fallback value that is empty or equal to
+the primary model disables the retry. The Codex primary call uses
+`CODEX_REASONING_EFFORT`, and the fallback call uses
+`CODEX_FALLBACK_REASONING_EFFORT`. Codex calls also use
+`CODEX_SERVICE_TIER` (`fast` by default). Fast mode uses 2.5x standard ChatGPT
+credits for GPT-6 models where available. Other provider failures do not trigger
+a fallback.
+
+If the last attempt still hits a usage limit, Quillmit sends the same prompt
+once to `FALLBACK_PROVIDER` using its primary model and settings. This applies
+even when you select a provider explicitly. The default is `codex`. Set
+`FALLBACK_PROVIDER=` to keep your Git context with the selected provider.
+Selecting the same provider also disables switching. An unsupported value
+exits with `Unknown fallback provider: <name>` and status 1.
+If the fallback CLI is missing, Quillmit keeps the original failure and writes
+`Skipping fallback to <provider> because its CLI is not installed.` to stderr.
+
+For Gemini, Quillmit can also check `agy usage --json` after a failed attempt.
+A Gemini bucket with zero remaining quota counts as a usage limit.
+The check times out after 15 seconds. A timeout leaves the original failure
+in place without switching providers.
+Quillmit announces the switch once, for example
+`Gemini usage limit reached; switching to Codex`. Progress and the final
+success line name the new provider. It handles the rest of the generation,
+including later batches, without further retries. A prompt that exceeds its
+budget fails with `Prompt exceeds <PROVIDER>_MAX_PROMPT_BYTES (<limit>).`
+in the provider log.
+
+The byte budgets are conservative input limits that reserve context for
+provider instructions and output. They can be tuned independently when using a
+model with a different context window.
+
+Use a different config file:
+
+```sh
+quill --config /path/to/quill.config
+```
+
+By default, provider output is quiet. Failures write details to:
+
+```text
+${XDG_CACHE_HOME:-$HOME/.cache}/quill/last.log
+```
+
+If that cache directory is not writable, it falls back to:
+
+```text
+${TMPDIR:-/tmp}/quill/last.log
+```
+
+See [Troubleshooting](troubleshooting.md) for recovery steps. Before sharing
+logs, follow the [security guidance](../SECURITY.md).
+

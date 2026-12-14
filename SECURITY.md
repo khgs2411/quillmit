@@ -21,7 +21,7 @@ include credentials, private repository contents, or unredacted provider logs.
 - Ignored file contents are not collected for worktree naming. Ignore rules do not
   protect secrets that are already tracked in Git.
 - Provider logs can contain repository or generated content. Review and redact
-  them before sharing. See [log locations](README.md#config).
+  them before sharing. See [log locations](docs/configuration.md).
 
 The selected provider's settings and permissions also apply. Quillmit requests
 Codex's read-only sandbox. Do not assume all provider CLIs have identical access
@@ -32,7 +32,7 @@ controls.
 Review changes before `quill -f`: it stages all changes and commits and pushes
 without an approval prompt. PR and worktree creation require approval unless
 `--no-preview` is supplied. AI suggestions do not override worktree removal
-checks. See [worktree safety rules](README.md#worktrees).
+checks. See [worktree safety rules](docs/worktrees.md).
 
 Configuration files are sourced as zsh code. Use trusted configuration files and
 keep personal settings outside versioned installation packages.

@@ -1,6 +1,6 @@
 # Constraints
 
-Last reviewed: 2026-11-28 by Liad
+Last reviewed: 2026-12-14 by Liad
 
 The definition of done for any change to quillmit. A change clears every row
 before it is handed back. This file is never weakened to make a change pass.
@@ -15,8 +15,9 @@ before it is handed back. This file is never weakened to make a change pass.
   the upstream check for a branch proven merged.
 - **No secrets** in source or history.
 - **The contract is documented.** Every public flag, exit code and output line
-  appears in the README, and `QUILLMIT.md` covers what agents call, because
-  agents parse quill's output. Hyrum's law applies here.
+  appears in the README or a reference page under `docs/` that it links, and
+  `QUILLMIT.md` covers what agents call, because agents parse quill's output.
+  Hyrum's law applies here.
 
 ## Enforced with commands
 
@@ -37,7 +38,7 @@ These rules have no command. The reviewer checks the diff for them:
 - The floor's guard rule: compare the removal checks in `scripts/worktree/`
   with the branch point.
 - The contract rule: every flag added in `quill`'s parser appears in the
-  README and the usage text.
+  README or a reference page it links, and in the usage text.
 
 ## Measured, not yet enforced
 

@@ -356,9 +356,16 @@ test_prepare_uses_linked_worktree_commit_message_path() {
   assert_equals "$(<"$(commit_editmsg_path "$repo")")" "$original_message"
 }
 
+test_help_documents_gemini_and_fallback_provider() {
+  local output="$("$ROOT/quill" --help)"
+  assert_contains "$output" 'Antigravity CLI (agy)'
+  assert_contains "$output" 'FALLBACK_PROVIDER'
+  assert_contains "$output" 'gemini-4-hydrogen-low'
+}
+
 test_help_documents_non_interactive_workflows() {
   local output="$("$ROOT/quill" --help)"
-  assert_contains "$output" 'Non-interactive use:'
+  assert_contains "$output" 'Non-interactive and agent use:'
   assert_contains "$output" 'terminal'
   assert_contains "$output" 'git commit -F'
   assert_contains "$output" 'quill pr --create-from'
@@ -372,6 +379,7 @@ test_help_documents_non_interactive_workflows() {
   assert_contains "$output" 'sweep [--pull | --dry-run]'
   assert_contains "$output" "  --pull first fast-forwards the main worktree's branch from its upstream;"
   assert_not_contains "$output" 'Commit message examples:'
+  assert_not_contains "$output" 'Commit messages:'
   assert_not_contains "$output" 'Sweep blocked:'
 }
 
@@ -2515,6 +2523,7 @@ CASES=(
   test_interactive_commit_refuses_without_terminal_before_side_effects
   test_prepare_mode_prepares_and_exits
   test_prepare_uses_linked_worktree_commit_message_path
+  test_help_documents_gemini_and_fallback_provider
   test_help_documents_non_interactive_workflows
   test_quit_prints_without_preparing
   test_staged_changes_use_staged_context_only

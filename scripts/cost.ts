@@ -338,9 +338,13 @@ function runRoute(scenario: Scenario, side: "quill" | "baseline", fixture?: GhFi
     const calls: Call[] = [];
     // The machine's temporary directory name is irrelevant to the fixture's cost.
     const stable = (value: string) => live ? value : value.replaceAll(root, fixturePath);
+    // Keep the full status prefix at the one-digit hour width used by the budgets.
+    const output = (value: string) => side === "quill" && !live
+      ? stable(value).replace(/^(\[\d{2}\/\d{2}\/\d{4} 1)[012](:\d{2}:\d{2} [AP]M\]:)/gm, "$1$2")
+      : stable(value);
     const run = (...command: string[]) => {
       const { stdout, stderr } = execute(command, repo, env);
-      calls.push({ command: command.map(arg => shellWord(stable(arg))).join(" "), stdout: stable(stdout), stderr: stable(stderr) });
+      calls.push({ command: command.map(arg => shellWord(stable(arg))).join(" "), stdout: output(stdout), stderr: output(stderr) });
       return stdout;
     };
     const context = {

@@ -87,10 +87,10 @@ class Harness {
     mkdirSync(root);
     this.bin = join(root, "bin");
     mkdirSync(this.bin);
-    for (const name of ["codex", "claude", "gemini"])
+    for (const name of ["codex", "claude", "agy"])
       executable(
         join(this.bin, name),
-        `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$FAKE_SOURCE_PATH" --fake-provider "$@"\n`,
+        `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$FAKE_SOURCE_PATH" --fake-provider ${name} "$@"\n`,
       );
     executable(
       join(this.bin, "gh"),
@@ -403,12 +403,13 @@ function alive(pid: number) {
 }
 async function cancel(root: string) {
   const repo = largeRepo(root);
-  for (const [signal, number] of [
-    ["SIGINT", 2],
-    ["SIGTERM", 15],
-    ["SIGHUP", 1],
+  for (const [signal, number, provider] of [
+    ["SIGINT", 2, "codex"],
+    ["SIGTERM", 15, "codex"],
+    ["SIGHUP", 1, "codex"],
+    ["SIGHUP", 1, "gemini"],
   ] as const) {
-    const h = new Harness(join(root, `cancel-${number}`)),
+    const h = new Harness(join(root, `cancel-${provider}-${number}`), provider),
       before = snapshot(repo);
     const proc = spawn(h.command(repo)[0], h.command(repo).slice(1), {
       env: { ...h.env, FAKE_BLOCK: "1" },
@@ -437,6 +438,7 @@ async function cancel(root: string) {
       const dead = performance.now() + 5000;
       while (pids.some(alive) && performance.now() < dead) await sleep(20);
       assert(!pids.some(alive), `Provider descendants survived: ${pids}`);
+      if (provider === "gemini") assert(!existsSync(read(join(h.root, "agy-cwd"))));
       assert.equal(h.calls()[0].length, 1);
       assert.deepEqual(snapshot(repo), before);
       assert(
@@ -623,8 +625,18 @@ export const cases: Record<string, (root: string) => void | Promise<void>> = {
 };
 
 async function fakeProvider(args: string[]) {
+  const provider = args.shift();
+  if (provider === "agy" && args[0] === "usage") {
+    console.log(JSON.stringify({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [{ remaining_fraction: 1 }] },
+    ] } } }));
+    return;
+  }
   const root = process.env.FAKE_STATE!,
-    prompt = Buffer.from(await Bun.stdin.arrayBuffer()),
+    input = Buffer.from(await Bun.stdin.arrayBuffer()),
+    prompt = provider === "agy"
+      ? Buffer.from(JSON.parse(input.toString()).message.content)
+      : input,
     db = new Database(join(root, "calls.db"));
   db.run("BEGIN IMMEDIATE");
   const { active, peak } = db
@@ -640,6 +652,7 @@ async function fakeProvider(args: string[]) {
   db.run("COMMIT");
   write(join(root, `prompt-${call}`), prompt);
   if (process.env.FAKE_BLOCK) {
+    if (provider === "agy") write(join(root, "agy-cwd"), process.cwd());
     const child = spawn(
       process.execPath,
       [
@@ -663,6 +676,8 @@ async function fakeProvider(args: string[]) {
     ? "- Preserve the requested change across files.\n"
     : "Describe the complete change\n\nPreserve behavior and update assets.\n";
   if (args.includes("-o")) write(args[args.indexOf("-o") + 1], response);
+  else if (provider === "agy")
+    console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response } }));
   else process.stdout.write(response);
   db.run("UPDATE state SET active=active-1");
   db.close();

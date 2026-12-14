@@ -4,8 +4,8 @@ AI-assisted commits, pull requests, and linked Git worktrees from your terminal.
 
 Quillmit uses your installed AI CLIs to write commit messages, prepare pull
 requests, and propose worktree branches. Codex is the default provider. Claude
-Code and Gemini CLI are also supported. Git operations run on your machine; AI
-CLIs can send repository context to their provider services.
+Code and Antigravity CLI (`agy`) are also supported. Git operations run on your
+machine. AI CLIs can send repository context to their provider services.
 
 The command is:
 
@@ -48,7 +48,7 @@ preview unless you pass `--no-preview`.
 ## Features
 
 - Uses your local AI CLI subscriptions instead of a separate hosted service.
-- Supports Codex, Claude Code, and Gemini CLI.
+- Supports Codex, Claude Code, and Gemini through Antigravity CLI.
 - Supports a fallback model for each provider when the primary model reaches a usage limit.
 - Reads staged changes first; if nothing is staged, reads the working tree.
 - Stages all changes before generation when `--add` or `--full` is passed, after validation.
@@ -71,7 +71,7 @@ least one provider CLI:
 
 - Codex CLI for the default provider.
 - Claude Code CLI with `--safe-mode` support for `--claude` (verified with 2.1.311).
-- Gemini CLI for `--gemini`.
+- Antigravity CLI (`agy`) for `--gemini` or `--provider gemini`.
 
 Quillmit does not install or authenticate provider CLIs for you. Worktree listing,
 removal, and creation with `--topic` or `--branch` do not require an AI CLI.
@@ -81,6 +81,16 @@ Calls use [safe mode](https://code.claude.com/docs/en/cli-reference) to exclude
 user and repository `CLAUDE.md`, hooks, plugins, MCP servers, skills, and
 auto-memory. User, project, and local settings are excluded, tools are disabled,
 and sessions are not persisted. Your normal Claude Code sessions are unchanged.
+
+Quillmit runs `agy` in a fresh temporary directory with a minimal `commit-writer`
+agent so it does not load repository instructions. Quillmit sends the full
+prompt on stdin with all tools denied and removes the directory on exit. It uses
+only the final response. A missing result, unsuccessful status or empty response
+fails generation. If `agy` exits successfully in those cases, the provider log
+reports `agy returned no successful non-empty response.` Both Gemini models
+default to `gemini-4-hydrogen-low`, so a usage limit switches directly to Codex
+by default. Use `quill --gemini --model default` to reset the primary
+model and check any existing `GEMINI_FALLBACK_MODEL` override separately.
 
 The `quill pr` workflow and `quill issue` also require an installed and
 authenticated GitHub CLI (`gh`); `quill issue` needs 2.94 or later.
@@ -1292,7 +1302,8 @@ to update that existing file instead. Settings flags cannot be combined with an
 execution command. `--which` reads the active config and prints its path, selected
 provider, model, reasoning, and fast status without starting Git or an AI CLI.
 Use `quill --which --config /path/to/quill.config` to inspect another file. For
-Claude and Gemini, reasoning is managed by their CLI. Claude's fast status comes
+Claude and Gemini, the CLI manages reasoning. Gemini shows `Provider: gemini`
+and `Reasoning: n/a (managed by the agy CLI)`. Claude's fast status comes
 from `CLAUDE_FAST`; Gemini has no Quillmit fast setting. Provider flags also apply
 to `--which`, for example `quill --claude --which`.
 
@@ -1322,6 +1333,7 @@ Example configuration:
 
 ```sh
 DEFAULT_PROVIDER=codex
+FALLBACK_PROVIDER=codex
 
 CODEX_MODEL=gpt-6-luna
 CODEX_REASONING_EFFORT=low
@@ -1331,8 +1343,8 @@ CODEX_FALLBACK_REASONING_EFFORT=low
 CLAUDE_MODEL=claude-haiku-5-5
 CLAUDE_FALLBACK_MODEL=claude-haiku-5-5
 CLAUDE_FAST=false
-GEMINI_MODEL=gemini-3-flash-preview
-GEMINI_FALLBACK_MODEL=gemini-3-flash-preview
+GEMINI_MODEL=gemini-4-hydrogen-low
+GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low
 
 CODEX_MAX_PROMPT_BYTES=160000
 CLAUDE_MAX_PROMPT_BYTES=160000
@@ -1347,6 +1359,26 @@ the primary model disables the retry. The Codex primary call uses
 `CODEX_SERVICE_TIER` (`fast` by default). Fast mode uses 2.5x standard ChatGPT
 credits for GPT-6 models where available. Other provider failures do not trigger
 a fallback.
+
+If the last attempt still hits a usage limit, Quillmit sends the same prompt
+once to `FALLBACK_PROVIDER` using its primary model and settings. This applies
+even when you select a provider explicitly. The default is `codex`. Set
+`FALLBACK_PROVIDER=` to keep your Git context with the selected provider.
+Selecting the same provider also disables switching. An unsupported value
+exits with `Unknown fallback provider: <name>` and status 1.
+If the fallback CLI is missing, Quillmit keeps the original failure and writes
+`Skipping fallback to <provider> because its CLI is not installed.` to stderr.
+
+For Gemini, Quillmit can also check `agy usage --json` after a failed attempt.
+A Gemini bucket with zero remaining quota counts as a usage limit.
+The check times out after 15 seconds. A timeout leaves the original failure
+in place without switching providers.
+Quillmit announces the switch once, for example
+`Gemini usage limit reached; switching to Codex`. Progress and the final
+success line name the new provider. It handles the rest of the generation,
+including later batches, without further retries. A prompt that exceeds its
+budget fails with `Prompt exceeds <PROVIDER>_MAX_PROMPT_BYTES (<limit>).`
+in the provider log.
 
 The byte budgets are conservative input limits that reserve context for
 provider instructions and output. They can be tuned independently when using a

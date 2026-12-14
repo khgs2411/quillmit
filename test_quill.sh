@@ -45,6 +45,13 @@ args_capture="\${${name:u}_ARGS_CAPTURE:-}"
 if [[ -n "\$args_capture" ]]; then
   print -r -- "\$*" > "\$args_capture"
 fi
+if [[ -n "\${${name:u}_CALLS:-}" ]]; then
+  print -r -- call >> "\${${name:u}_CALLS}"
+fi
+if [[ "\${${name:u}_BEHAVIOR:-}" == limit ]]; then
+  print -u2 -- "ERROR: You've hit your usage limit for fake model"
+  exit 1
+fi
 if [[ -n "\${QUILL_ARGS_JSON_CAPTURE:-}" ]]; then
   python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "\$@" > "\$QUILL_ARGS_JSON_CAPTURE"
 fi
@@ -93,10 +100,52 @@ Keeps the actual commit behind an explicit terminal action."
 
 Routes the same Git context through Claude Code in headless mode.
 Keeps provider output quiet while preserving the preview and commit flow."
-  write_fake_cli "$bin/gemini" "gemini" "Add Gemini-backed commit message generation
-
-Routes the same Git context through Gemini CLI in non-interactive mode.
-Keeps model selection configurable per provider."
+  cat > "$bin/agy" <<'SCRIPT'
+#!/bin/zsh
+set -euo pipefail
+python3 -c '
+import json, os, sys
+args = sys.argv[1:]
+if args == ["usage", "--json"]:
+    if os.getenv("AGY_EVENTS"):
+        with open(os.environ["AGY_EVENTS"], "a") as f: f.write("usage\n")
+    if os.getenv("AGY_USAGE_SLEEP"):
+        import time
+        time.sleep(int(os.environ["AGY_USAGE_SLEEP"]))
+        with open(os.environ["AGY_EVENTS"], "a") as f: f.write("woke\n")
+    print(json.dumps({"command": {"data": {"groups": [
+        {"name": "Other", "buckets": [{"remaining_fraction": 0}]},
+        {"name": "Gemini Models", "buckets": [{"remaining_fraction": float(os.getenv("AGY_REMAINING", "1"))}]}
+    ]}}}))
+    sys.exit(0)
+if os.getenv("AGY_EVENTS"):
+    with open(os.environ["AGY_EVENTS"], "a") as f: f.write("generate\n")
+assert "--agent=commit-writer" in args
+if os.getenv("AGY_REPO"): assert os.getcwd() != os.path.realpath(os.environ["AGY_REPO"])
+assert os.path.isfile(".agents/agents/commit-writer.md")
+if os.getenv("AGY_CWD_CAPTURE"):
+    with open(os.environ["AGY_CWD_CAPTURE"], "w") as f: f.write(os.getcwd())
+if os.getenv("QUILL_ARGS_JSON_CAPTURE"):
+    with open(os.environ["QUILL_ARGS_JSON_CAPTURE"], "w") as f: json.dump(args, f)
+if os.getenv("AGY_CALLS"):
+    with open(os.environ["AGY_CALLS"], "a") as f: f.write(args[args.index("--model") + 1] + "\n")
+data = sys.stdin.read()
+if os.getenv("AGY_STDIN_CAPTURE"):
+    with open(os.environ["AGY_STDIN_CAPTURE"], "w") as f: f.write(data)
+mode = os.getenv("AGY_BEHAVIOR", "success")
+if mode == "missing":
+    print(json.dumps({"event": "message", "response": "not the result"}))
+elif mode == "empty":
+    print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": ""}}))
+elif mode in ("error", "limit") or (mode == "quota" and args[args.index("--model") + 1] == "primary"):
+    error = "quota exhausted" if mode in ("quota", "limit") else "ordinary failure"
+    print(json.dumps({"event": "result", "result": {"status": "ERROR", "response": "must not be used", "error": error}}))
+else:
+    print(json.dumps({"event": "message", "response": "ignored transcript"}))
+    print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "Add Gemini-backed commit message generation\n\nKeeps model selection configurable per provider."}}))
+' "$@"
+SCRIPT
+  chmod +x "$bin/agy"
   cat > "$bin/pbcopy" <<'SCRIPT'
 #!/bin/zsh
 set -euo pipefail
@@ -425,15 +474,216 @@ PY
 test_gemini_provider_uses_configured_model() {
   local repo="$TMP_ROOT/gemini"
   make_dirty_repo "$repo"
-  local args_capture="$TMP_ROOT/gemini-args.txt"
+  git -C "$repo" add file.txt
+  local args_capture="$TMP_ROOT/gemini-args.json" prompt_capture="$TMP_ROOT/gemini-prompt.json" codex_prompt="$TMP_ROOT/gemini-codex-prompt.txt"
 
   local output
-  output="$(GEMINI_ARGS_CAPTURE="$args_capture" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --quit "$repo")"
+  output="$(AGY_REPO="$repo" AGY_CWD_CAPTURE="$TMP_ROOT/cwd" QUILL_ARGS_JSON_CAPTURE="$args_capture" AGY_STDIN_CAPTURE="$prompt_capture" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --quit "$repo")"
+  local scratch="$(<"$TMP_ROOT/cwd")"
+  [[ -n "$scratch" && "$scratch" != "${repo:A}" && ! -e "$scratch" ]] || fail "Gemini scratch directory was not isolated and removed"
 
   assert_contains "$output" "Generating commit message with Gemini"
   assert_contains "$output" "Add Gemini-backed commit message generation"
-  assert_contains "$(<"$args_capture")" "--model gemini-3-flash-preview"
-  assert_contains "$(<"$args_capture")" "-p"
+  assert_not_contains "$output" "ignored transcript"
+  QUILL_STDIN_CAPTURE="$codex_prompt" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --codex --quit "$repo" >/dev/null
+  python3 - "$args_capture" "$prompt_capture" "$codex_prompt" <<'PY'
+import json, sys
+args = json.load(open(sys.argv[1]))
+args.remove('--agent=commit-writer')
+assert len(args) == 9 and args[-1] == '-p=', args
+assert dict(zip(args[:-1:2], args[1:-1:2])) == {
+    '--input-format': 'stream-json', '--output-format': 'stream-json',
+    '--settings': '{"permissions":{"deny":["*"]},"toolPermission":"strict"}',
+    '--model': 'gemini-4-hydrogen-low',
+}, args
+data = open(sys.argv[2]).read()
+assert data.count('\n') == 1 and data.endswith('\n'), repr(data)
+message = json.loads(data)
+assert message['event'] == 'user', message
+assert 'file.txt' in message['message']['content'], message
+assert 'hello' in message['message']['content'], message
+assert message['message']['content'] == open(sys.argv[3]).read(), message
+PY
+  PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --prepare "$repo" >/dev/null
+  assert_equals "$(<"$(commit_editmsg_path "$repo")")" $'Add Gemini-backed commit message generation\n\nKeeps model selection configurable per provider.'
+}
+
+test_gemini_result_failures() {
+  local repo="$TMP_ROOT/gemini-results" config="$TMP_ROOT/gemini-results.config"
+  local calls="$TMP_ROOT/gemini-calls" output scenario
+  make_dirty_repo "$repo"
+  print -rl -- 'GEMINI_MODEL=primary' 'GEMINI_FALLBACK_MODEL=secondary' > "$config"
+  for scenario in error empty missing; do
+    rm -f "$calls"
+    if output="$(AGY_CWD_CAPTURE="$TMP_ROOT/cwd" AGY_BEHAVIOR="$scenario" AGY_CALLS="$calls" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --config "$config" --quit "$repo" 2>&1)"; then
+      fail "unexpected Gemini success: $scenario"
+    fi
+    [[ ! -e "$(<"$TMP_ROOT/cwd")" ]] || fail "Gemini scratch directory survived failure"
+    assert_equals "$(<"$calls")" 'primary'
+  done
+}
+
+test_gemini_quota_fallback() {
+  local repo="$TMP_ROOT/gemini-quota" config="$TMP_ROOT/gemini-quota.config"
+  local calls="$TMP_ROOT/gemini-quota-calls" output
+  make_dirty_repo "$repo"
+  print -rl -- 'GEMINI_MODEL=primary' 'GEMINI_FALLBACK_MODEL=secondary' > "$config"
+  output="$(AGY_BEHAVIOR=quota AGY_CALLS="$calls" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --config "$config" --quit "$repo" 2>&1)" || fail "Gemini quota fallback failed: $output"
+  assert_contains "$output" 'Add Gemini-backed commit message generation'
+  assert_equals "$(<"$calls")" $'primary\nsecondary'
+}
+
+setup_provider_switch() {
+  repo="$TMP_ROOT/provider-switch" config="$TMP_ROOT/provider-switch.config"
+  events="$TMP_ROOT/provider-switch-events" calls="$TMP_ROOT/provider-switch-calls"
+  gemini_prompt="$TMP_ROOT/provider-switch-gemini" codex_prompt="$TMP_ROOT/provider-switch-codex"
+  codex_args="$TMP_ROOT/provider-switch-args"
+  make_dirty_repo "$repo"
+  print -rl -- DEFAULT_PROVIDER=gemini GEMINI_MODEL=primary GEMINI_FALLBACK_MODEL=secondary \
+    CODEX_MODEL=custom-codex CODEX_FALLBACK_MODEL=custom-codex CODEX_REASONING_EFFORT=high CODEX_SERVICE_TIER=fast > "$config"
+}
+
+assert_single_switch() {
+  local line='Gemini usage limit reached; switching to Codex'
+  assert_contains "$1" "$line"
+  local remainder="${1#*${line}}"
+  assert_not_contains "$remainder" "$line"
+}
+
+assert_same_provider_prompt() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+assert json.load(open(sys.argv[1]))['message']['content'] == open(sys.argv[2]).read()
+PY
+}
+
+check_provider_switch() {
+  local behavior="$1" remaining="$2" output
+  output="$(AGY_BEHAVIOR="$behavior" AGY_REMAINING="$remaining" AGY_EVENTS="$events" AGY_CALLS="$calls" \
+    AGY_STDIN_CAPTURE="$gemini_prompt" CODEX_STDIN_CAPTURE="$codex_prompt" CODEX_ARGS_CAPTURE="$codex_args" \
+    PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --config "$config" --quit "$repo" 2>&1)" || fail "provider switch failed: $output"
+  assert_single_switch "$output"
+  assert_contains "$output" 'Drafting commit message with Codex'
+  assert_contains "$output" 'Generated commit message with Codex'
+  assert_contains "$output" 'Add terminal commit message helper'
+  assert_equals "$(<"$calls")" $'primary\nsecondary'
+  assert_contains "$(<"$codex_args")" 'custom-codex'
+  assert_contains "$(<"$codex_args")" 'model_reasoning_effort=high'
+  assert_contains "$(<"$codex_args")" 'service_tier=fast'
+  assert_same_provider_prompt "$gemini_prompt" "$codex_prompt"
+  [[ "$(<"$events")" == generate* ]] || fail 'quota queried before generation'
+}
+
+test_provider_switch_on_limit() {
+  local repo config events calls gemini_prompt codex_prompt codex_args
+  setup_provider_switch
+  check_provider_switch limit 1
+}
+
+test_provider_switch_on_empty_quota() {
+  local repo config events calls gemini_prompt codex_prompt codex_args
+  setup_provider_switch
+  check_provider_switch error 0
+  assert_contains "$(<"$events")" 'usage'
+}
+
+test_provider_success_does_not_query_quota() {
+  local repo config events calls gemini_prompt codex_prompt codex_args
+  setup_provider_switch
+  AGY_EVENTS="$events" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --config "$config" --quit "$repo" >/dev/null
+  assert_equals "$(<"$events")" 'generate'
+}
+
+test_provider_failure_with_quota_left_does_not_switch() {
+  local repo config events calls gemini_prompt codex_prompt codex_args output
+  setup_provider_switch
+  if output="$(AGY_BEHAVIOR=error AGY_REMAINING=1 AGY_EVENTS="$events" CODEX_ARGS_CAPTURE="$codex_args" \
+    PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --provider gemini --config "$config" --quit "$repo" 2>&1)"; then
+    fail 'ordinary Gemini failure switched providers'
+  fi
+  assert_contains "$(<"$events")" 'usage'
+  [[ ! -e "$codex_args" ]] || fail 'ordinary failure invoked Codex'
+  assert_not_contains "$output" 'switching to Codex'
+}
+
+test_gemini_usage_timeout_does_not_switch() {
+  local repo="$TMP_ROOT/timeout" events="$TMP_ROOT/events" output
+  make_dirty_repo "$repo"
+  local started=$SECONDS
+  if output="$(AGY_BEHAVIOR=error AGY_EVENTS="$events" AGY_USAGE_SLEEP=20 AGY_REMAINING=0 \
+    PATH="$(make_fake_bin)" "$ROOT/quill" --gemini --quit "$repo" 2>&1)"; then
+    fail 'late quota result switched providers'
+  fi
+  assert_equals "$(<"$events")" $'generate\nusage'
+  (( SECONDS - started >= 15 )) || fail 'quota check stopped before its deadline'
+  assert_not_contains "$output" 'switching to'
+  assert_contains "$output" 'Gemini failed while generating'
+}
+
+test_missing_fallback_cli_preserves_provider_failure() {
+  local repo="$TMP_ROOT/missing-cli" bin="$TMP_ROOT/gemini-only" errors="$TMP_ROOT/errors" output
+  make_dirty_repo "$repo"
+  make_fake_bin >/dev/null
+  mkdir "$bin"
+  ln -s "$TMP_ROOT/bin/agy" "$bin/agy"
+  ln -s "$(command -v bun)" "$bin/bun"
+  if output="$(AGY_BEHAVIOR=limit PATH="$bin:/usr/bin:/bin" "$ROOT/quill" --gemini --quit "$repo" 2>"$errors")"; then
+    fail 'missing fallback CLI unexpectedly succeeded'
+  fi
+  assert_equals "$(grep -Fxc 'Skipping fallback to codex because its CLI is not installed.' "$errors")" 1
+  assert_contains "$output" 'Gemini failed while generating'
+  assert_not_contains "$output" 'switching to'
+  assert_contains "$(<"$XDG_CACHE_HOME/quill/last.log")" 'quota exhausted'
+}
+
+test_empty_fallback_provider_does_not_switch() {
+  local repo config events calls gemini_prompt codex_prompt codex_args output
+  setup_provider_switch
+  print -r -- 'FALLBACK_PROVIDER=' >> "$config"
+  if output="$(AGY_BEHAVIOR=limit CODEX_ARGS_CAPTURE="$codex_args" PATH="$(make_fake_bin):$PATH" \
+    "$ROOT/quill" --gemini --config "$config" --quit "$repo" 2>&1)"; then
+    fail 'disabled provider fallback succeeded'
+  fi
+  [[ ! -e "$codex_args" ]] || fail 'disabled fallback invoked Codex'
+  assert_not_contains "$output" 'switching to Codex'
+}
+
+test_fallback_provider_matching_primary_does_not_switch() {
+  local repo config events calls gemini_prompt codex_prompt codex_args output
+  setup_provider_switch
+  print -r -- 'FALLBACK_PROVIDER=codex' >> "$config"
+  if output="$(CODEX_BEHAVIOR=limit CODEX_CALLS="$TMP_ROOT/codex-calls" PATH="$(make_fake_bin):$PATH" \
+    "$ROOT/quill" --codex --config "$config" --quit "$repo" 2>&1)"; then
+    fail 'Codex switched to itself'
+  fi
+  assert_equals "$(<"$TMP_ROOT/codex-calls")" 'call'
+  assert_not_contains "$output" 'switching to Codex'
+}
+
+test_fallback_provider_does_not_chain() {
+  local repo config events calls gemini_prompt codex_prompt codex_args output
+  setup_provider_switch
+  print -r -- 'CODEX_FALLBACK_MODEL=third' >> "$config"
+  if output="$(AGY_BEHAVIOR=limit AGY_CALLS="$calls" CODEX_BEHAVIOR=limit CODEX_CALLS="$TMP_ROOT/codex-calls" \
+    PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --config "$config" --quit "$repo" 2>&1)"; then
+    fail 'failed fallback provider unexpectedly succeeded'
+  fi
+  assert_equals "$(<"$calls")" $'primary\nsecondary'
+  assert_equals "$(<"$TMP_ROOT/codex-calls")" 'call'
+  assert_single_switch "$output"
+}
+
+test_pr_switches_provider() {
+  local repo="$TMP_ROOT/pr-provider-switch" config="$TMP_ROOT/pr-provider-switch.config" output
+  local gemini_prompt="$TMP_ROOT/pr-switch-gemini" codex_prompt="$TMP_ROOT/pr-switch-codex"
+  make_pr_repo "$repo" "$TMP_ROOT/pr-provider-switch.git"
+  print -rl -- GEMINI_MODEL=primary GEMINI_FALLBACK_MODEL=secondary > "$config"
+  output="$(AGY_BEHAVIOR=limit AGY_STDIN_CAPTURE="$gemini_prompt" CODEX_STDIN_CAPTURE="$codex_prompt" \
+    PATH="$(make_fake_bin):$PATH" "$ROOT/quill" pr --gemini --config "$config" --base develop --no-preview "$repo" 2>&1)" || fail "PR provider switch failed: $output"
+  assert_single_switch "$output"
+  assert_contains "$output" 'Pull request content ready with Codex'
+  assert_contains "$output" 'https://github.com/test/repo/pull/1'
+  assert_same_provider_prompt "$gemini_prompt" "$codex_prompt"
 }
 
 test_config_overrides_default_provider_and_models() {
@@ -494,6 +744,9 @@ CONFIG
   assert_contains "$(<"$config")" "CODEX_SERVICE_TIER=default"
   "$ROOT/quill" --provider gemini --model gemini-custom --config "$config" >/dev/null
   assert_contains "$(<"$config")" "GEMINI_MODEL=gemini-custom"
+  "$ROOT/quill" --gemini --model default --config "$config" >/dev/null
+  assert_contains "$(<"$config")" "GEMINI_MODEL=gemini-4-hydrogen-low"
+  assert_contains "$(<"$ROOT/quill.config")" "GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low"
   assert_contains "$("$ROOT/quill" --codex --which --config "$config")" "Provider: codex"
 
   # Settings still default to Codex and create the personal config without Git/AI.
@@ -1817,6 +2070,7 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
 - `cd` to the worktree in one call, then `quill -c` alone. The shell keeps its directory.
 - `quill -c <path>` works. Claude Code prompts because `Bash(quill -c)` is exact.
 - `quill --prepare` writes the message only.
+- `--gemini` requires Antigravity CLI (`agy`).
 - PR: after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
 - **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`. `list`, `remove`, `land` (local). `sweep --pull` fast-forwards the main checkout first. Failed pull sweeps nothing. `--discard-ignored` (remove/land/sweep) deletes ignored files, even `.env`. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
 - **Issues:** `quill issue tree <n>` reads sub-issues and open blockers in one call, cheaper than `gh`. `--ready` lists free ones, `--bodies` adds text. `close <n> --cascade` closes finished parents. `quill issue --help`.
@@ -2251,6 +2505,7 @@ test_git_paths_and_change_types() {
 }
 
 CASES=(
+  test_gemini_usage_timeout_does_not_switch
   test_agent_guide_keeps_commit_and_pr_basics_within_budget
   test_provider_failure_contracts
   test_dependency_failures_preserve_installation
@@ -2265,6 +2520,17 @@ CASES=(
   test_staged_changes_use_staged_context_only
   test_claude_provider_uses_configured_model
   test_gemini_provider_uses_configured_model
+  test_gemini_result_failures
+  test_gemini_quota_fallback
+  test_provider_switch_on_limit
+  test_provider_switch_on_empty_quota
+  test_provider_success_does_not_query_quota
+  test_provider_failure_with_quota_left_does_not_switch
+  test_empty_fallback_provider_does_not_switch
+  test_missing_fallback_cli_preserves_provider_failure
+  test_fallback_provider_matching_primary_does_not_switch
+  test_fallback_provider_does_not_chain
+  test_pr_switches_provider
   test_config_overrides_default_provider_and_models
   test_settings_target_selected_provider
   test_claude_settings_refuse_reasoning_and_haiku_fast_without_writes

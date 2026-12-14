@@ -675,7 +675,7 @@ if [[ "$WHICH_REQUESTED" -eq 1 ]]; then
       *) print -r -- "Fast: false" ;;
     esac
   else
-    print -r -- "Reasoning: n/a (managed by the $PROVIDER CLI)"
+    print -r -- "Reasoning: n/a (managed by the $(provider_command) CLI)"
     if [[ "$PROVIDER" == claude ]]; then
       print -r -- "Fast: $CLAUDE_FAST"
     else

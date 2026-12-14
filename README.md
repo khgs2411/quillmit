@@ -1302,7 +1302,8 @@ to update that existing file instead. Settings flags cannot be combined with an
 execution command. `--which` reads the active config and prints its path, selected
 provider, model, reasoning, and fast status without starting Git or an AI CLI.
 Use `quill --which --config /path/to/quill.config` to inspect another file. For
-Claude and Gemini, reasoning is managed by their CLI. Claude's fast status comes
+Claude and Gemini, the CLI manages reasoning. Gemini shows `Provider: gemini`
+and `Reasoning: n/a (managed by the agy CLI)`. Claude's fast status comes
 from `CLAUDE_FAST`; Gemini has no Quillmit fast setting. Provider flags also apply
 to `--which`, for example `quill --claude --which`.
 

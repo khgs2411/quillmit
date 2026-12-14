@@ -87,6 +87,25 @@ function measureWithFakes(args: string[], visibility = "PUBLIC", counts = "") {
 }
 
 const cases = {
+  "C9 and C10 cost the same at one- and two-digit hours"() {
+    const original = process.env.TZ;
+    const costsAt = (hour: number) => {
+      // Etc/GMT+N is N hours west of UTC. Both widths survive an hour rollover.
+      const west = (new Date().getUTCHours() - hour + 12) % 12;
+      process.env.TZ = west ? `Etc/GMT+${west}` : "UTC";
+      return ["C9", "C10"].map(id => {
+        const scenario = scenarios.find(candidate => candidate.id === id)!;
+        const { quill, baseline } = runScenario(scenario);
+        return { id, quill: measureRoute(quill), baseline: measureRoute(baseline) };
+      });
+    };
+    try {
+      assert.deepEqual(costsAt(11), costsAt(8));
+    } finally {
+      if (original === undefined) delete process.env.TZ;
+      else process.env.TZ = original;
+    }
+  },
   "--exact uses the lowest of three empty totals"() {
     const { status, stdout, stderr, calls } = measureWithFakes(["--exact"], "PUBLIC", "high-empty");
     assert.equal(status, 0, stderr);

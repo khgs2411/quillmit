@@ -40,8 +40,24 @@ function agyResponse(output: string): string | undefined {
   }
 }
 
+function geminiQuotaSpent(output: string): boolean {
+  let groups;
+  try {
+    groups = JSON.parse(output)?.command?.data?.groups;
+  } catch {
+    return false;
+  }
+  return Array.isArray(groups) && groups.some(group =>
+    typeof group?.name === "string" && /^gemini\b/i.test(group.name) &&
+    Array.isArray(group.buckets) && group.buckets.some(
+      (bucket: { remaining_fraction?: number }) => bucket?.remaining_fraction === 0,
+    ),
+  );
+}
+
 const command = process.argv.slice(2);
 const agy = command[0] === "agy";
+const usage = agy && command[1] === "usage";
 let scratch: string | undefined;
 let output: Promise<string> | undefined;
 let result = 0;
@@ -62,7 +78,7 @@ mcpServers: []
 Follow the task text exactly. Output only what it asks for.
 `);
     }
-    const stdin = agy
+    const stdin = agy && !usage
       ? Buffer.from(JSON.stringify({ event: "user", message: { content: await Bun.stdin.text() } }) + "\n")
       : "inherit";
     child = Bun.spawn(command, {
@@ -83,7 +99,10 @@ Follow the task text exactly. Output only what it asks for.
     if (scratch) rmSync(scratch, { recursive: true, force: true });
   }
 }
-if (output && !cancelled) {
+if (output && !cancelled && usage) {
+  // Exit zero only for a confirmed exhausted Gemini bucket.
+  if (!result && !geminiQuotaSpent(await output)) result = 1;
+} else if (output && !cancelled) {
   const response = agyResponse(await output);
   if (!result && response) {
     process.stdout.write(response);

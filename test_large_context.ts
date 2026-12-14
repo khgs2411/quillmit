@@ -626,6 +626,12 @@ export const cases: Record<string, (root: string) => void | Promise<void>> = {
 
 async function fakeProvider(args: string[]) {
   const provider = args.shift();
+  if (provider === "agy" && args[0] === "usage") {
+    console.log(JSON.stringify({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [{ remaining_fraction: 1 }] },
+    ] } } }));
+    return;
+  }
   const root = process.env.FAKE_STATE!,
     input = Buffer.from(await Bun.stdin.arrayBuffer()),
     prompt = provider === "agy"

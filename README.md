@@ -87,10 +87,9 @@ agent so it does not load repository instructions. Quillmit sends the full
 prompt on stdin with all tools denied and removes the directory on exit. It uses
 only the final response. A missing result, unsuccessful status or empty response
 fails generation. If `agy` exits successfully in those cases, the provider log
-reports `agy returned no successful non-empty response.` Quota errors can trigger
-a retry with a different fallback model. Both Gemini models default to
-`gemini-4-hydrogen-low`, so there
-is no retry by default. Use `quill --gemini --model default` to reset the primary
+reports `agy returned no successful non-empty response.` Both Gemini models
+default to `gemini-4-hydrogen-low`, so a usage limit switches directly to Codex
+by default. Use `quill --gemini --model default` to reset the primary
 model and check any existing `GEMINI_FALLBACK_MODEL` override separately.
 
 The `quill pr` workflow and `quill issue` also require an installed and
@@ -1333,6 +1332,7 @@ Example configuration:
 
 ```sh
 DEFAULT_PROVIDER=codex
+FALLBACK_PROVIDER=codex
 
 CODEX_MODEL=gpt-6-luna
 CODEX_REASONING_EFFORT=low
@@ -1358,6 +1358,22 @@ the primary model disables the retry. The Codex primary call uses
 `CODEX_SERVICE_TIER` (`fast` by default). Fast mode uses 2.5x standard ChatGPT
 credits for GPT-6 models where available. Other provider failures do not trigger
 a fallback.
+
+If the last attempt still hits a usage limit, Quillmit sends the same prompt
+once to `FALLBACK_PROVIDER` using its primary model and settings. This applies
+even when you select a provider explicitly. The default is `codex`. Set
+`FALLBACK_PROVIDER=` to keep your Git context with the selected provider.
+Selecting the same provider also disables switching. An unsupported value
+exits with `Unknown fallback provider: <name>` and status 1.
+
+For Gemini, Quillmit can also check `agy usage --json` after a failed attempt.
+A Gemini bucket with zero remaining quota counts as a usage limit.
+Quillmit announces the switch once, for example
+`Gemini usage limit reached; switching to Codex`. Progress and the final
+success line name the new provider. It handles the rest of the generation,
+including later batches, without further retries. A prompt that exceeds its
+budget fails with `Prompt exceeds <PROVIDER>_MAX_PROMPT_BYTES (<limit>).`
+in the provider log.
 
 The byte budgets are conservative input limits that reserve context for
 provider instructions and output. They can be tuned independently when using a

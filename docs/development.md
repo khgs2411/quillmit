@@ -17,7 +17,8 @@ output read, plus `PER_CALL_TOKENS` (50) per call, plus, for commit and pull
 request, the diff the agent would read and the text it would write. Quill's
 own AI provider tokens are reported apart, never in the agent's total. Tokens
 are estimated as UTF-8 bytes ÷ `BYTES_PER_TOKEN` (2.2, the ratio measured with
-`--exact`).
+`--exact`). Offline measurements count each Quill status timestamp with a
+one-digit hour so local time and time zone cannot change the byte count.
 
 `test_fixtures/cost/budget.json` holds each job's budget. The suite fails with
 `C<n> costs <q> tokens, budget <b>` when a command grows, and with

@@ -649,7 +649,7 @@ if [[ "$PUSH_AFTER_COMMIT" -eq 1 && -n "$NON_COMMIT_MODE_FLAGS" ]]; then
 fi
 
 provider_command() {
-  case "$PROVIDER" in
+  case "${1:-$PROVIDER}" in
     codex) print -- "codex" ;;
     claude) print -- "claude" ;;
     gemini) print -- "agy" ;;
@@ -892,7 +892,7 @@ else
 fi
 
 load_provider() {
-  CLI="$(provider_command)"
+  CLI="$1"
   MODEL="$(provider_model)"
   FALLBACK_MODEL="$(provider_fallback_model)"
   MAX_PROMPT_BYTES="$(provider_max_prompt_bytes)"
@@ -902,15 +902,14 @@ load_provider() {
     print -u2 -- "Invalid ${PROVIDER:u}_MAX_PROMPT_BYTES: $MAX_PROMPT_BYTES (expected an integer of at least 20000)"
     return 1
   fi
-
-  if [[ "$NEEDS_PROVIDER" -eq 1 ]] && ! command -v "$CLI" >/dev/null 2>&1; then
-    print -u2 -- "$LABEL CLI not found in PATH: $CLI"
-    return 1
-  fi
 }
 
 if [[ -z "$PR_CREATE_FROM" && "$WT_SCRIPTED" -eq 0 ]]; then
-  load_provider || exit 1
+  load_provider "$(provider_command)" || exit 1
+  if [[ "$NEEDS_PROVIDER" -eq 1 ]] && ! command -v "$CLI" >/dev/null 2>&1; then
+    print -u2 -- "$LABEL CLI not found in PATH: $CLI"
+    exit 1
+  fi
   BATCH_CONTENT_BYTES=$((MAX_PROMPT_BYTES - 12000))
 fi
 
@@ -960,6 +959,7 @@ PROGRESS_FILE="$TMP_DIR/progress"
 PROGRESS_TIMINGS_FILE="$TMP_DIR/timings"
 # Keep switch notices visible outside the provider log, including during batches.
 exec {GENERATION_FD}>&1
+exec {GENERATION_ERR_FD}>&2
 SELECTED_PROVIDER="$PROVIDER"
 PROGRESS_PHASE=""
 FALLBACK_USED_FILE="$TMP_DIR/provider-fallback-used"
@@ -1557,10 +1557,14 @@ run_provider() {
       continue
     fi
 
-    local previous="$LABEL"
+    local previous="$LABEL" fallback_cli="$(provider_command "$FALLBACK_PROVIDER")"
+    if ! command -v "$fallback_cli" >/dev/null 2>&1; then
+      print -r -- "Skipping fallback to $FALLBACK_PROVIDER because its CLI is not installed." >&$GENERATION_ERR_FD
+      return "$result"
+    fi
     PROVIDER="$FALLBACK_PROVIDER"
     validate_provider_settings || return 1
-    load_provider || return 1
+    load_provider "$fallback_cli" || return 1
     rm -f "$FALLBACK_USED_FILE"
     if [[ -n "$PROGRESS_PID" ]]; then
       print -rn -- $'\r\e[2K' >&$GENERATION_FD

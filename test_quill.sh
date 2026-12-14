@@ -109,6 +109,10 @@ args = sys.argv[1:]
 if args == ["usage", "--json"]:
     if os.getenv("AGY_EVENTS"):
         with open(os.environ["AGY_EVENTS"], "a") as f: f.write("usage\n")
+    if os.getenv("AGY_USAGE_SLEEP"):
+        import time
+        time.sleep(int(os.environ["AGY_USAGE_SLEEP"]))
+        with open(os.environ["AGY_EVENTS"], "a") as f: f.write("woke\n")
     print(json.dumps({"command": {"data": {"groups": [
         {"name": "Other", "buckets": [{"remaining_fraction": 0}]},
         {"name": "Gemini Models", "buckets": [{"remaining_fraction": float(os.getenv("AGY_REMAINING", "1"))}]}
@@ -600,6 +604,36 @@ test_provider_failure_with_quota_left_does_not_switch() {
   assert_contains "$(<"$events")" 'usage'
   [[ ! -e "$codex_args" ]] || fail 'ordinary failure invoked Codex'
   assert_not_contains "$output" 'switching to Codex'
+}
+
+test_gemini_usage_timeout_does_not_switch() {
+  local repo="$TMP_ROOT/timeout" events="$TMP_ROOT/events" output
+  make_dirty_repo "$repo"
+  local started=$SECONDS
+  if output="$(AGY_BEHAVIOR=error AGY_EVENTS="$events" AGY_USAGE_SLEEP=20 AGY_REMAINING=0 \
+    PATH="$(make_fake_bin)" "$ROOT/quill" --gemini --quit "$repo" 2>&1)"; then
+    fail 'late quota result switched providers'
+  fi
+  assert_equals "$(<"$events")" $'generate\nusage'
+  (( SECONDS - started >= 15 )) || fail 'quota check stopped before its deadline'
+  assert_not_contains "$output" 'switching to'
+  assert_contains "$output" 'Gemini failed while generating'
+}
+
+test_missing_fallback_cli_preserves_provider_failure() {
+  local repo="$TMP_ROOT/missing-cli" bin="$TMP_ROOT/gemini-only" errors="$TMP_ROOT/errors" output
+  make_dirty_repo "$repo"
+  make_fake_bin >/dev/null
+  mkdir "$bin"
+  ln -s "$TMP_ROOT/bin/agy" "$bin/agy"
+  ln -s "$(command -v bun)" "$bin/bun"
+  if output="$(AGY_BEHAVIOR=limit PATH="$bin:/usr/bin:/bin" "$ROOT/quill" --gemini --quit "$repo" 2>"$errors")"; then
+    fail 'missing fallback CLI unexpectedly succeeded'
+  fi
+  assert_equals "$(grep -Fxc 'Skipping fallback to codex because its CLI is not installed.' "$errors")" 1
+  assert_contains "$output" 'Gemini failed while generating'
+  assert_not_contains "$output" 'switching to'
+  assert_contains "$(<"$XDG_CACHE_HOME/quill/last.log")" 'quota exhausted'
 }
 
 test_empty_fallback_provider_does_not_switch() {
@@ -2471,6 +2505,7 @@ test_git_paths_and_change_types() {
 }
 
 CASES=(
+  test_gemini_usage_timeout_does_not_switch
   test_agent_guide_keeps_commit_and_pr_basics_within_budget
   test_provider_failure_contracts
   test_dependency_failures_preserve_installation
@@ -2492,6 +2527,7 @@ CASES=(
   test_provider_success_does_not_query_quota
   test_provider_failure_with_quota_left_does_not_switch
   test_empty_fallback_provider_does_not_switch
+  test_missing_fallback_cli_preserves_provider_failure
   test_fallback_provider_matching_primary_does_not_switch
   test_fallback_provider_does_not_chain
   test_pr_switches_provider

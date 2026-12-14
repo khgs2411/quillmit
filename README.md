@@ -1366,9 +1366,13 @@ even when you select a provider explicitly. The default is `codex`. Set
 `FALLBACK_PROVIDER=` to keep your Git context with the selected provider.
 Selecting the same provider also disables switching. An unsupported value
 exits with `Unknown fallback provider: <name>` and status 1.
+If the fallback CLI is missing, Quillmit keeps the original failure and writes
+`Skipping fallback to <provider> because its CLI is not installed.` to stderr.
 
 For Gemini, Quillmit can also check `agy usage --json` after a failed attempt.
 A Gemini bucket with zero remaining quota counts as a usage limit.
+The check times out after 15 seconds. A timeout leaves the original failure
+in place without switching providers.
 Quillmit announces the switch once, for example
 `Gemini usage limit reached; switching to Codex`. Progress and the final
 success line name the new provider. It handles the rest of the generation,

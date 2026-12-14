@@ -60,6 +60,8 @@ const agy = command[0] === "agy";
 const usage = agy && command[1] === "usage";
 let scratch: string | undefined;
 let output: Promise<string> | undefined;
+let usageTimer: ReturnType<typeof setTimeout> | undefined;
+let usageTimedOut = false;
 let result = 0;
 try {
   if (!cancelled) {
@@ -89,10 +91,17 @@ Follow the task text exactly. Output only what it asks for.
       stderr: "inherit",
     });
     if (agy) output = new Response(child.stdout).text();
+    if (usage) {
+      usageTimer = setTimeout(() => {
+        usageTimedOut = true;
+        terminateGroup();
+      }, 15_000);
+    }
     if (cancelled) terminateGroup();
     result = await child.exited;
   }
 } finally {
+  clearTimeout(usageTimer);
   try {
     terminateGroup();
   } finally {
@@ -101,7 +110,7 @@ Follow the task text exactly. Output only what it asks for.
 }
 if (output && !cancelled && usage) {
   // Exit zero only for a confirmed exhausted Gemini bucket.
-  if (!result && !geminiQuotaSpent(await output)) result = 1;
+  if (usageTimedOut || (!result && !geminiQuotaSpent(await output))) result = 1;
 } else if (output && !cancelled) {
   const response = agyResponse(await output);
   if (!result && response) {

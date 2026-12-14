@@ -19,20 +19,56 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     terminateGroup();
   });
 }
+function agyResponse(output: string): string | undefined {
+  for (const line of output.split("\n")) {
+    if (!line.trim()) continue;
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (event?.event !== "result") continue;
+    const result = event.result;
+    // The provider log drives quota fallback, even when agy exits non-zero.
+    if (typeof result?.error === "string") console.error(result.error);
+    if (result?.status === "SUCCESS" && typeof result.response === "string" && result.response.trim()) {
+      return result.response;
+    }
+    return;
+  }
+}
+
+const command = process.argv.slice(2);
+const agy = command[0] === "agy";
+let output: Promise<string> | undefined;
 let result = 0;
 try {
   if (!cancelled) {
-    child = Bun.spawn(process.argv.slice(2), {
+    const stdin = agy
+      ? Buffer.from(JSON.stringify({ event: "user", message: { content: await Bun.stdin.text() } }) + "\n")
+      : "inherit";
+    child = Bun.spawn(command, {
       detached: true,
-      stdin: "inherit",
-      stdout: "inherit",
+      stdin,
+      stdout: agy ? "pipe" : "inherit",
       stderr: "inherit",
     });
+    if (agy) output = new Response(child.stdout).text();
     if (cancelled) terminateGroup();
     result = await child.exited;
   }
 } finally {
   terminateGroup();
+}
+if (output && !cancelled) {
+  const response = agyResponse(await output);
+  if (!result && response) {
+    process.stdout.write(response);
+  } else if (!result) {
+    console.error("agy returned no successful non-empty response.");
+    result = 1;
+  }
 }
 process.exit(
   cancelled

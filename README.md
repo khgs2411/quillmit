@@ -4,8 +4,8 @@ AI-assisted commits, pull requests, and linked Git worktrees from your terminal.
 
 Quillmit uses your installed AI CLIs to write commit messages, prepare pull
 requests, and propose worktree branches. Codex is the default provider. Claude
-Code and Gemini CLI are also supported. Git operations run on your machine; AI
-CLIs can send repository context to their provider services.
+Code and Antigravity CLI (`agy`) are also supported. Git operations run on your
+machine. AI CLIs can send repository context to their provider services.
 
 The command is:
 
@@ -48,7 +48,7 @@ preview unless you pass `--no-preview`.
 ## Features
 
 - Uses your local AI CLI subscriptions instead of a separate hosted service.
-- Supports Codex, Claude Code, and Gemini CLI.
+- Supports Codex, Claude Code, and Gemini through Antigravity CLI.
 - Supports a fallback model for each provider when the primary model reaches a usage limit.
 - Reads staged changes first; if nothing is staged, reads the working tree.
 - Stages all changes before generation when `--add` or `--full` is passed, after validation.
@@ -71,7 +71,7 @@ least one provider CLI:
 
 - Codex CLI for the default provider.
 - Claude Code CLI with `--safe-mode` support for `--claude` (verified with 2.1.311).
-- Gemini CLI for `--gemini`.
+- Antigravity CLI (`agy`) for `--gemini` or `--provider gemini`.
 
 Quillmit does not install or authenticate provider CLIs for you. Worktree listing,
 removal, and creation with `--topic` or `--branch` do not require an AI CLI.
@@ -81,6 +81,15 @@ Calls use [safe mode](https://code.claude.com/docs/en/cli-reference) to exclude
 user and repository `CLAUDE.md`, hooks, plugins, MCP servers, skills, and
 auto-memory. User, project, and local settings are excluded, tools are disabled,
 and sessions are not persisted. Your normal Claude Code sessions are unchanged.
+
+Quillmit sends the full prompt to `agy` on stdin with all tools denied. It uses
+only the final response. A missing result, unsuccessful status or empty response
+fails generation. If `agy` exits successfully in those cases, the provider log
+reports `agy returned no successful non-empty response.` Quota errors can trigger
+a retry with a different fallback model. Both Gemini models default to
+`gemini-4-hydrogen-low`, so there
+is no retry by default. Use `quill --gemini --model default` to reset the primary
+model and check any existing `GEMINI_FALLBACK_MODEL` override separately.
 
 The `quill pr` workflow and `quill issue` also require an installed and
 authenticated GitHub CLI (`gh`); `quill issue` needs 2.94 or later.
@@ -1331,8 +1340,8 @@ CODEX_FALLBACK_REASONING_EFFORT=low
 CLAUDE_MODEL=claude-haiku-5-5
 CLAUDE_FALLBACK_MODEL=claude-haiku-5-5
 CLAUDE_FAST=false
-GEMINI_MODEL=gemini-3-flash-preview
-GEMINI_FALLBACK_MODEL=gemini-3-flash-preview
+GEMINI_MODEL=gemini-4-hydrogen-low
+GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low
 
 CODEX_MAX_PROMPT_BYTES=160000
 CLAUDE_MAX_PROMPT_BYTES=160000

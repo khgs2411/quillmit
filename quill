@@ -81,6 +81,8 @@ Options:
   -f, --full       Same as --add --commit --push.
   --codex, --claude, --gemini, --provider name
                    Select the provider for execution, settings, or --which.
+                   --gemini requires Antigravity CLI (agy). Both Gemini models
+                   default to gemini-4-hydrogen-low.
   --config file    Read this config for execution or --which; settings edit it.
   --verbose        Show provider output while generating.
   --help           Show this guide. --version prints the installed version.
@@ -248,8 +250,8 @@ CODEX_FALLBACK_REASONING_EFFORT=low
 CLAUDE_MODEL=claude-haiku-5-5
 CLAUDE_FALLBACK_MODEL=claude-haiku-5-5
 CLAUDE_FAST=false
-GEMINI_MODEL=gemini-3-flash-preview
-GEMINI_FALLBACK_MODEL=gemini-3-flash-preview
+GEMINI_MODEL=gemini-4-hydrogen-low
+GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low
 CODEX_MAX_PROMPT_BYTES=160000
 CLAUDE_MAX_PROMPT_BYTES=160000
 GEMINI_MAX_PROMPT_BYTES=160000
@@ -554,7 +556,7 @@ if [[ "$SETTINGS_REQUESTED" -eq 1 ]]; then
         SETTINGS_MODEL=gpt-6-luna
         SETTINGS_REASONING=low ;;
       claude) SETTINGS_MODEL=claude-haiku-5-5 ;;
-      gemini) SETTINGS_MODEL=gemini-3-flash-preview ;;
+      gemini) SETTINGS_MODEL=gemini-4-hydrogen-low ;;
     esac
   fi
   if [[ "$PROVIDER" == claude && "$SETTINGS_FAST" == true ]]; then
@@ -641,7 +643,7 @@ provider_command() {
   case "$PROVIDER" in
     codex) print -- "codex" ;;
     claude) print -- "claude" ;;
-    gemini) print -- "gemini" ;;
+    gemini) print -- "agy" ;;
   esac
 }
 
@@ -1461,9 +1463,12 @@ run_provider_once() {
         < "$prompt_file" > "$message_file"
       ;;
     gemini)
-      run_supervised_command gemini \
-        -p "Use stdin as the full task. Follow its output instructions exactly." \
+      # agy consumes the next flag if -p isn't explicitly empty and last.
+      run_supervised_command "$CLI" \
+        --input-format stream-json --output-format stream-json \
+        --settings '{"permissions":{"deny":["*"]},"toolPermission":"strict"}' \
         --model "$model" \
+        -p="" \
         < "$prompt_file" > "$message_file"
       ;;
   esac

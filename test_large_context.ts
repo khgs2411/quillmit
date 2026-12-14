@@ -87,10 +87,10 @@ class Harness {
     mkdirSync(root);
     this.bin = join(root, "bin");
     mkdirSync(this.bin);
-    for (const name of ["codex", "claude", "gemini"])
+    for (const name of ["codex", "claude", "agy"])
       executable(
         join(this.bin, name),
-        `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$FAKE_SOURCE_PATH" --fake-provider "$@"\n`,
+        `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$FAKE_SOURCE_PATH" --fake-provider ${name} "$@"\n`,
       );
     executable(
       join(this.bin, "gh"),
@@ -623,8 +623,12 @@ export const cases: Record<string, (root: string) => void | Promise<void>> = {
 };
 
 async function fakeProvider(args: string[]) {
+  const provider = args.shift();
   const root = process.env.FAKE_STATE!,
-    prompt = Buffer.from(await Bun.stdin.arrayBuffer()),
+    input = Buffer.from(await Bun.stdin.arrayBuffer()),
+    prompt = provider === "agy"
+      ? Buffer.from(JSON.parse(input.toString()).message.content)
+      : input,
     db = new Database(join(root, "calls.db"));
   db.run("BEGIN IMMEDIATE");
   const { active, peak } = db
@@ -663,6 +667,8 @@ async function fakeProvider(args: string[]) {
     ? "- Preserve the requested change across files.\n"
     : "Describe the complete change\n\nPreserve behavior and update assets.\n";
   if (args.includes("-o")) write(args[args.indexOf("-o") + 1], response);
+  else if (provider === "agy")
+    console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response } }));
   else process.stdout.write(response);
   db.run("UPDATE state SET active=active-1");
   db.close();

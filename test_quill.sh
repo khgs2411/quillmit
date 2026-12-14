@@ -93,10 +93,33 @@ Keeps the actual commit behind an explicit terminal action."
 
 Routes the same Git context through Claude Code in headless mode.
 Keeps provider output quiet while preserving the preview and commit flow."
-  write_fake_cli "$bin/gemini" "gemini" "Add Gemini-backed commit message generation
-
-Routes the same Git context through Gemini CLI in non-interactive mode.
-Keeps model selection configurable per provider."
+  cat > "$bin/agy" <<'SCRIPT'
+#!/bin/zsh
+set -euo pipefail
+python3 -c '
+import json, os, sys
+args = sys.argv[1:]
+if os.getenv("QUILL_ARGS_JSON_CAPTURE"):
+    with open(os.environ["QUILL_ARGS_JSON_CAPTURE"], "w") as f: json.dump(args, f)
+if os.getenv("AGY_CALLS"):
+    with open(os.environ["AGY_CALLS"], "a") as f: f.write(args[args.index("--model") + 1] + "\n")
+data = sys.stdin.read()
+if os.getenv("AGY_STDIN_CAPTURE"):
+    with open(os.environ["AGY_STDIN_CAPTURE"], "w") as f: f.write(data)
+mode = os.getenv("AGY_BEHAVIOR", "success")
+if mode == "missing":
+    print(json.dumps({"event": "message", "response": "not the result"}))
+elif mode == "empty":
+    print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": ""}}))
+elif mode == "error" or (mode == "quota" and args[args.index("--model") + 1] == "primary"):
+    error = "quota exhausted" if mode == "quota" else "ordinary failure"
+    print(json.dumps({"event": "result", "result": {"status": "ERROR", "response": "must not be used", "error": error}}))
+else:
+    print(json.dumps({"event": "message", "response": "ignored transcript"}))
+    print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "Add Gemini-backed commit message generation\n\nKeeps model selection configurable per provider."}}))
+' "$@"
+SCRIPT
+  chmod +x "$bin/agy"
   cat > "$bin/pbcopy" <<'SCRIPT'
 #!/bin/zsh
 set -euo pipefail
@@ -425,15 +448,59 @@ PY
 test_gemini_provider_uses_configured_model() {
   local repo="$TMP_ROOT/gemini"
   make_dirty_repo "$repo"
-  local args_capture="$TMP_ROOT/gemini-args.txt"
+  git -C "$repo" add file.txt
+  local args_capture="$TMP_ROOT/gemini-args.json" prompt_capture="$TMP_ROOT/gemini-prompt.json" codex_prompt="$TMP_ROOT/gemini-codex-prompt.txt"
 
   local output
-  output="$(GEMINI_ARGS_CAPTURE="$args_capture" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --quit "$repo")"
+  output="$(QUILL_ARGS_JSON_CAPTURE="$args_capture" AGY_STDIN_CAPTURE="$prompt_capture" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --quit "$repo")"
 
   assert_contains "$output" "Generating commit message with Gemini"
   assert_contains "$output" "Add Gemini-backed commit message generation"
-  assert_contains "$(<"$args_capture")" "--model gemini-3-flash-preview"
-  assert_contains "$(<"$args_capture")" "-p"
+  assert_not_contains "$output" "ignored transcript"
+  QUILL_STDIN_CAPTURE="$codex_prompt" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --codex --quit "$repo" >/dev/null
+  python3 - "$args_capture" "$prompt_capture" "$codex_prompt" <<'PY'
+import json, sys
+args = json.load(open(sys.argv[1]))
+assert len(args) == 9 and args[-1] == '-p=', args
+assert dict(zip(args[:-1:2], args[1:-1:2])) == {
+    '--input-format': 'stream-json', '--output-format': 'stream-json',
+    '--settings': '{"permissions":{"deny":["*"]},"toolPermission":"strict"}',
+    '--model': 'gemini-4-hydrogen-low',
+}, args
+data = open(sys.argv[2]).read()
+assert data.count('\n') == 1 and data.endswith('\n'), repr(data)
+message = json.loads(data)
+assert message['event'] == 'user', message
+assert 'file.txt' in message['message']['content'], message
+assert 'hello' in message['message']['content'], message
+assert message['message']['content'] == open(sys.argv[3]).read(), message
+PY
+  PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --prepare "$repo" >/dev/null
+  assert_equals "$(<"$(commit_editmsg_path "$repo")")" $'Add Gemini-backed commit message generation\n\nKeeps model selection configurable per provider.'
+}
+
+test_gemini_result_failures() {
+  local repo="$TMP_ROOT/gemini-results" config="$TMP_ROOT/gemini-results.config"
+  local calls="$TMP_ROOT/gemini-calls" output scenario
+  make_dirty_repo "$repo"
+  print -rl -- 'GEMINI_MODEL=primary' 'GEMINI_FALLBACK_MODEL=secondary' > "$config"
+  for scenario in error empty missing; do
+    rm -f "$calls"
+    if output="$(AGY_BEHAVIOR="$scenario" AGY_CALLS="$calls" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --config "$config" --quit "$repo" 2>&1)"; then
+      fail "unexpected Gemini success: $scenario"
+    fi
+    assert_equals "$(<"$calls")" 'primary'
+  done
+}
+
+test_gemini_quota_fallback() {
+  local repo="$TMP_ROOT/gemini-quota" config="$TMP_ROOT/gemini-quota.config"
+  local calls="$TMP_ROOT/gemini-quota-calls" output
+  make_dirty_repo "$repo"
+  print -rl -- 'GEMINI_MODEL=primary' 'GEMINI_FALLBACK_MODEL=secondary' > "$config"
+  output="$(AGY_BEHAVIOR=quota AGY_CALLS="$calls" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --gemini --config "$config" --quit "$repo" 2>&1)" || fail "Gemini quota fallback failed: $output"
+  assert_contains "$output" 'Add Gemini-backed commit message generation'
+  assert_equals "$(<"$calls")" $'primary\nsecondary'
 }
 
 test_config_overrides_default_provider_and_models() {
@@ -494,6 +561,9 @@ CONFIG
   assert_contains "$(<"$config")" "CODEX_SERVICE_TIER=default"
   "$ROOT/quill" --provider gemini --model gemini-custom --config "$config" >/dev/null
   assert_contains "$(<"$config")" "GEMINI_MODEL=gemini-custom"
+  "$ROOT/quill" --gemini --model default --config "$config" >/dev/null
+  assert_contains "$(<"$config")" "GEMINI_MODEL=gemini-4-hydrogen-low"
+  assert_contains "$(<"$ROOT/quill.config")" "GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low"
   assert_contains "$("$ROOT/quill" --codex --which --config "$config")" "Provider: codex"
 
   # Settings still default to Codex and create the personal config without Git/AI.
@@ -2265,6 +2335,8 @@ CASES=(
   test_staged_changes_use_staged_context_only
   test_claude_provider_uses_configured_model
   test_gemini_provider_uses_configured_model
+  test_gemini_result_failures
+  test_gemini_quota_fallback
   test_config_overrides_default_provider_and_models
   test_settings_target_selected_provider
   test_claude_settings_refuse_reasoning_and_haiku_fast_without_writes

@@ -1,0 +1,127 @@
+# Issue trees
+
+[README](../README.md) · [Usage](usage.md) · [Worktrees](worktrees.md) · [Issues](issues.md) · [Configuration](configuration.md) · [Install](install.md)
+
+`quill issue` reads and edits a GitHub **issue tree**: an issue, its
+sub-issues and theirs, with the blocked-by links between them. It runs no AI
+and goes through `gh` only, so gh's login and repository choice apply: the
+repository of the current directory, or `GH_REPO`. It knows sub-issues,
+blockers and open or closed, never a caller's own words for them.
+
+```text
+quill issue tree <number> [--ready] [--bodies] [--all]
+quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]
+quill issue move <number> (--after <sibling> | --before <sibling>)
+quill issue --help
+```
+
+`quill issue -h` also shows help. Successful commands and help exit `0`.
+Invalid arguments print the issue usage to stderr and exit `1`.
+
+## Read a tree
+
+`quill issue tree <number>` prints the issue and two levels beneath it, from
+one `gh api graphql` request. Each line is `#<number> <mark> <title>`,
+indented two spaces per level, in GitHub's sub-issue order:
+
+```text
+#428 [ ] Make Tenet cheaper to run
+  #429 [x] Make the paths cheaper
+  #430 [ ] Review the per-call floor
+    #432 [ ] Review and trim what the per-call floor is made of
+    #433 [ ] Re-measure the per-call floor (blocked by #432)
+```
+
+- Marks: `[ ]` open, `[x]` closed as completed, `[-]` closed as not planned.
+- ` (blocked by <ref>, ...)` lists open blockers only.
+- An issue or blocker in another repository is written `<owner>/<repo>#<number>`.
+- A closed issue prints its own line but not its sub-issues. `--all` prints them.
+- `--bodies` prints each issue's body under its line, each body line prefixed
+  with the issue's indent and `  | `. An empty body prints nothing.
+- Sub-issues are read 100 per issue and blockers 20 per issue. A longer list
+  prints `… <n> more not shown` one indent deeper. A third level is read by
+  running `tree` on the issue above it.
+
+`--ready` prints only the **ready issues**: open, with nothing beneath them as
+read, and with every blocker on them and on each ancestor in the tree closed.
+GitHub doesn't carry a parent's blockers down, so quill checks each ancestor.
+They print grouped under their parent; `--bodies` works with it and `--all`
+has no effect:
+
+```text
+#430 Review the per-call floor
+  #432 Review and trim what the per-call floor is made of
+```
+
+With none ready, it prints `No ready issues under #<root>.` and exits `0`.
+
+An issue someone has started is **claimed**: it has a linked branch (from
+`gh issue develop`, say), or an open pull request that will close it. A claimed
+issue is left out of the ready list and named on a line after it, with its
+first pull request, or its first branch when it has none, so an abandoned
+claim stays visible:
+
+```text
+claimed: #433 (pull request #451), #434 (branch feature/floor-measure)
+```
+
+A **finished parent** is an open issue whose sub-issues are all closed, which
+happens when a pull request's `Closes #n` closes the last one: GitHub doesn't
+close the parent. `--ready` names those it read in full (the root and the first
+level) on the last line:
+
+```text
+finished, still open: #441
+```
+
+`--ready` changes nothing. To close a finished parent and any parents it
+finishes, run `quill issue close <parent> --cascade`. A pull request or branch
+in another repository is written `<owner>/<repo>#<n>` or
+`<owner>/<repo>:<branch>`.
+
+## Close an issue
+
+`quill issue close <number>` closes the issue as `completed`, or as not
+planned with `--reason not-planned`. `--comment-file <path>` posts that file
+as a comment first, and `-` reads it from stdin; a failed comment leaves the
+issue open. With `--cascade`, quill then closes each parent left with no open
+sub-issue, as not planned when every sub-issue was closed as not planned and
+completed otherwise, and stops at the first parent that still has one open.
+A rerun after a failure finishes the job. If the comment posted but the close
+failed, a rerun with the same `--comment-file` posts the comment again; rerun
+without it.
+An issue in another repository is written `<owner>/<repo>#<n>` in these lines.
+
+```text
+closed #<n> (completed)
+closed #<n> (not planned)
+#<n> already closed
+closed #<parent> (<reason>): no open sub-issues
+kept #<parent> open: <k> open sub-issue(s)
+```
+
+## Reorder a sub-issue
+
+`quill issue move <number> --after <sibling>` (or `--before`) moves a
+sub-issue next to a sibling under their shared parent, by issue numbers, and
+prints `moved #<n> after #<m> under #<parent>` (or `before`).
+
+## Failures
+
+Each prints to stderr and exits `1`. A gh failure prints gh's own stderr
+first.
+
+```text
+quill issue needs the GitHub CLI (gh).
+Issue #<n> not found.
+Move blocked: #<m> is not a sibling of #<n>.
+Close blocked: comment on #<n> failed.
+Tree failed: gh exited <code> on #<n>.
+Close failed: gh exited <code> on #<n>.
+Move failed: gh exited <code> on #<n>.
+<Command> failed: invalid gh response on #<n>.
+Close failed: could not read all sub-issues on #<n>.
+```
+
+Every line printed before a failure stays true.
+

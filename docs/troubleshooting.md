@@ -8,7 +8,7 @@ quill --version
 ```
 
 An installed package is separate from a source checkout. Use `./quill --version`
-inside the checkout to check its version. See [installation instructions](../README.md#install-or-update).
+inside the checkout to check its version. See [installation instructions](install.md).
 
 ## Command or TUI dependency is missing
 
@@ -45,7 +45,7 @@ path. Logs normally use `${XDG_CACHE_HOME:-$HOME/.cache}/quill/last.log`, with
 before another invocation replaces them. Redact logs before sharing them.
 
 A usage-limit response can trigger the configured fallback model. Other provider
-failures do not trigger fallback. See [configuration](../README.md#config).
+failures do not trigger fallback. See [configuration](configuration.md).
 
 ## A commit succeeds but push fails
 

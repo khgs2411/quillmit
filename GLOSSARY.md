@@ -61,7 +61,7 @@ An open issue in an **Issue tree** with nothing beneath it as read, whose own bl
 _Avoid_: free, unblocked, available
 
 **Claimed issue**:
-An open issue with a branch linked to it, or with an open pull request that will close it: someone has started it.
+An open issue with an assignee, with a branch linked to it, or with an open pull request that will close it: someone has started it.
 _Avoid_: in progress, taken, assigned
 
 **Finished parent**:

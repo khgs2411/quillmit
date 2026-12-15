@@ -48,7 +48,12 @@ For the complete release gate, including real AI usage:
 ./scripts/check --live
 ```
 
-The live smoke test uses the checked-out `quill.config` and installed provider CLI.
+The GitHub smoke test creates a public issue in `khgs2411/quillmit`, sets
+Status, starts it, closes it twice with a reopen between, and deletes it.
+It requires authenticated `gh` with permission to do all of these, including
+deletion. See [Releasing](docs/releasing.md) for cleanup.
+
+The live AI smoke test uses the checked-out `quill.config` and installed provider CLI.
 It incurs model usage and requires authentication. The current configuration uses
 `gpt-6-luna` with low reasoning and Fast mode. The fallback remains `gpt-6-luna`
 with low reasoning, so no alternate model retry occurs. It tests a

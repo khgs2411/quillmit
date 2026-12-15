@@ -12,6 +12,8 @@ blockers and open or closed, never a caller's own words for them.
 quill issue tree <number> [--ready] [--bodies] [--all]
 quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]
 quill issue move <number> (--after <sibling> | --before <sibling>)
+quill issue status <number>[,<number>...] <name>
+quill issue start <number>
 quill issue --help
 ```
 
@@ -42,7 +44,7 @@ indented two spaces per level, in GitHub's sub-issue order:
   prints `… <n> more not shown` one indent deeper. A third level is read by
   running `tree` on the issue above it.
 
-`--ready` prints only the **ready issues**: open, with nothing beneath them as
+`--ready` prints only the **ready issues**: open, unassigned, with nothing beneath them as
 read, and with every blocker on them and on each ancestor in the tree closed.
 GitHub doesn't carry a parent's blockers down, so quill checks each ancestor.
 They print grouped under their parent; `--bodies` works with it and `--all`
@@ -55,14 +57,13 @@ has no effect:
 
 With none ready, it prints `No ready issues under #<root>.` and exits `0`.
 
-An issue someone has started is **claimed**: it has a linked branch (from
+An issue someone has started is **claimed**: it has an assignee, a linked branch (from
 `gh issue develop`, say), or an open pull request that will close it. A claimed
 issue is left out of the ready list and named on a line after it, with its
-first pull request, or its first branch when it has none, so an abandoned
-claim stays visible:
+first pull request, first branch or first assignee, in that order of preference.
 
 ```text
-claimed: #433 (pull request #451), #434 (branch feature/floor-measure)
+claimed: #433 (pull request #451), #434 (branch feature/floor-measure), #435 (assignee @alex)
 ```
 
 A **finished parent** is an open issue whose sub-issues are all closed, which
@@ -78,6 +79,26 @@ finished, still open: #441
 finishes, run `quill issue close <parent> --cascade`. A pull request or branch
 in another repository is written `<owner>/<repo>#<n>` or
 `<owner>/<repo>:<branch>`.
+
+## Set Status
+
+`quill issue status 12,13,14 "Under review"` sets GitHub's native issue Status.
+Quote names containing spaces. One GraphQL read fetches the repository options
+and current values. Names match regardless of case. An unknown name or missing
+issue stops the batch before any write. One mutation sets all distinct issues.
+GitHub can apply part of a mutation before reporting an error. Check the issues
+before retrying. Success prints one line per distinct issue in input order,
+`#<n> <old Status or none> → <new Status>`.
+
+## Start an issue
+
+`quill issue start <number>` assigns the issue to the signed-in user and sets
+its Status to the repository's first option in the `started` category.
+It prints the same transition as `status`. If you're the sole assignee, only
+Status changes. A closed issue, any other assignee or a missing option stops
+the command before writing. The checks use one read followed by one mutation.
+Another user can claim the issue between those requests, and a failed Status
+change can leave the assignment in place.
 
 ## Close an issue
 
@@ -114,6 +135,13 @@ first.
 ```text
 quill issue needs the GitHub CLI (gh).
 Issue #<n> not found.
+No Status options in this repository.
+Unknown Status '<name>'. Options: <name>, <name>, ...
+Status failed: gh exited <code> on #<n>[,#<n>...].
+Start blocked: #<n> is closed.
+Start blocked: #<n> is assigned to someone else.
+Start blocked: no Status in the started category.
+Start failed: gh exited <code> on #<n>.
 Move blocked: #<m> is not a sibling of #<n>.
 Close blocked: comment on #<n> failed.
 Tree failed: gh exited <code> on #<n>.
@@ -122,6 +150,8 @@ Move failed: gh exited <code> on #<n>.
 <Command> failed: invalid gh response on #<n>.
 Close failed: could not read all sub-issues on #<n>.
 ```
+
+For a batch, an invalid response may also name the comma-separated issue list.
 
 Every line printed before a failure stays true.
 

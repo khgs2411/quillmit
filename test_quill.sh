@@ -2081,7 +2081,7 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
 - `--gemini` requires Antigravity CLI (`agy`).
 - PR: after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
 - **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`. `list`, `remove`, `land` (local). `sweep --pull` fast-forwards the main checkout first. Failed pull sweeps nothing. `--discard-ignored` (remove/land/sweep) deletes ignored files, even `.env`. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
-- **Issues:** `quill issue tree <n>` reads sub-issues and open blockers in one call, cheaper than `gh`. `--ready` lists free ones, `--bodies` adds text. `close <n> --cascade` closes finished parents. `quill issue --help`.
+- **Issues:** `quill issue tree <n>` shows blockers. `--ready` excludes claims. `--bodies` adds text. `status <n>[,<n>...] <name>` sets Status. `start <n>` claims. `close <n> --cascade` closes finished parents. `quill issue --help`.
 
 Plain `quill` needs a TTY.
 GUIDE

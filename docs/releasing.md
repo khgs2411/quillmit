@@ -21,6 +21,8 @@ installation downloads the pinned fzf binary and checks its recorded checksum.
   except ignored files. Use `git status --short` and `git diff HEAD`.
 - Authenticate `gh` for the GitHub.com repository configured as `origin`.
   Fetch and push URLs for `origin` must match.
+- The live issue test requires native Status in `khgs2411/quillmit` and
+  permission to create, assign, update, close, reopen and delete issues there.
 - Install and authenticate the configured AI CLI. The checkout's `./quill`
   generates the release commit message; a global `quill` is not required.
 - Ensure the normal install paths are writable and there is network access.
@@ -65,7 +67,12 @@ After a failed attempt, use `--resume` without `--no-bump`.
 1. Verify the branch, remote identity, remote HEAD, tag, and release availability.
 2. Record the selected version and base commit under `.git/quill-release/pending`.
 3. Write `VERSION` and run `./scripts/check --live`: syntax, all deterministic
-   suites, real fzf terminal tests, and real AI worktree smoke tests. Then verify
+   suites, real fzf terminal tests, the live GitHub issue test, and real AI
+   worktree smoke tests. The issue test prints the URL it creates and reads
+   Status after setting the planned option, starting, closing as completed,
+   reopening and closing as not planned. It deletes that issue even on test
+   failure. If interrupted or deletion fails, verify the printed URL belongs
+   to this run and remove it with `gh issue delete <url> --yes`. Then verify
    an isolated installation with `QUILLMIT_SKIP_AGENT_GUIDE=1`, leaving agent
    files and the remembered opt-out untouched. Any failure stops before the
    normal launcher changes.

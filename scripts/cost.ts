@@ -113,9 +113,9 @@ function readClaims(context: Context) {
     parent.subIssues.totalCount ? children.filter(eligible) : [parent]);
   if (!candidates.length) return;
   const ids = JSON.stringify(candidates.map(issue => issue.id));
-  // gh issue view has no linkedBranches field. Batch both claims in the same read.
+  // gh issue view has no linkedBranches field. Batch all claims in the same read.
   context.run("gh", "api", "graphql", "-f",
-    `query=query { nodes(ids:${ids}) { ... on Issue { linkedBranches(first:1) { nodes { ref { name repository { nameWithOwner } } } } closedByPullRequestsReferences(first:1,includeClosedPrs:false) { nodes { number repository { nameWithOwner } } } } } }`);
+    `query=query { nodes(ids:${ids}) { ... on Issue { assignees(first:1) { nodes { login } } linkedBranches(first:1) { nodes { ref { name repository { nameWithOwner } } } } closedByPullRequestsReferences(first:1,includeClosedPrs:false) { nodes { number repository { nameWithOwner } } } } } }`);
 }
 
 function setup(repo: string, root: string, git: Context["git"]) {

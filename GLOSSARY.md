@@ -60,6 +60,10 @@ _Avoid_: hierarchy, epic
 An open issue in an **Issue tree** with nothing beneath it as read, whose own blockers and every ancestor's blockers are closed, and that is not a **Claimed issue**.
 _Avoid_: free, unblocked, available
 
+**Status**:
+GitHub's native Status of an issue: one of the options the repository holds, each in a category (`backlog`, `planned`, `started`, `completed`, `not_planned`, `duplicate`). Quill sets it by option name, or by category for `start`.
+_Avoid_: column, stage (an issue's open or closed state is not its Status)
+
 **Claimed issue**:
 An open issue with an assignee, with a branch linked to it, or with an open pull request that will close it: someone has started it.
 _Avoid_: in progress, taken, assigned

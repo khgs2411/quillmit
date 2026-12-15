@@ -95,8 +95,51 @@ const grandparentRead = {
 };
 const closeReply = { response: { data: { closeIssue: { issue: { state: "CLOSED" } } } } };
 
+const options = [
+  { id: "q", name: "Queued", category: { key: "planned" } },
+  { id: "a", name: "Active", category: { key: "started" } },
+  { id: "r", name: "Under review", category: { key: "started" } },
+];
+const statusRead = (issues: object) => ({
+  response: { data: { repository: { planningStatuses: page(options), ...issues } } },
+});
+const statusWrite = (...ids: string[]) => ({
+  response: { data: Object.fromEntries(ids.map(id => [id, { issue: { status: { id: "a" } } }])) },
+});
+const one = { i12: { id: "first", status: null } };
+
 const outline = "#428 [ ] Root\n  #429 [x] Finished\n  #430 [ ] Parent\n    #432 [ ] First\n    other/project#433 [ ] Second (blocked by #432, other/project#55)\n  #434 [-] Dropped\n";
 const cases: Record<string, () => void> = {
+  statusBatch() {
+    fixture([statusRead({ ...one, i13: { id: "second", status: options[0] }, i14: { id: "third", status: options[2] } }),
+      statusWrite("i12", "i13", "i14")], f => {
+      f.run(["status", "12,13,14", "Active"], { stdout: "#12 none → Active\n#13 Queued → Active\n#14 Under review → Active\n" });
+      const calls = f.calls();
+      assert.equal(calls.length, 2);
+      const [read, write] = calls.map(call => call.args.join(" "));
+      assert.match(read, /api graphql .*query=[\s\S]*planningStatuses\(first: 100\)/);
+      assert.equal(read.match(/planningStatuses/g)?.length, 1);
+      assert.match(write, /mutation/);
+      for (const [n, id] of [[12, "first"], [13, "second"], [14, "third"]]) {
+        assert(read.includes(`i${n}: issue(number: ${n})`));
+        assert(write.includes(`i${n}: setIssueStatus(input: { issueId: $i${n}, statusId: $status })`));
+        assert(write.includes(`i${n}=${id}`));
+      }
+      assert(write.includes("status=a"));
+    });
+  },
+  statusCase() {
+    fixture([statusRead(one), statusWrite("i12")], f => {
+      f.run(["status", "12", "aCtIvE"], { stdout: "#12 none → Active\n" });
+      assert(f.calls()[1].args.includes("status=a"));
+    });
+  },
+  statusUnknown() {
+    fixture([statusRead(one)], f => {
+      f.run(["status", "12", "Missing"], { status: 1, stderr: "Unknown Status 'Missing'. Options: Queued, Active, Under review.\n" });
+      assert.equal(f.calls().length, 1);
+    });
+  },
   outline() {
     fixture(Array.from({ length: 3 }, () => ({ response: treeResponse(root) })), f => {
       f.run(["tree", "428"], { stdout: outline });
@@ -142,12 +185,13 @@ const cases: Record<string, () => void> = {
   },
   usage() {
     fixture([], f => {
-      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue --help\n\n--ready skips issues with linked work and lists them on a claimed: line.\nIt ends with a finished, still open: line for open parents with all sub-issues closed.\n";
+      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue status <number>[,<number>...] <name>\n  quill issue --help\n\n--ready skips issues with linked work and lists them on a claimed: line.\nIt ends with a finished, still open: line for open parents with all sub-issues closed.\n";
       f.run(["--help"], { stdout: usage });
       f.run(["tree", "428", "--repo", "here"], { stderr: usage, status: 1 });
       f.run(["tree", "-428"], { stderr: usage, status: 1 });
       f.run(["close", "432", "--reason", "duplicate"], { stderr: usage, status: 1 });
       f.run(["close", "432", "--comment-file"], { stderr: usage, status: 1 });
+      f.run(["status", "12,", "Active"], { stderr: usage, status: 1 });
       f.run(["move", "432"], { stderr: usage, status: 1 });
       f.run(["move", "432", "--before", "433", "--after", "434"], { stderr: usage, status: 1 });
     });

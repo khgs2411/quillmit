@@ -12,6 +12,7 @@ blockers and open or closed, never a caller's own words for them.
 quill issue tree <number> [--ready] [--bodies] [--all]
 quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]
 quill issue move <number> (--after <sibling> | --before <sibling>)
+quill issue status <number>[,<number>...] <name>
 quill issue --help
 ```
 
@@ -79,6 +80,16 @@ finishes, run `quill issue close <parent> --cascade`. A pull request or branch
 in another repository is written `<owner>/<repo>#<n>` or
 `<owner>/<repo>:<branch>`.
 
+## Set Status
+
+`quill issue status 12,13,14 "Under review"` sets GitHub's native issue Status.
+Quote names containing spaces. One GraphQL read fetches the repository options
+and current values. Names match regardless of case. An unknown name or missing
+issue stops the batch before any write. One mutation sets all distinct issues.
+GitHub can apply part of a mutation before reporting an error. Check the issues
+before retrying. Success prints one line per distinct issue in input order,
+`#<n> <old Status or none> → <new Status>`.
+
 ## Close an issue
 
 `quill issue close <number>` closes the issue as `completed`, or as not
@@ -114,6 +125,9 @@ first.
 ```text
 quill issue needs the GitHub CLI (gh).
 Issue #<n> not found.
+No Status options in this repository.
+Unknown Status '<name>'. Options: <name>, <name>, ...
+Status failed: gh exited <code> on #<n>[,#<n>...].
 Move blocked: #<m> is not a sibling of #<n>.
 Close blocked: comment on #<n> failed.
 Tree failed: gh exited <code> on #<n>.
@@ -122,6 +136,8 @@ Move failed: gh exited <code> on #<n>.
 <Command> failed: invalid gh response on #<n>.
 Close failed: could not read all sub-issues on #<n>.
 ```
+
+For a batch, an invalid response may also name the comma-separated issue list.
 
 Every line printed before a failure stays true.
 

@@ -229,6 +229,47 @@ function tree(number: number, flags: string[]) {
   else printOutline(root, repo, bodies, flags.includes("--all"));
 }
 
+type StatusOption = { id: string; name: string; category: { key: string } };
+type StatusTarget = { id: string; status: { name: string } | null };
+
+function status(list: string | undefined, flags: string[]) {
+  if (!list || flags.length !== 1 || !flags[0].trim()) throw new UsageError();
+  const numbers = [...new Set(list.split(",").map(issueNumber))];
+  const ref = numbers.map(n => `#${n}`).join(",");
+  const aliases = Object.fromEntries(numbers.map(n => [`i${n}`, n]));
+  checkGh();
+  const query = `
+    query($owner: String!, $repo: String!) {
+      repository(owner: $owner, name: $repo) {
+        planningStatuses(first: 100) { nodes { id name category { key } } }
+        ${numbers.map(n => `i${n}: issue(number: ${n}) { id status { name } }`).join("\n")}
+      }
+    }
+  `;
+  type Repository = { planningStatuses: Connection<StatusOption> | null; [key: `i${number}`]: StatusTarget | null };
+  const { repository } = graphql<{ repository: Repository }>("Status", ref, query, repositoryFields, aliases);
+  const options = repository.planningStatuses?.nodes ?? [];
+  if (!options.length) throw new IssueError("No Status options in this repository.");
+  const option = options.find(o => o.name.toLowerCase() === flags[0].toLowerCase());
+  if (!option) throw new IssueError(`Unknown Status '${flags[0]}'. Options: ${options.map(o => o.name).join(", ")}.`);
+  const targets = numbers.map(n => ({ n, issue: requireIssue(repository[`i${n}`], n) }));
+  const mutation = `
+    mutation($status: ID!, ${numbers.map(n => `$i${n}: ID!`).join(", ")}) {
+      ${numbers.map(n => `i${n}: setIssueStatus(input: { issueId: $i${n}, statusId: $status }) {
+        issue { status { id } }
+      }`).join("\n")}
+    }
+  `;
+  const fields = targets.flatMap(({ n, issue }) => ["-f", `i${n}=${issue.id}`]);
+  const result = graphql<Record<string, { issue: { status: { id: string } } }>>(
+    "Status", ref, mutation, ["-f", `status=${option.id}`, ...fields],
+  );
+  for (const { n, issue } of targets) {
+    if (result[`i${n}`]?.issue?.status?.id !== option.id) throw new IssueError(`Status failed: invalid gh response on #${n}.`);
+    console.log(`#${n} ${issue.status?.name ?? "none"} → ${option.name}`);
+  }
+}
+
 function closeIssue(id: string, ref: string, reason: CloseReason, suffix = "") {
   const { api, label } = closeReasons[reason];
   graphql("Close", ref, closeMutation, ["-f", `id=${id}`, "-f", `reason=${api}`]);
@@ -345,6 +386,7 @@ function issueNumber(value: string | undefined) {
 try {
   const [command, number, ...flags] = process.argv.slice(2);
   switch (command) {
+    case "status": status(number, flags); break;
     case "tree": tree(issueNumber(number), flags); break;
     case "close": close(issueNumber(number), flags); break;
     case "move": move(issueNumber(number), flags); break;

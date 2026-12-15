@@ -10,11 +10,8 @@ The user documentation is canonical: `README.md` is the front door, and the refe
 
 ### Issue tracker
 
-Issues are tracked in GitHub Issues for khgs2411/quillmit, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-The five default triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+Tickets live in GitHub Issues on `khgs2411/quillmit`.
+PRs as triage input: no
 
 ### Domain docs
 
@@ -22,4 +19,4 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ### Shipping
 
-The lead agent carries finished, verified work all the way without a separate request: each ticket lands on the working branch as one squashed commit, the working branch reaches `master` with `git merge --no-ff` or a PR merged with a merge commit (never a fast-forward), and the release runs as [docs/releasing.md](docs/releasing.md) says, ending installed locally. This overrides the global rule that the user merges; another session's branches and PRs stay theirs.
+The lead agent carries finished, verified work all the way without a separate request: each ticket lands on the working branch as one squashed commit, the working branch reaches `master` with `git merge --no-ff` or a PR merged with a merge commit (never a fast-forward), and the release runs as [docs/releasing.md](docs/releasing.md) says, ending installed locally.

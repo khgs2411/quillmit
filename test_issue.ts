@@ -11,7 +11,7 @@ const pullRequest = (number: number, repo = repository) => ({ number, repository
 const linkedBranch = (name: string, repo = repository) => ({ ref: { name, repository: repo } });
 const issue = (number: number, title: string, extra = {}) => ({
   number, title, repository, state: "OPEN", stateReason: null, body: "",
-  linkedBranches: page([]), closedByPullRequestsReferences: page([]),
+  assignees: page([]), linkedBranches: page([]), closedByPullRequestsReferences: page([]),
   blockedBy: page([]), issueDependenciesSummary: { blockedBy: 0 }, subIssues: page([]), ...extra,
 });
 const closed = { state: "CLOSED", stateReason: "COMPLETED" };
@@ -108,6 +108,13 @@ const statusWrite = (...ids: string[]) => ({
 });
 const one = { i12: { id: "first", status: null } };
 
+const startRead = (ids: string[], state = "OPEN") => ({
+  response: { data: { viewer: { id: "me" }, repository: {
+    planningStatuses: page(options),
+    i12: { ...one.i12, state, assignees: page(ids.map(id => ({ id }))) },
+  } } },
+});
+
 const outline = "#428 [ ] Root\n  #429 [x] Finished\n  #430 [ ] Parent\n    #432 [ ] First\n    other/project#433 [ ] Second (blocked by #432, other/project#55)\n  #434 [-] Dropped\n";
 const cases: Record<string, () => void> = {
   statusBatch() {
@@ -137,6 +144,44 @@ const cases: Record<string, () => void> = {
   statusUnknown() {
     fixture([statusRead(one)], f => {
       f.run(["status", "12", "Missing"], { status: 1, stderr: "Unknown Status 'Missing'. Options: Queued, Active, Under review.\n" });
+      assert.equal(f.calls().length, 1);
+    });
+  },
+  start() {
+    const reply = statusWrite("i12");
+    Object.assign(reply.response.data, { addAssigneesToAssignable: { assignable: { assignees: page([{ id: "me" }]) } } });
+    fixture([startRead([]), reply], f => {
+      f.run(["start", "12"], { stdout: "#12 none → Active\n" });
+      const calls = f.calls();
+      assert.equal(calls.length, 2);
+      const [read, write] = calls.map(call => call.args.join(" "));
+      assert(read.includes("viewer { id }") && read.includes("category { key }"));
+      assert(read.includes("assignees(first: 100)") && read.includes("state"));
+      assert(write.includes("addAssigneesToAssignable(input: { assignableId: $i12, assigneeIds: [$viewer] })"));
+      assert(write.includes("viewer=me") && write.includes("status=a") && write.includes("setIssueStatus"));
+    });
+  },
+  startUnconfirmed() {
+    fixture([startRead([]), statusWrite("i12")], f => {
+      f.run(["start", "12"], { status: 1, stderr: "Start failed: invalid gh response on #12.\n" });
+    });
+  },
+  startMine() {
+    fixture([startRead(["me"]), statusWrite("i12")], f => {
+      f.run(["start", "12"], { stdout: "#12 none → Active\n" });
+      const write = f.calls()[1].args.join(" ");
+      assert(!write.includes("addAssignees") && write.includes("setIssueStatus"));
+    });
+  },
+  startClosed() {
+    fixture([startRead([], "CLOSED")], f => {
+      f.run(["start", "12"], { status: 1, stderr: "Start blocked: #12 is closed.\n" });
+      assert.equal(f.calls().length, 1);
+    });
+  },
+  startAssigned() {
+    for (const ids of [["other"], ["me", "other"]]) fixture([startRead(ids)], f => {
+      f.run(["start", "12"], { status: 1, stderr: "Start blocked: #12 is assigned to someone else.\n" });
       assert.equal(f.calls().length, 1);
     });
   },
@@ -185,7 +230,7 @@ const cases: Record<string, () => void> = {
   },
   usage() {
     fixture([], f => {
-      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue status <number>[,<number>...] <name>\n  quill issue --help\n\n--ready skips issues with linked work and lists them on a claimed: line.\nIt ends with a finished, still open: line for open parents with all sub-issues closed.\n";
+      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue status <number>[,<number>...] <name>\n  quill issue start <number>\n  quill issue --help\n\n--ready skips issues with assignees or linked work and lists them on a claimed: line.\nIt ends with a finished, still open: line for open parents with all sub-issues closed.\n";
       f.run(["--help"], { stdout: usage });
       f.run(["tree", "428", "--repo", "here"], { stderr: usage, status: 1 });
       f.run(["tree", "-428"], { stderr: usage, status: 1 });
@@ -225,6 +270,7 @@ const cases: Record<string, () => void> = {
     const [closedParent, parent, dropped] = root.subIssues.nodes;
     const [first, second] = parent.subIssues.nodes;
     for (const { links, label } of [
+      { links: { assignees: page([{ login: "alex" }]) }, label: "assignee @alex" },
       {
         links: { closedByPullRequestsReferences: page([pullRequest(451)], 2), linkedBranches: page([linkedBranch("feature/ignored")]) },
         label: "pull request #451",
@@ -244,6 +290,7 @@ const cases: Record<string, () => void> = {
         const calls = f.calls();
         assert.equal(calls.length, 1);
         const query = calls[0].args.find(arg => arg.startsWith("query="))!;
+        assert.match(query, /assignees\(first: 1\) \{ nodes \{ login \} \}/);
         assert.match(query, /linkedBranches\(first: 1\)\s*\{\s*totalCount/);
         assert.match(query, /closedByPullRequestsReferences\(first: 1, includeClosedPrs: false\)\s*\{\s*totalCount/);
       });

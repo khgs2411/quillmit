@@ -7,6 +7,7 @@ type TreeIssue = IssueRef & IssueState & {
   body: string;
   blockedBy: Connection<IssueRef & IssueState>;
   issueDependenciesSummary: { blockedBy: number };
+  assignees: { nodes: { login: string }[] };
   linkedBranches: Connection<{ ref: BranchRef | null } | null>;
   closedByPullRequestsReferences: Connection<IssueRef | null> | null;
   subIssues?: Connection<TreeIssue>;
@@ -44,6 +45,7 @@ const treeQuery = `
     number title body state stateReason repository { nameWithOwner }
     blockedBy(first: 20) { totalCount nodes { number state repository { nameWithOwner } } }
     issueDependenciesSummary { blockedBy }
+    assignees(first: 1) { nodes { login } }
     linkedBranches(first: 1) {
       totalCount
       nodes { ref { name repository { nameWithOwner } } }
@@ -177,6 +179,8 @@ function claimReference(issue: TreeIssue, repo: string): string | undefined {
     const name = branch.repository.nameWithOwner;
     return `branch ${name === repo ? branch.name : `${name}:${branch.name}`}`;
   }
+  const assignee = issue.assignees.nodes[0];
+  if (assignee) return `assignee @${assignee.login}`;
 }
 
 function isFinishedParent(issue: TreeIssue) {
@@ -232,40 +236,70 @@ function tree(number: number, flags: string[]) {
 type StatusOption = { id: string; name: string; category: { key: string } };
 type StatusTarget = { id: string; status: { name: string } | null };
 
-function status(list: string | undefined, flags: string[]) {
-  if (!list || flags.length !== 1 || !flags[0].trim()) throw new UsageError();
-  const numbers = [...new Set(list.split(",").map(issueNumber))];
+type StartTarget = StatusTarget & { state: IssueState["state"]; assignees: Connection<{ id: string }> };
+
+function startAssignment(issue: StartTarget, n: number, viewer: string) {
+  if (issue.state === "CLOSED") throw new IssueError(`Start blocked: #${n} is closed.`);
+  const { nodes, totalCount } = issue.assignees;
+  if (totalCount !== nodes.length || nodes.some(user => user.id !== viewer)) {
+    throw new IssueError(`Start blocked: #${n} is assigned to someone else.`);
+  }
+  return totalCount === 0;
+}
+
+function setStatus(numbers: number[], name?: string) {
+  const start = name === undefined;
+  const command = start ? "Start" : "Status";
   const ref = numbers.map(n => `#${n}`).join(",");
   const aliases = Object.fromEntries(numbers.map(n => [`i${n}`, n]));
   checkGh();
+  const claimFields = start ? "state assignees(first: 100) { totalCount nodes { id } }" : "";
   const query = `
     query($owner: String!, $repo: String!) {
+      ${start ? "viewer { id }" : ""}
       repository(owner: $owner, name: $repo) {
         planningStatuses(first: 100) { nodes { id name category { key } } }
-        ${numbers.map(n => `i${n}: issue(number: ${n}) { id status { name } }`).join("\n")}
+        ${numbers.map(n => `i${n}: issue(number: ${n}) { id status { name } ${claimFields} }`).join("\n")}
       }
     }
   `;
   type Repository = { planningStatuses: Connection<StatusOption> | null; [key: `i${number}`]: StatusTarget | null };
-  const { repository } = graphql<{ repository: Repository }>("Status", ref, query, repositoryFields, aliases);
+  const { repository, viewer } = graphql<{ repository: Repository; viewer: { id: string } }>(command, ref, query, repositoryFields, aliases);
   const options = repository.planningStatuses?.nodes ?? [];
   if (!options.length) throw new IssueError("No Status options in this repository.");
-  const option = options.find(o => o.name.toLowerCase() === flags[0].toLowerCase());
-  if (!option) throw new IssueError(`Unknown Status '${flags[0]}'. Options: ${options.map(o => o.name).join(", ")}.`);
+  const option = options.find(o => start ? o.category.key === "started" : o.name.toLowerCase() === name.toLowerCase());
+  if (!option) {
+    if (start) throw new IssueError("Start blocked: no Status in the started category.");
+    throw new IssueError(`Unknown Status '${name}'. Options: ${options.map(o => o.name).join(", ")}.`);
+  }
   const targets = numbers.map(n => ({ n, issue: requireIssue(repository[`i${n}`], n) }));
+  const assign = start && startAssignment(targets[0].issue as StartTarget, numbers[0], viewer.id);
+  const assignment = assign ? `
+    addAssigneesToAssignable(input: { assignableId: $i${numbers[0]}, assigneeIds: [$viewer] }) {
+      assignable { ... on Issue { assignees(first: 100) { nodes { id } } } }
+    }` : "";
   const mutation = `
-    mutation($status: ID!, ${numbers.map(n => `$i${n}: ID!`).join(", ")}) {
+    mutation(${assign ? "$viewer: ID!," : ""} $status: ID!, ${numbers.map(n => `$i${n}: ID!`).join(", ")}) {
+      ${assignment}
       ${numbers.map(n => `i${n}: setIssueStatus(input: { issueId: $i${n}, statusId: $status }) {
         issue { status { id } }
       }`).join("\n")}
     }
   `;
   const fields = targets.flatMap(({ n, issue }) => ["-f", `i${n}=${issue.id}`]);
-  const result = graphql<Record<string, { issue: { status: { id: string } } }>>(
-    "Status", ref, mutation, ["-f", `status=${option.id}`, ...fields],
+  if (assign) fields.push("-f", `viewer=${viewer.id}`);
+  type Result = {
+    addAssigneesToAssignable?: { assignable: { assignees: { nodes: { id: string }[] } } };
+    [key: `i${number}`]: { issue: { status: { id: string } } };
+  };
+  const result = graphql<Result>(
+    command, ref, mutation, ["-f", `status=${option.id}`, ...fields],
   );
+  if (assign && !result.addAssigneesToAssignable?.assignable?.assignees?.nodes?.some(user => user.id === viewer.id)) {
+    throw new IssueError(`Start failed: invalid gh response on ${ref}.`);
+  }
   for (const { n, issue } of targets) {
-    if (result[`i${n}`]?.issue?.status?.id !== option.id) throw new IssueError(`Status failed: invalid gh response on #${n}.`);
+    if (result[`i${n}`]?.issue?.status?.id !== option.id) throw new IssueError(`${command} failed: invalid gh response on #${n}.`);
     console.log(`#${n} ${issue.status?.name ?? "none"} → ${option.name}`);
   }
 }
@@ -386,7 +420,14 @@ function issueNumber(value: string | undefined) {
 try {
   const [command, number, ...flags] = process.argv.slice(2);
   switch (command) {
-    case "status": status(number, flags); break;
+    case "status":
+      if (!number || flags.length !== 1 || !flags[0].trim()) throw new UsageError();
+      setStatus([...new Set(number.split(",").map(issueNumber))], flags[0]);
+      break;
+    case "start":
+      if (flags.length) throw new UsageError();
+      setStatus([issueNumber(number)]);
+      break;
     case "tree": tree(issueNumber(number), flags); break;
     case "close": close(issueNumber(number), flags); break;
     case "move": move(issueNumber(number), flags); break;

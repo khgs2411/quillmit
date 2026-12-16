@@ -614,7 +614,59 @@ async function supervisorExitsSuccessfully() {
   }
   assert.equal(failures.length, 0, failures.join("\n"));
 }
+function providerIsolation(root: string) {
+  const repo = stagedRepo(join(root, "repo"), { "change.txt": Buffer.from("change\n") });
+  const home = join(root, "home");
+  mkdirSync(home);
+  const instruction = "Follow the task text exactly. Output only what it asks for.";
+  const codex = new Harness(join(root, "codex"));
+  const scratchPaths = new Set<string>();
+  for (const failure of [false, true]) {
+    codex.check(repo, codex.command(repo), failure, {
+      HOME: home,
+      FAKE_RECORD_INVOCATION: "1",
+      ...(failure ? { FAKE_FAIL: "1" } : {}),
+    });
+    const { args, cwd, files, instructions, codexHome } = JSON.parse(read(
+      join(codex.root, "invocation"),
+    ));
+    for (const flag of ["--skip-git-repo-check", "--ignore-user-config", "--ephemeral"])
+      assert(args.includes(flag), flag);
+    assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
+    assert.equal(args.includes("--cd"), false);
+    const values = (flag: string) => args.flatMap(
+      (arg: string, i: number) => arg === flag ? [args[i + 1]] : [],
+    );
+    assert.deepEqual(values("--disable"), [
+      "apps", "plugins", "browser_use", "computer_use", "image_generation",
+      "goals", "hooks", "multi_agent", "shell_snapshot", "view_image",
+      "tool_suggest", "sleep_tool", "in_app_browser", "shell_tool",
+      "unified_exec", "code_mode_host",
+    ]);
+    const config = values("-c");
+    for (const setting of [
+      "project_doc_max_bytes=0", "include_environment_context=false",
+      "include_permissions_instructions=false", 'web_search="disabled"',
+      "model_reasoning_effort=low", "service_tier=fast",
+    ]) assert(config.includes(setting), setting);
+    assert.equal(instructions, instruction + "\n");
+    assert.equal(codexHome, process.env.CODEX_HOME);
+    assert(!cwd.startsWith(repo + "/") && cwd !== repo);
+    assert.deepEqual(files, []);
+    assert(!existsSync(cwd), "Codex scratch directory remains");
+    assert(!scratchPaths.has(cwd), "Codex reused a scratch directory");
+    scratchPaths.add(cwd);
+    assert(!existsSync(join(home, ".codex", "auth.json")));
+  }
+
+  const claude = new Harness(join(root, "claude"), "claude");
+  claude.check(repo, claude.command(repo), false, { FAKE_RECORD_INVOCATION: "1" });
+  const { args } = JSON.parse(read(join(claude.root, "invocation")));
+  assert.equal(args[args.indexOf("--system-prompt") + 1], instruction);
+}
+
 export const cases: Record<string, (root: string) => void | Promise<void>> = {
+  providerIsolation,
   payloads,
   batches,
   cancel,
@@ -651,6 +703,14 @@ async function fakeProvider(args: string[]) {
     .run(prompt).lastInsertRowid;
   db.run("COMMIT");
   write(join(root, `prompt-${call}`), prompt);
+  if (process.env.FAKE_RECORD_INVOCATION) {
+    const cwd = process.cwd();
+    const instructionFile = args.find((arg) => arg.startsWith("model_instructions_file="));
+    write(join(root, "invocation"), JSON.stringify({
+      args, cwd, files: readdirSync(cwd), codexHome: process.env.CODEX_HOME,
+      instructions: instructionFile && read(instructionFile.slice("model_instructions_file=".length)),
+    }));
+  }
   if (process.env.FAKE_BLOCK) {
     if (provider === "agy") write(join(root, "agy-cwd"), process.cwd());
     const child = spawn(

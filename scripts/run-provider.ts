@@ -65,9 +65,12 @@ let usageTimedOut = false;
 let result = 0;
 try {
   if (!cancelled) {
+    const isolated = agy || command[0] === "codex";
+    if (isolated) {
+      // TMPDIR can be inside the repository whose instructions the CLI would load.
+      scratch = mkdtempSync(`/tmp/quill-${command[0]}.`);
+    }
     if (agy) {
-      // Even TMPDIR can be inside the repository whose instructions agy would load.
-      scratch = mkdtempSync("/tmp/quill-agy.");
       mkdirSync(`${scratch}/.agents/agents`, { recursive: true });
       writeFileSync(`${scratch}/.agents/agents/commit-writer.md`, `---
 name: commit-writer
@@ -77,7 +80,7 @@ excludeDefaultComponents: true
 skills: []
 mcpServers: []
 ---
-Follow the task text exactly. Output only what it asks for.
+${process.env.QUILL_PROVIDER_INSTRUCTION}
 `);
     }
     const stdin = agy && !usage

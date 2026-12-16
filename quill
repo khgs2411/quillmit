@@ -1425,9 +1425,12 @@ stop_progress() {
   fi
 }
 
+PROVIDER_INSTRUCTION="Follow the task text exactly. Output only what it asks for."
+
 run_supervised_command() {
   # Wait explicitly so shell signal traps can cancel the supervised process group.
-  bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/run-provider.ts" "$@" <&0 &
+  QUILL_PROVIDER_INSTRUCTION="$PROVIDER_INSTRUCTION" \
+    bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/run-provider.ts" "$@" <&0 &
   ACTIVE_COMMAND_PID="$!"
   local result=0
   wait "$ACTIVE_COMMAND_PID" || result=$?
@@ -1443,14 +1446,31 @@ run_provider_once() {
   rm -f "$message_file"
   case "$PROVIDER" in
     codex)
-      local -a args
+      local instructions="$TMP_DIR/provider-instructions.txt"
+      print -r -- "$PROVIDER_INSTRUCTION" > "$instructions" || return 1
+      local -a args disabled_features
       args=(
         exec
         -m "$model"
-        --cd "$REPO"
+        --skip-git-repo-check
+        --ignore-user-config
         --sandbox read-only
         --ephemeral
+        -c "model_instructions_file=$instructions"
+        -c project_doc_max_bytes=0
+        -c include_environment_context=false
+        -c include_permissions_instructions=false
+        -c 'web_search="disabled"'
       )
+      disabled_features=(
+        apps plugins browser_use computer_use image_generation goals hooks multi_agent
+        shell_snapshot view_image tool_suggest sleep_tool in_app_browser shell_tool
+        unified_exec code_mode_host
+      )
+      local feature
+      for feature in "${disabled_features[@]}"; do
+        args+=(--disable "$feature")
+      done
       if [[ -n "$reasoning_effort" ]]; then
         args+=(-c "model_reasoning_effort=$reasoning_effort")
       fi
@@ -1470,6 +1490,7 @@ run_provider_once() {
         --tools "" \
         --strict-mcp-config \
         --no-session-persistence \
+        --system-prompt "$PROVIDER_INSTRUCTION" \
         "${args[@]}" \
         -p \
         --model "$model" \

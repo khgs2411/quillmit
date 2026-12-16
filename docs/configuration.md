@@ -118,6 +118,23 @@ exits with `Unknown fallback provider: <name>` and status 1.
 If the fallback CLI is missing, Quillmit keeps the original failure and writes
 `Skipping fallback to <provider> because its CLI is not installed.` to stderr.
 
+Quillmit requires Codex 0.177.4 or later for generation. Each Codex call starts
+in a fresh, empty scratch directory that is removed afterward. Quillmit keeps
+`--sandbox read-only` and `--ephemeral`, and passes `--skip-git-repo-check` and
+`--ignore-user-config`. It sets `model_instructions_file` to a file containing
+one instruction, sets `project_doc_max_bytes=0`, and disables
+`include_environment_context`, `include_permissions_instructions` and
+`web_search`. It passes `--disable` for `apps`, `plugins`, `browser_use`,
+`computer_use`, `image_generation`, `goals`, `hooks`, `multi_agent`,
+`shell_snapshot`, `view_image`, `tool_suggest`, `sleep_tool`,
+`in_app_browser`, `shell_tool`, `unified_exec` and `code_mode_host`.
+Codex uses its existing credentials. An approval warning on stderr can
+accompany a successful call.
+
+Claude uses the same instruction with `--system-prompt` alongside its
+existing safe-mode, settings, tool, MCP and session flags. Gemini runs
+from its own scratch directory with tool permissions denied.
+
 For Gemini, Quillmit can also check `agy usage --json` after a failed attempt.
 A Gemini bucket with zero remaining quota counts as a usage limit.
 The check times out after 15 seconds. A timeout leaves the original failure

@@ -6,9 +6,14 @@ Run it from a Git repository. Quillmit reads the Git state locally, asks the
 selected provider to write a concise commit message from that context,
 previews it, prepares Git's `COMMIT_EDITMSG` file, then asks what to do next.
 Git resolves that file separately for each worktree.
-Quillmit asks for a title and, when it needs more context, a body of at most
-two lines with fewer than 100 characters per line. The staged file list in
-the prompt includes change types and renames.
+Quillmit asks for a title of at most 72 characters and, when it needs more
+context, a body of one or two sentences, at most 30 words in total. Models
+obey word counts better than widths, so Quillmit also wraps each generated
+commit body line at 72 characters on word boundaries, before committing or
+writing the `--prepare` file. The title is never wrapped, a single word longer
+than 72 characters (such as a URL) stays whole on its own line, and blank lines
+are kept. PR text is not wrapped. The staged file list in the prompt includes
+change types and renames.
 
 If files are staged, Quillmit generates the message from staged changes only.
 If nothing is staged, it generates from the changed working tree.

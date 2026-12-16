@@ -347,7 +347,7 @@ function conciseMessages(root: string) {
   const commit = new Harness(join(root, "commit-run"));
   commit.generate(commitRepo);
   const [commitPrompt] = commit.calls()[0];
-  has(commitPrompt, "a body of at most 2 lines, each under 100 characters, only if the title needs more context");
+  has(commitPrompt, "Use a clear title of at most 72 characters. Add a blank line and a body of one or two sentences, at most 30 words in total, only if the title needs more context.");
   has(commitPrompt, "Staged files:\nA\tchange.txt");
   assert(!commitPrompt.includes("diff --stat"));
   assert(!commitPrompt.includes("1 file changed"));
@@ -361,6 +361,51 @@ function conciseMessages(root: string) {
   has(prPrompt, "at most 5 Markdown bullets");
   has(prPrompt, "one sentence per bullet and no headings");
   console.log("PASS: concise commit and PR prompt requirements");
+}
+
+function commitBodyWrap(root: string) {
+  const repo = stagedRepo(join(root, "repo"), { "change.txt": Buffer.from("change\n") });
+  const title = "T".repeat(10) + " " + "title ".repeat(20).trim();
+  const url = "https://example.com/" + "a".repeat(70);
+  const body = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
+  assert(body.length > 200 && title.length > 72 && url.length === 90);
+  const response = `${title}\n\n${body}\n${url}\nshort line\n`;
+  const wrapped = (text: string) => {
+    const lines = text.split("\n");
+    assert.equal(lines[0], title, "Title was wrapped");
+    assert.equal(lines[1], "");
+    const rest = lines.slice(2, -1);
+    for (const line of rest) assert(line.length <= 72 || !line.includes(" "), line);
+    assert(rest.includes(url), "Unbreakable word was split");
+    assert(rest.includes("short line"));
+    assert.equal(rest.filter((l) => l !== url && l !== "short line").join(" "), body);
+    assert(rest.length > 3);
+  };
+
+  // S3: the committed message is wrapped.
+  const h = new Harness(join(root, "commit"));
+  executable(
+    join(h.bin, "git"),
+    `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$FAKE_SOURCE_PATH" --fake-git "$@"\n`,
+  );
+  const command = h.command(repo).filter((arg) => arg !== "--quit");
+  command.splice(1, 0, "--commit");
+  const result = spawnSync(command[0], command.slice(1), {
+    env: { ...h.env, REAL_GIT: Bun.which("git")!, FAKE_RESPONSE: response },
+    timeout: 30000,
+  });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr.toString());
+  wrapped(read(join(h.root, "committed-message")));
+
+  // S3: the --prepare file is wrapped.
+  const p = new Harness(join(root, "prepare"));
+  const prepare = p.command(repo).filter((arg) => arg !== "--quit");
+  prepare.splice(1, 0, "--prepare");
+  p.check(repo, prepare, false, { FAKE_RESPONSE: response });
+  const gitDir = git(repo, "rev-parse", "--absolute-git-dir").toString().trim();
+  wrapped(read(join(gitDir, "COMMIT_EDITMSG")));
+  console.log("PASS: commit body wrapped at 72 in commit and --prepare; title and unbreakable word kept");
 }
 
 function prDiffThreshold(root: string) {
@@ -753,6 +798,32 @@ function providerIsolation(root: string) {
   claude.check(repo, claude.command(repo), false, { FAKE_RECORD_INVOCATION: "1" });
   const { args } = JSON.parse(read(join(claude.root, "invocation")));
   assert.equal(args[args.indexOf("--system-prompt") + 1], instruction);
+  // S1: the default call carries effortLevel low in one --settings JSON.
+  assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1]), { effortLevel: "low" });
+  assert.equal(args.filter((arg: string) => arg === "--settings").length, 1);
+  assert(!args.includes("--effort"));
+
+  // S1: a configured value passes through, merged with fast mode.
+  const fast = new Harness(join(root, "claude-fast"), "claude");
+  write(
+    fast.config,
+    read(fast.config) +
+      "CLAUDE_MODEL=claude-opus-5-5\nCLAUDE_REASONING_EFFORT=xhigh\nCLAUDE_FAST=true\n",
+  );
+  fast.check(repo, fast.command(repo), false, { FAKE_RECORD_INVOCATION: "1" });
+  const fastArgs = JSON.parse(read(join(fast.root, "invocation"))).args;
+  assert.equal(fastArgs.filter((arg: string) => arg === "--settings").length, 1);
+  assert.deepEqual(JSON.parse(fastArgs[fastArgs.indexOf("--settings") + 1]), {
+    effortLevel: "xhigh",
+    fastMode: true,
+  });
+
+  // An invalid configured value is refused before any provider call.
+  const bad = new Harness(join(root, "claude-bad"), "claude");
+  write(bad.config, read(bad.config) + "CLAUDE_REASONING_EFFORT=ultra\n");
+  const refused = bad.check(repo, bad.command(repo), true);
+  assert(refused.stderr.toString().includes("Invalid CLAUDE_REASONING_EFFORT"));
+  assert.equal(bad.calls()[0].length, 0);
 }
 
 function providerResetRecord(root: string) {
@@ -813,6 +884,7 @@ export const cases: Record<string, (root: string) => void | Promise<void>> = {
   providerResetRecord,
   prDiffThreshold,
   conciseMessages,
+  commitBodyWrap,
   payloads,
   generatedDiffs,
   batches,
@@ -889,7 +961,8 @@ async function fakeProvider(args: string[]) {
   }
   const response = prompt.includes("Summarize this portion")
     ? "- Preserve the requested change across files.\n"
-    : "Describe the complete change\n\nPreserve behavior and update assets.\n";
+    : process.env.FAKE_RESPONSE ??
+      "Describe the complete change\n\nPreserve behavior and update assets.\n";
   if (args.includes("-o")) write(args[args.indexOf("-o") + 1], response);
   else if (provider === "agy")
     console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response } }));

@@ -46,8 +46,9 @@ Providers:
   After model retries, a usage limit triggers one switch to FALLBACK_PROVIDER.
   Example: Gemini usage limit reached; switching to Codex
   Set FALLBACK_PROVIDER= to disable switching. The same provider is ignored.
-  Only Codex supports reasoning. Codex and Claude support fast mode, except
-  Haiku. Claude fast is billed as extra usage outside your subscription.
+  Codex and Claude support reasoning; Gemini does not. Codex and Claude
+  support fast mode, except Haiku. Claude fast is billed as extra usage
+  outside your subscription.
 
 Settings:
   No Git or AI work. Settings persist in your personal quill.config and apply
@@ -57,9 +58,11 @@ Settings:
   quill --fast true             Turn fast mode on. --fast false turns it off.
   quill --claude --fast false   Turn off Claude fast mode (the default).
   quill --model default         Reset the selected provider's model.
-                                Keep fast mode. Reset Codex reasoning to low.
+                                Keep fast mode. Reset Codex or Claude reasoning to low.
   quill --codex --model gpt-6-sol --reasoning high
                                 Save the Codex model and reasoning effort.
+  quill --claude --reasoning high
+                                Save the Claude reasoning effort (low to max).
   quill --reasoning high        Change only the reasoning effort for Codex.
 
 Non-interactive and agent use:
@@ -247,6 +250,7 @@ CODEX_FALLBACK_REASONING_EFFORT=low
 CLAUDE_MODEL=claude-haiku-5-5
 CLAUDE_FALLBACK_MODEL=claude-haiku-5-5
 CLAUDE_FAST=false
+CLAUDE_REASONING_EFFORT=low
 GEMINI_MODEL=gemini-4-hydrogen-low
 GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low
 CODEX_MAX_PROMPT_BYTES=160000
@@ -540,11 +544,17 @@ if [[ "$SETTINGS_REQUESTED" -eq 1 ]]; then
     ""|none|minimal|low|medium|high|xhigh|max|ultra) ;;
     *) print -u2 -- "Invalid reasoning effort: $SETTINGS_REASONING"; exit 1 ;;
   esac
+  if [[ "$PROVIDER" == claude ]]; then
+    case "$SETTINGS_REASONING" in
+      ""|low|medium|high|xhigh|max) ;;
+      *) print -u2 -- "Invalid Claude reasoning effort: $SETTINGS_REASONING (use low, medium, high, xhigh or max)."; exit 1 ;;
+    esac
+  fi
   case "$SETTINGS_FAST" in
     ""|true|false) ;;
     *) print -u2 -- "--fast must be true or false."; exit 1 ;;
   esac
-  if [[ "$PROVIDER" != codex && -n "$SETTINGS_REASONING" ]]; then
+  if [[ "$PROVIDER" == gemini && -n "$SETTINGS_REASONING" ]]; then
     print -u2 -- "--reasoning is not supported for $(provider_label)."
     exit 1
   fi
@@ -558,7 +568,10 @@ if [[ "$SETTINGS_REQUESTED" -eq 1 ]]; then
         [[ -z "$SETTINGS_REASONING" ]] || { print -u2 -- "--model default already sets reasoning to low."; exit 1; }
         SETTINGS_MODEL=gpt-6-luna
         SETTINGS_REASONING=low ;;
-      claude) SETTINGS_MODEL=claude-haiku-5-5 ;;
+      claude)
+        [[ -z "$SETTINGS_REASONING" ]] || { print -u2 -- "--model default already sets reasoning to low."; exit 1; }
+        SETTINGS_MODEL=claude-haiku-5-5
+        SETTINGS_REASONING=low ;;
       gemini) SETTINGS_MODEL=gemini-4-hydrogen-low ;;
     esac
   fi
@@ -579,6 +592,8 @@ if [[ "$SETTINGS_REQUESTED" -eq 1 ]]; then
   [[ -f "$settings_source" ]] || settings_source="$SCRIPT_DIR/quill.config"
   settings_model_key="${PROVIDER:u}_MODEL"
   settings_fast_key=CLAUDE_FAST
+  settings_reasoning_key=CODEX_REASONING_EFFORT
+  [[ "$PROVIDER" != claude ]] || settings_reasoning_key=CLAUDE_REASONING_EFFORT
   settings_fast_value="$SETTINGS_FAST"
   if [[ "$PROVIDER" == codex ]]; then
     settings_fast_key=CODEX_SERVICE_TIER
@@ -593,16 +608,17 @@ if [[ "$SETTINGS_REQUESTED" -eq 1 ]]; then
   if ! LC_ALL=C awk \
     -v model_key="$settings_model_key" \
     -v fast_key="$settings_fast_key" \
+    -v reasoning_key="$settings_reasoning_key" \
     -v model="$SETTINGS_MODEL" \
     -v reasoning="$SETTINGS_REASONING" \
     -v fast="$settings_fast_value" '
       $0 ~ ("^" model_key "=") && model != "" { next }
-      /^CODEX_REASONING_EFFORT=/ && reasoning != "" { next }
+      $0 ~ ("^" reasoning_key "=") && reasoning != "" { next }
       $0 ~ ("^" fast_key "=") && fast != "" { next }
       { print }
       END {
         if (model != "") print model_key "=" model
-        if (reasoning != "") print "CODEX_REASONING_EFFORT=" reasoning
+        if (reasoning != "") print reasoning_key "=" reasoning
         if (fast != "") print fast_key "=" fast
       }
     ' "$settings_source" > "$settings_tmp"; then
@@ -669,10 +685,11 @@ if [[ "$WHICH_REQUESTED" -eq 1 ]]; then
       *) print -r -- "Fast: false" ;;
     esac
   else
-    print -r -- "Reasoning: n/a (managed by the $(provider_command) CLI)"
     if [[ "$PROVIDER" == claude ]]; then
+      print -r -- "Reasoning: $CLAUDE_REASONING_EFFORT"
       print -r -- "Fast: $CLAUDE_FAST"
     else
+      print -r -- "Reasoning: n/a (managed by the $(provider_command) CLI)"
       print -r -- "Fast: false (not supported for Gemini)"
     fi
   fi
@@ -680,6 +697,12 @@ if [[ "$WHICH_REQUESTED" -eq 1 ]]; then
 fi
 
 validate_provider_settings() {
+  if [[ "$PROVIDER" == claude && "$NEEDS_PROVIDER" -eq 1 ]]; then
+    case "$CLAUDE_REASONING_EFFORT" in
+      low|medium|high|xhigh|max) ;;
+      *) print -u2 -- "Invalid CLAUDE_REASONING_EFFORT: $CLAUDE_REASONING_EFFORT (use low, medium, high, xhigh or max)."; return 1 ;;
+    esac
+  fi
   if [[ "$PROVIDER" == claude && "$CLAUDE_FAST" == true && "$NEEDS_PROVIDER" -eq 1 ]]; then
     validate_claude_fast "$CLAUDE_MODEL" "$CLAUDE_FALLBACK_MODEL"
   fi
@@ -986,7 +1009,7 @@ write_output_requirements() {
 
   print -- "Return only the commit message text."
   print -- "Requirements:"
-  print -- "- Use a clear title. Add a blank line and a body of at most 2 lines, each under 100 characters, only if the title needs more context."
+  print -- "- Use a clear title of at most 72 characters. Add a blank line and a body of one or two sentences, at most 30 words in total, only if the title needs more context."
   print -- "- Do not use conventional commit prefixes such as feat:, feat(scope):, fix:, chore:, docs:, refactor:, or test:."
   print -- "- Bad: feat(pipeline): add telemetry"
   print -- "- Good, only when the type is obvious: Feature: Add run-profile telemetry for compile/update orchestration"
@@ -1269,6 +1292,26 @@ clean_message() {
     }
   ' "$MESSAGE_FILE" > "$MESSAGE_FILE.cleaned"
   mv "$MESSAGE_FILE.cleaned" "$MESSAGE_FILE"
+  [[ "$WORKFLOW" != commit ]] || wrap_commit_body
+}
+
+# Wrap each body line of a commit message at 72 characters on word boundaries.
+# The title (first line) is never wrapped; a longer word stays whole.
+wrap_commit_body() {
+  awk '
+    NR == 1 || length($0) <= 72 { print; next }
+    {
+      n = split($0, words, /[ \t]+/); out = ""
+      for (i = 1; i <= n; i++) {
+        if (words[i] == "") continue
+        if (out == "") out = words[i]
+        else if (length(out) + 1 + length(words[i]) <= 72) out = out " " words[i]
+        else { print out; out = words[i] }
+      }
+      if (out != "") print out
+    }
+  ' "$MESSAGE_FILE" > "$MESSAGE_FILE.wrapped"
+  mv "$MESSAGE_FILE.wrapped" "$MESSAGE_FILE"
 }
 
 ui_timestamp() {
@@ -1468,9 +1511,9 @@ run_provider_once() {
       ;;
     claude)
       local -a args=()
-      if [[ "$CLAUDE_FAST" == true ]]; then
-        args+=(--settings '{"fastMode":true}')
-      fi
+      local claude_settings="{\"effortLevel\":\"$CLAUDE_REASONING_EFFORT\""
+      [[ "$CLAUDE_FAST" != true ]] || claude_settings+=',"fastMode":true'
+      args+=(--settings "$claude_settings}")
       run_supervised_command claude \
         --safe-mode \
         --setting-sources "" \

@@ -98,6 +98,7 @@ GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low
 CODEX_MAX_PROMPT_BYTES=160000
 CLAUDE_MAX_PROMPT_BYTES=160000
 GEMINI_MAX_PROMPT_BYTES=160000
+PR_DIFF_MAX_BYTES=24000
 ```
 
 If a primary model reports a usage limit, Quillmit retries the same request once
@@ -118,6 +119,34 @@ exits with `Unknown fallback provider: <name>` and status 1.
 If the fallback CLI is missing, Quillmit keeps the original failure and writes
 `Skipping fallback to <provider> because its CLI is not installed.` to stderr.
 
+When a confirmed usage limit names a reset time (Gemini prints `Resets in
+110h9m9s`), Quillmit records the provider and the absolute reset time in
+`${XDG_CACHE_HOME:-$HOME/.cache}/quill/<provider>.reset` (for example
+`gemini.reset`), a file holding Unix seconds. Until that time, a generation that
+would start with the provider skips it and goes straight to `FALLBACK_PROVIDER`,
+printing `<Provider> usage limit reached; switching to <Fallback> until <UTC
+time>.` With no usable fallback, it fails at once with `<Provider> usage limit
+reached; resets at <UTC time>.` and a non-zero status. A limit without a reset
+time is not recorded. An expired record is ignored, and a successful run on the
+provider deletes it. To use the provider sooner, delete its `.reset` file.
+
+Quillmit requires Codex 0.177.4 or later for generation. Each Codex call starts
+in a fresh, empty scratch directory that is removed afterward. Quillmit keeps
+`--sandbox read-only` and `--ephemeral`, and passes `--skip-git-repo-check` and
+`--ignore-user-config`. It sets `model_instructions_file` to a file containing
+one instruction, sets `project_doc_max_bytes=0`, and disables
+`include_environment_context`, `include_permissions_instructions` and
+`web_search`. It passes `--disable` for `apps`, `plugins`, `browser_use`,
+`computer_use`, `image_generation`, `goals`, `hooks`, `multi_agent`,
+`shell_snapshot`, `view_image`, `tool_suggest`, `sleep_tool`,
+`in_app_browser`, `shell_tool`, `unified_exec` and `code_mode_host`.
+Codex uses its existing credentials. An approval warning on stderr can
+accompany a successful call.
+
+Claude uses the same instruction with `--system-prompt` alongside its
+existing safe-mode, settings, tool, MCP and session flags. Gemini runs
+from its own scratch directory with tool permissions denied.
+
 For Gemini, Quillmit can also check `agy usage --json` after a failed attempt.
 A Gemini bucket with zero remaining quota counts as a usage limit.
 The check times out after 15 seconds. A timeout leaves the original failure
@@ -132,6 +161,12 @@ in the provider log.
 The byte budgets are conservative input limits that reserve context for
 provider instructions and output. They can be tuned independently when using a
 model with a different context window.
+
+`PR_DIFF_MAX_BYTES` limits the raw `base...HEAD` diff to 24000 bytes by
+default, before filtering. Set it to `0` to always draft from commit history.
+The provider's prompt budget still applies. A value other than a non-negative
+integer fails PR generation with status 1 and
+`Invalid PR_DIFF_MAX_BYTES: <value> (expected a non-negative integer)`.
 
 Use a different config file:
 

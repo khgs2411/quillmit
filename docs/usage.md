@@ -3,9 +3,12 @@
 [README](../README.md) · [Usage](usage.md) · [Worktrees](worktrees.md) · [Issues](issues.md) · [Configuration](configuration.md) · [Install](install.md)
 
 Run it from a Git repository. Quillmit reads the Git state locally, asks the
-selected provider to write a medium-sized commit message from that context,
+selected provider to write a concise commit message from that context,
 previews it, prepares Git's `COMMIT_EDITMSG` file, then asks what to do next.
 Git resolves that file separately for each worktree.
+Quillmit asks for a title and, when it needs more context, a body of at most
+two lines with fewer than 100 characters per line. The staged file list in
+the prompt includes change types and renames.
 
 If files are staged, Quillmit generates the message from staged changes only.
 If nothing is staged, it generates from the changed working tree.
@@ -17,32 +20,42 @@ batches sequentially, and makes one final provider call to synthesize the commit
 message. A single file larger than a batch is split at diff-hunk boundaries,
 with a byte-bounded fallback for an individual oversized hunk.
 
-A pull request whose Git context exceeds the budget is drafted in one provider
-call from its commit history instead of the diff: every non-merge commit's full
-message, oldest first, plus the diff `--stat`. If the full messages do not fit,
+A pull request is drafted from the `base...HEAD` diff when it is at most
+`PR_DIFF_MAX_BYTES` (default 24000 bytes) and the full prompt fits the
+provider budget. Otherwise, one provider call uses every non-merge commit's
+full message, oldest first, plus the diff `--stat`. Set `PR_DIFF_MAX_BYTES=0`
+to always draft from commit history. If the full messages do not fit,
 Quillmit uses commit subjects only; if those do not fit either, it stops before
 calling the provider. The draft is only as good as the commit messages
-([why](adr/0002-large-prs-draft-from-commit-messages.md)).
+([why](adr/0015-prs-send-their-diff-only-when-it-is-small.md)).
+Progress reports `Large pull request: <count> commits, <size> KiB; writing
+from commit <messages|subjects>.` when either limit is exceeded, using the
+size that exceeded its limit. With a zero diff limit it reports
+`Pull request diff disabled: <count> commits; writing from commit <messages|subjects>.`
 
-Before measuring or batching context, Quillmit replaces valid inline Base64 data
+Before measuring the provider prompt or batching context, Quillmit replaces valid inline Base64 data
 URL payloads with placeholders retaining the media type, normalized encoded byte
 count, and SHA-256 fingerprint. Filtering recognizes literal JavaScript/JSON
 escapes, HTML entities, percent encoding, omitted padding, whitespace-wrapped
 payloads, and concatenated string literals. Headers and URL fragments, surrounding
 code, string joins, and diff markers are preserved. Bare Base64 and malformed
-data URLs remain untouched. No source code is evaluated.
+data URLs remain untouched. Hunks from lockfiles (`*.lock`, `package-lock.json`,
+`pnpm-lock.yaml`, `bun.lock`, `Cargo.lock`, `go.sum`) and minified files
+(`*.min.js`, `*.min.css`) keep their file headers and become one line per file,
+`[Generated diff omitted: <file> +<added> -<removed>]`. No source code is evaluated.
 This only changes AI context; staged files remain untouched. Commit and PR
 generation use the same filtering. A failed batch stops
 generation before synthesis. Cancellation terminates the active provider process
 group and waits for its supervisor before removing temporary files.
 
-Status messages use local timestamps in `[DD/MM/YYYY h:mm:ss AM/PM]:` format.
+In a terminal, status messages use local timestamps in `[DD/MM/YYYY h:mm:ss AM/PM]:`
+format. When stdout is not a terminal, status lines carry no timestamp prefix.
 The loading bar shows the active stage and elapsed time. Status output reports
 the time spent preparing context, summarizing each batch, writing the final
 message, and the generation total. Commit and push actions also report their duration.
 Terminal output adds color and emphasizes the message title. Set `NO_COLOR` to
-disable color; redirected output and `TERM=dumb` use plain, timestamped text
-without the loading animation. Display formatting never enters the generated
+disable color; redirected output and `TERM=dumb` use plain text
+without the loading animation (redirected output also drops timestamps). Display formatting never enters the generated
 commit message or PR description.
 
 By default it uses Codex. Other providers:
@@ -59,7 +72,9 @@ For a specific repo:
 quill /absolute/path/to/repo
 ```
 
-To display the generated message and commit without an approval prompt:
+To display the generated message and commit without an approval prompt (when
+stdout is not a terminal, `-c` and `-f` skip the message block, because git's
+commit summary already prints its title; `--prepare` still prints the message):
 
 ```sh
 quill -c
@@ -106,6 +121,8 @@ then press Enter or double-click to continue. Press Esc to cancel.
 
 Quillmit generates a title and Markdown description from the committed
 `base...HEAD` changes, then shows a scrollable preview with the source and target.
+It asks for up to five one-sentence bullets about intent and behavior, with
+no headings or file list.
 Use the arrow keys, Page Up/Page Down, or the mouse wheel to scroll. Press Enter
 to approve and create the PR. Press Esc to choose another branch and generate
 new content. Press Ctrl-C to cancel. This workflow requires an interactive
@@ -177,9 +194,9 @@ and words are rejected before
 generation. Order and duplicates are preserved. Issue numbers are not looked up
 on GitHub. Closing keywords take effect only when a PR targets the default branch.
 
-`--prompt "text"` supplies content guidance after Quillmit's output requirements,
-including in the final synthesis of large changes. It cannot override the title
-and body format. The provider is instructed not to write closing keywords;
+`--prompt "text"` supplies guidance after Quillmit's output requirements.
+Use it to request more than five bullets. The provider is instructed not to
+write closing keywords;
 deterministic closing lines come from `--closes`. Both flags also work with the
 interactive preview and `--no-preview`, and closing lines survive regeneration
 when another base branch is selected. They are rejected with `--create-from`,

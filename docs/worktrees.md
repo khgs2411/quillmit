@@ -182,6 +182,8 @@ or untracked changes (excluding its own ignored files), or commits reachable fro
 HEAD, a local branch or the stash that no remote-tracking ref contains. Quill
 uses local refs for this check. Repositories without a configured remote are
 discarded even with local changes or commits.
+A bare clone with a remote and no remote-tracking refs blocks removal and must
+be removed by hand.
 
 A registered linked worktree inside the worktree also blocks
 `--discard-ignored`. Remove or move it first. Quill discards ignored files before

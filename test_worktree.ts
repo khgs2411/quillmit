@@ -16,6 +16,7 @@ import {
   statSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1936,6 +1937,56 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
           `Discarding ignored: 1 files in deps/\nRemoved worktree: ${target}\nPreserved local branch: feature\nMain worktree: ${f.repo}\n`,
         );
         assert(!existsSync(target));
+      }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_does_not_run_nested_git_filters":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n");
+        const nested = f.nestedClone(target);
+        const invocation = join(f.root, "filter-invoked");
+        const filter = join(f.bin, "record-filter");
+        shellScript(filter, `printf 'called\\n' >> ${shellQuote(invocation)}\ncat\n`);
+        const config = join(f.root, "filters.conf");
+        f.git(["config", "--file", config, "filter.fixture.clean", shellQuote(filter)], nested);
+        f.git(["config", "filter.fixture.required", "true"], nested);
+        f.git(["config", "include.path", config], nested);
+        writeFileSync(join(nested, ".git/info/attributes"), "file filter=fixture\n");
+        utimesSync(join(nested, "file"), 100, 100);
+
+        const result = f.process(["remove", "feature", "--discard-ignored"]);
+        assert(!existsSync(invocation), "Git ran a filter from the nested repository");
+        assert.equal(result.status, 0, result.stderr);
+        assert(!existsSync(target));
+      }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_checks_nested_submodules_without_running_filters":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n");
+        const nested = f.nestedClone(target);
+        f.git(["-c", "protocol.file.allow=always", "submodule", "add", "-q", f.repo, "module"], nested);
+        f.git(["commit", "-qm", "Track submodule"], nested);
+        f.git(["update-ref", "refs/remotes/origin/main", "HEAD"], nested);
+        const submodule = join(nested, "module");
+        f.git(["remote", "remove", "origin"], submodule);
+
+        const invocation = join(f.root, "filter-invoked");
+        const filter = join(f.bin, "record-filter");
+        shellScript(filter, `printf 'called\\n' >> ${shellQuote(invocation)}\ncat\n`);
+        f.git(["config", "filter.fixture.clean", shellQuote(filter)], submodule);
+        const gitDir = f.git(["rev-parse", "--absolute-git-dir"], submodule);
+        writeFileSync(join(gitDir, "info/attributes"), "file filter=fixture\n");
+        writeFileSync(join(submodule, "file"), "modified\n");
+
+        const result = f.process(["remove", "feature", "--discard-ignored"]);
+        assert(!existsSync(invocation), "Git ran a filter from the nested submodule");
+        assert.equal(result.status, 1, result.stderr);
+        assert.equal(
+          result.stderr,
+          `Removal blocked: a nested repository has unpushed or uncommitted work: ${nested}. Push or preserve the work first.\n`,
+        );
+        assert.equal(read(join(submodule, "file")), "modified\n");
       }),
   "test_worktree.WorktreeContracts.test_discard_ignored_checks_other_branches_and_older_stashes":
     () =>

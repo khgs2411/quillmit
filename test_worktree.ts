@@ -133,6 +133,13 @@ class WorktreeFixture {
     this.git(["push", "-qu", "origin", "main"]);
     return remote;
   }
+  nestedClone(target: string, relative = "deps/deep/clone with spaces") {
+    const nested = join(target, relative);
+    this.git(["clone", "-q", this.repo, nested]);
+    this.git(["config", "user.name", "Test"], nested);
+    this.git(["config", "user.email", "test@example.com"], nested);
+    return nested;
+  }
   usePathWithoutGh() {
     const bin = join(this.root, "offline-bin");
     mkdirSync(bin);
@@ -1850,6 +1857,9 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
           ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "Unpushed"],
           nested,
         );
+        f.git(["update-ref", "refs/remotes/origin/main", "HEAD"], nested);
+        f.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "After fake remote tip"], nested);
+        assert.equal(f.git(["remote"], nested), "");
         assert(
           f.run(["remove", "feature"], { ok: false }).includes("ignored"),
         );
@@ -1859,6 +1869,120 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
           `Discarding ignored: 1 files in deps/\nRemoved worktree: ${target}\nDeleted branch: feature (no commits)\nMain worktree: ${f.repo}\n`,
         );
         f.assertBranchRemoved(target);
+      }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_keeps_an_unpushed_nested_clone":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n*.cache\n");
+        const ignored = join(target, "first.cache");
+        writeFileSync(ignored, "preserve");
+        // The outer scratch repository hides the deeper clone from ls-files.
+        const scratch = join(target, "deps/scratch");
+        f.git(["init", "-q", scratch]);
+        const nested = f.nestedClone(target, "deps/scratch/deep/clone with spaces");
+        f.git(["checkout", "-q", "--detach"], nested);
+        const tip = f.commitWorktreeChange(nested);
+        const result = f.process(["remove", "feature", "--discard-ignored"]);
+        assert.equal(result.status, 1);
+        assert.equal(result.stdout, "");
+        assert.equal(
+          result.stderr,
+          `Removal blocked: a nested repository has unpushed or uncommitted work: ${nested}. Push or preserve the work first.\n`,
+        );
+        assert.equal(f.git(["rev-parse", "HEAD"], nested), tip);
+        assert.equal(read(ignored), "preserve");
+      }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_keeps_a_dirty_nested_clone":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n*.cache\n");
+        const nested = f.nestedClone(target);
+        const untracked = join(nested, "untracked");
+        const ignored = join(target, "first.cache");
+        writeFileSync(ignored, "preserve");
+        writeFileSync(untracked, "new work");
+        for (const state of ["untracked", "staged", "unstaged"]) {
+          if (state === "staged") f.git(["add", "untracked"], nested);
+          if (state === "unstaged") {
+            f.git(["reset", "--hard", "HEAD"], nested);
+            writeFileSync(join(nested, "file"), "edited work");
+          }
+          const result = f.process(["remove", "feature", "--discard-ignored"]);
+          assert.equal(result.status, 1, state);
+          assert.equal(result.stdout, "");
+          assert.equal(
+            result.stderr,
+            `Removal blocked: a nested repository has unpushed or uncommitted work: ${nested}. Push or preserve the work first.\n`,
+          );
+          assert(existsSync(join(nested, ".git")));
+          assert.equal(read(ignored), "preserve");
+        }
+        assert.equal(read(join(nested, "file")), "edited work");
+      }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_deletes_a_fully_pushed_nested_clone":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n");
+        const nested = f.nestedClone(target);
+        f.commitWorktreeChange(nested);
+        f.git(["reset", "--hard", "origin/HEAD"], nested);
+        writeFileSync(join(nested, ".git/info/exclude"), "local.cache\n");
+        writeFileSync(join(nested, "local.cache"), "ignored inside clone");
+        assert.equal(
+          f.run(["remove", "feature", "--discard-ignored"]),
+          `Discarding ignored: 1 files in deps/\nRemoved worktree: ${target}\nPreserved local branch: feature\nMain worktree: ${f.repo}\n`,
+        );
+        assert(!existsSync(target));
+      }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_checks_other_branches_and_older_stashes":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n");
+        const nested = f.nestedClone(target);
+        f.git(["checkout", "-qb", "local-only"], nested);
+        f.commitWorktreeChange(nested);
+        f.git(["checkout", "-q", "-"], nested);
+        const args = ["remove", "feature", "--discard-ignored"];
+        const blocked = {
+          status: 1,
+          stdout: "",
+          stderr: `Removal blocked: a nested repository has unpushed or uncommitted work: ${nested}. Push or preserve the work first.\n`,
+        };
+        assert.deepEqual(f.process(args), blocked);
+        f.git(["branch", "-D", "local-only"], nested);
+        writeFileSync(join(nested, "file"), "older stash");
+        f.git(["stash", "push", "-qm", "Older stash"], nested);
+        writeFileSync(join(nested, "file"), "newer stash");
+        f.git(["stash", "push", "-qm", "Newer stash"], nested);
+        // Only the older stash has no remote-tracking ref.
+        f.git(["update-ref", "refs/remotes/origin/newer-stash", "refs/stash"], nested);
+        assert.deepEqual(f.process(args), blocked);
+        assert.equal(f.git(["show", "stash@{1}:file"], nested), "older stash");
+      }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_keeps_the_clone_when_landing_or_sweeping":
+    () =>
+      worktree((f) => {
+        const target = f.createLandWorktree();
+        const tip = f.commitWorktreeChange(target);
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n");
+        const nested = f.nestedClone(target);
+        const nestedTip = f.commitWorktreeChange(nested);
+        const reason = `a nested repository has unpushed or uncommitted work: ${nested}`;
+
+        const land = f.process(["land", "feature", "--discard-ignored"]);
+        assert.equal(land.status, 1);
+        assert.equal(land.stderr, `Removal blocked: ${reason}. Push or preserve the work first.\n`);
+        assert.equal(f.git(["rev-parse", "main^2"]), tip);
+
+        const sweep = f.runSweep(["--discard-ignored"]);
+        assert.equal(sweep.stdout, `kept feature: ${reason}\nNothing to sweep.\n`);
+        assert.equal(sweep.stderr, "");
+        assert.equal(f.git(["rev-parse", "feature"]), tip);
+        assert.equal(f.git(["rev-parse", "HEAD"], nested), nestedTip);
       }),
   "test_worktree.WorktreeContracts.test_discard_ignored_keeps_a_registered_worktree_inside_the_target":
     () =>

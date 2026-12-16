@@ -1,5 +1,7 @@
 wt_worktree_changes() {
-  git -C "$1" status --porcelain=v1 --untracked-files=all --ignore-submodules=none
+  local target="$1"
+  shift
+  git -C "$target" "$@" status --porcelain=v1 --untracked-files=all --ignore-submodules=none
 }
 
 wt_operation_in_progress() {
@@ -24,6 +26,63 @@ wt_operation_in_progress() {
   return 1
 }
 
+wt_check_nested_repository() {
+  local nested="$1" git_dir="$2" remotes changes='' head commits stashes=''
+  local display_path="${nested//$'\n'/\\n}"
+  local failure="Git could not verify the nested repository: $display_path. Check the repository."
+  local -a git_args=(--git-dir="$git_dir" --no-optional-locks -c core.fsmonitor=false) head_arg=()
+  local -x GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
+
+  remotes="$(wt_removal_git_read "$failure" required git -C "$nested" "${git_args[@]}" remote)" || exit 1
+  [[ -n "$remotes" ]] || return 0
+  if [[ "$git_dir" == .git ]]; then
+    changes="$(wt_removal_git_read "$failure" required wt_worktree_changes "$nested" "${git_args[@]}" --work-tree=.)" || exit 1
+  fi
+  if [[ -z "$changes" ]]; then
+    head="$(wt_removal_git_read "$failure" optional-missing git -C "$nested" "${git_args[@]}" rev-parse --verify --quiet HEAD)" ||
+      { [[ "$?" -eq 3 ]] || exit 1; }
+    [[ -z "$head" ]] || head_arg=("$head")
+    # Without an explicit stash ref, log would fall back to the HEAD reflog.
+    if wt_removal_git_read "$failure" optional-missing git -C "$nested" "${git_args[@]}" show-ref --verify --quiet refs/stash; then
+      stashes="$(wt_removal_git_read "$failure" required git -C "$nested" "${git_args[@]}" log -g --format=%H refs/stash --)" || exit 1
+    else
+      [[ "$?" -eq 3 ]] || exit 1
+    fi
+    commits="$(wt_removal_git_read "$failure" required git -C "$nested" "${git_args[@]}" rev-list --max-count=1 \
+      "${head_arg[@]}" --branches '--glob=refs/stas[h]' --not --remotes --stdin <<< "$stashes")" || exit 1
+    [[ -n "$commits" ]] || return 0
+  fi
+  local reason="a nested repository has unpushed or uncommitted work: $display_path"
+  wt_removal_keep "$reason" "Removal blocked: $reason. Push or preserve the work first."
+}
+
+wt_check_ignored_repositories() {
+  local target="$1" file marker
+  local -a directories=()
+  local scan_failure='Removal blocked: Git repositories in ignored directories could not be listed. Check the worktree.'
+  while IFS= read -r -d '' file; do
+    case "$file" in
+      */) directories+=("$target/${file%/}") ;;
+      */HEAD)
+        # Git lists the contents of ignored bare repositories individually.
+        print -rn -- "$target/$file"$'\0' ;;
+    esac
+  done < "$TMP_DIR/ignored" > "$TMP_DIR/ignored-repositories" || wt_fail "$scan_failure"
+
+  # Git lists an ignored clone as one directory and doesn't list its contents.
+  if (( ${#directories} )); then
+    find "${directories[@]}" -name .git -prune -print0 -o -name HEAD -type f -print0 \
+      >> "$TMP_DIR/ignored-repositories" 2>/dev/null || wt_fail "$scan_failure"
+  fi
+  while IFS= read -r -d '' marker; do
+    if [[ "${marker:t}" == .git ]]; then
+      wt_check_nested_repository "${marker:h}" .git
+    elif [[ -d "${marker:h}/objects" && -d "${marker:h}/refs" ]]; then
+      wt_check_nested_repository "${marker:h}" .
+    fi
+  done < "$TMP_DIR/ignored-repositories"
+}
+
 wt_clean() {
   local target="$1" changes linked
   if [[ "$WT_DISCARD_IGNORED" -eq 1 ]]; then
@@ -43,6 +102,9 @@ wt_clean() {
   fi
   if wt_operation_in_progress wt_removal_visible_git_read "$target"; then
     wt_removal_keep 'a Git operation is in progress' 'Removal blocked: a Git operation is in progress.'
+  fi
+  if [[ "$WT_DISCARD_IGNORED" -eq 1 && -s "$TMP_DIR/ignored" ]]; then
+    wt_check_ignored_repositories "$target"
   fi
 }
 

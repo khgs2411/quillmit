@@ -378,6 +378,7 @@ test_help_documents_non_interactive_workflows() {
   assert_contains "$output" 'quill worktree sweep --dry-run'
   assert_contains "$output" 'sweep [--pull | --dry-run]'
   assert_contains "$output" "  --pull first fast-forwards the main worktree's branch from its upstream;"
+  assert_contains "$output" 'configured remote and unpushed or uncommitted work blocks removal.'
   assert_not_contains "$output" 'Commit message examples:'
   assert_not_contains "$output" 'Commit messages:'
   assert_not_contains "$output" 'Sweep blocked:'
@@ -1707,8 +1708,8 @@ legacy_rules = ['Bash(quill worktree land)', 'Bash(quill worktree land *)']
 pull_disclosure = ('The existing sweep permission also allows quill worktree sweep --pull,'
                    ' which fast-forwards the main checkout before retiring branches and runs repository hooks.')
 prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree create, remove and sweep, and quill issue tree to ~/.claude/settings.json? '
-          + pull_disclosure + ' Remove and sweep may be given --discard-ignored, which deletes ignored files, .env included. [y/N]')
-entry = (prefix + " run quill worktree remove or sweep with --discard-ignored, which deletes the worktree's ignored files, .env included. Quill refuses to remove a worktree with pending changes or to delete an unmerged branch. " + pull_disclosure)
+          + pull_disclosure + ' Remove and sweep may be given --discard-ignored. This deletes ignored files, including .env and nested Git repositories. A nested repository with a configured remote and unpushed or uncommitted work blocks removal. [y/N]')
+entry = (prefix + " run quill worktree remove or sweep with --discard-ignored. This deletes ignored files, including .env and nested Git repositories. A nested repository with a configured remote and unpushed or uncommitted work blocks removal. Quill refuses to remove a worktree with pending changes or to delete an unmerged branch. " + pull_disclosure)
 def run(*args, reply=None, extra=None, on_prompt=None):
     e = dict(env, **(extra or {}))
     if reply is None:
@@ -2115,14 +2116,14 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
   cat > "$target/expected-guide" <<'GUIDE'
 # Quillmit Agent Guide
 
-- Run `quill` alone per call.
+- Run `quill` alone.
 - Commit: `quill -c` (staged), `quill -a -c` (all). `-p` pushes. `quill -f` stages, commits, pushes.
 - `cd` to the worktree in one call, then `quill -c` alone. The shell keeps its directory.
 - `quill -c <path>` works. Claude Code prompts because `Bash(quill -c)` is exact.
 - `quill --prepare` writes the message only.
 - `--gemini` requires Antigravity CLI (`agy`).
 - PR: after `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
-- **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`. `list`, `remove`, `land` (local). `sweep --pull` fast-forwards the main checkout first. Failed pull sweeps nothing. `--discard-ignored` (remove/land/sweep) deletes ignored files, even `.env`. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
+- **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`. Local `land`. `sweep --pull` fast-forwards the main checkout first. Failed pull sweeps nothing. `--discard-ignored` deletes ignored files (`.env`, nested repos). Clones with remotes block on unpushed or uncommitted work. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
 - **Issues:** `quill issue tree <n>` shows blockers. `--ready` excludes claims. `--bodies` adds text. `status <n>[,<n>...] <name>` sets Status. `start <n>` claims. `close <n> --cascade` closes finished parents. `quill issue --help`.
 
 Plain `quill` needs a TTY.

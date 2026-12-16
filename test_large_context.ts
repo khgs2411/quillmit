@@ -273,6 +273,43 @@ function payloads(root: string) {
     "PASS: Base64 assets filtered; metadata, fingerprints, code, diff markers and unrelated text preserved across all providers",
   );
 }
+function generatedDiffs(root: string) {
+  const names = [
+    "app.lock", "package-lock.json", "pnpm-lock.yaml", "bun.lock",
+    "Cargo.lock", "go.sum", "bundle.min.js", "styles.min.css",
+    "space name.min.js", "quoted\tname.min.css", "lock.ts",
+  ];
+  const repo = stagedRepo(join(root, "generated"), Object.fromEntries(
+    names.map(name => [name, Buffer.from("--old generated line\ncontext\nold detail")]),
+  ));
+  git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+    "commit", "-qm", "Add fixtures");
+  for (const name of names) write(join(repo, name), "++new generated line\ncontext\nnew detail\nextra");
+  rmSync(join(repo, "go.sum"));
+  git(repo, "add", "--all");
+  const diff = git(repo, "diff", "--cached", "--no-ext-diff");
+  const filtered = run(["bun", "--no-env-file", "--config=/dev/null", join(ROOT, "scripts/filter-diff.ts")],
+    { input: diff }).toString();
+  const blocks = (data: string) => data.split(/(?<=\n)(?=diff --git )/);
+  const original = blocks(diff.toString());
+  const output = blocks(filtered);
+  assert.equal(output.length, names.length);
+  for (const [i, block] of original.entries()) {
+    if (block.startsWith("diff --git a/lock.ts ")) {
+      assert.equal(output[i], block);
+      continue;
+    }
+    const header = block.slice(0, block.indexOf("\n@@ ") + 1);
+    const deleted = header.includes("deleted file mode");
+    const name = names.find(name => header.includes(name.replace("\t", "\\t")));
+    assert(name);
+    const display = name.includes("\t") ? '"quoted\\tname.min.css"' : name;
+    const counts = deleted ? "+0 -3" : "+3 -2";
+    assert.equal(output[i], header + `[Generated diff omitted: ${display} ${counts}]\n`);
+  }
+  console.log("PASS: generated diff hunks collapse to accurate per-file counts and ordinary diffs stay intact");
+}
+
 function batches(root: string) {
   const repo = largeRepo(root);
   for (const provider of ["codex", "claude", "gemini"]) {
@@ -303,6 +340,58 @@ function batches(root: string) {
     "PASS: sequential batches and final synthesis; first failure stops generation in quiet/verbose modes across all providers",
   );
 }
+function conciseMessages(root: string) {
+  const commitRepo = stagedRepo(join(root, "commit"), {
+    "change.txt": Buffer.from("change\n"),
+  });
+  const commit = new Harness(join(root, "commit-run"));
+  commit.generate(commitRepo);
+  const [commitPrompt] = commit.calls()[0];
+  has(commitPrompt, "a body of at most 2 lines, each under 100 characters, only if the title needs more context");
+  has(commitPrompt, "Staged files:\nA\tchange.txt");
+  assert(!commitPrompt.includes("diff --stat"));
+  assert(!commitPrompt.includes("1 file changed"));
+
+  const repo = prRepo(join(root, "pr"), [
+    ["change.txt", Buffer.from("change\n"), "Add the change"],
+  ]);
+  const pr = new Harness(join(root, "pr-run"));
+  pr.pr(repo);
+  const [prPrompt] = pr.calls()[0];
+  has(prPrompt, "at most 5 Markdown bullets");
+  has(prPrompt, "one sentence per bullet and no headings");
+  console.log("PASS: concise commit and PR prompt requirements");
+}
+
+function prDiffThreshold(root: string) {
+  for (const [bytes, limit, sendsDiff] of [
+    [23999, undefined, true],
+    [24000, undefined, true],
+    [24001, undefined, false],
+    [200, 0, false],
+  ] as const) {
+    const repo = prRepo(join(root, `pr-${bytes}`), [
+      ["change.txt", Buffer.from("marker\n"), "Add the change"],
+    ]);
+    const diffArgs = ["diff", "--no-ext-diff", "main...HEAD"];
+    const initialBytes = git(repo, ...diffArgs).length;
+    write(join(repo, "change.txt"), "marker" + "x".repeat(bytes - initialBytes) + "\n");
+    git(repo, "add", "change.txt");
+    git(repo, "commit", "--amend", "--no-edit", "-q");
+    assert.equal(git(repo, ...diffArgs).length, bytes);
+    const h = new Harness(join(root, `run-${bytes}`), "codex", 160000);
+    if (limit !== undefined) write(h.config, read(h.config) + `PR_DIFF_MAX_BYTES=${limit}\n`);
+    const result = h.pr(repo);
+    const [prompts] = h.calls();
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0].includes("Pull request diff:\n"), sendsDiff);
+    assert.equal(prompts[0].includes("+marker"), sendsDiff);
+    assert.equal(prompts[0].includes("from the commit history below"), !sendsDiff);
+    if (!sendsDiff) has(result.stdout, "writing from commit messages");
+  }
+  console.log("PASS: PR diff threshold at 23,999, 24,000 and 24,001 bytes and with the limit disabled");
+}
+
 function largePrDigest(root: string) {
   let repo = prRepo(join(root, "pr-digest"), [
     [
@@ -317,6 +406,7 @@ function largePrDigest(root: string) {
     ],
   ]);
   let h = new Harness(join(root, "pr-digest-run"));
+  write(h.config, read(h.config) + "PR_DIFF_MAX_BYTES=160000\n");
   let result = h.pr(repo);
   let [prompts, active] = h.calls();
   assert(prompts.length === 1 && active === 0);
@@ -614,8 +704,117 @@ async function supervisorExitsSuccessfully() {
   }
   assert.equal(failures.length, 0, failures.join("\n"));
 }
+function providerIsolation(root: string) {
+  const repo = stagedRepo(join(root, "repo"), { "change.txt": Buffer.from("change\n") });
+  const home = join(root, "home");
+  mkdirSync(home);
+  const instruction = "Follow the task text exactly. Output only what it asks for.";
+  const codex = new Harness(join(root, "codex"));
+  const scratchPaths = new Set<string>();
+  for (const failure of [false, true]) {
+    codex.check(repo, codex.command(repo), failure, {
+      HOME: home,
+      FAKE_RECORD_INVOCATION: "1",
+      ...(failure ? { FAKE_FAIL: "1" } : {}),
+    });
+    const { args, cwd, files, instructions, codexHome } = JSON.parse(read(
+      join(codex.root, "invocation"),
+    ));
+    for (const flag of ["--skip-git-repo-check", "--ignore-user-config", "--ephemeral"])
+      assert(args.includes(flag), flag);
+    assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
+    assert.equal(args.includes("--cd"), false);
+    const values = (flag: string) => args.flatMap(
+      (arg: string, i: number) => arg === flag ? [args[i + 1]] : [],
+    );
+    assert.deepEqual(values("--disable"), [
+      "apps", "plugins", "browser_use", "computer_use", "image_generation",
+      "goals", "hooks", "multi_agent", "shell_snapshot", "view_image",
+      "tool_suggest", "sleep_tool", "in_app_browser", "shell_tool",
+      "unified_exec", "code_mode_host",
+    ]);
+    const config = values("-c");
+    for (const setting of [
+      "project_doc_max_bytes=0", "include_environment_context=false",
+      "include_permissions_instructions=false", 'web_search="disabled"',
+      "model_reasoning_effort=low", "service_tier=fast",
+    ]) assert(config.includes(setting), setting);
+    assert.equal(instructions, instruction + "\n");
+    assert.equal(codexHome, process.env.CODEX_HOME);
+    assert(!cwd.startsWith(repo + "/") && cwd !== repo);
+    assert.deepEqual(files, []);
+    assert(!existsSync(cwd), "Codex scratch directory remains");
+    assert(!scratchPaths.has(cwd), "Codex reused a scratch directory");
+    scratchPaths.add(cwd);
+    assert(!existsSync(join(home, ".codex", "auth.json")));
+  }
+
+  const claude = new Harness(join(root, "claude"), "claude");
+  claude.check(repo, claude.command(repo), false, { FAKE_RECORD_INVOCATION: "1" });
+  const { args } = JSON.parse(read(join(claude.root, "invocation")));
+  assert.equal(args[args.indexOf("--system-prompt") + 1], instruction);
+}
+
+function providerResetRecord(root: string) {
+  const repo = stagedRepo(join(root, "repo"), { "change.txt": Buffer.from("change\n") });
+  const record = (h: Harness) => join(h.root, "cache", "quill", "gemini.reset");
+  const providers = (h: Harness) => {
+    const log = join(h.root, "providers");
+    return existsSync(log) ? read(log).trim().split("\n") : [];
+  };
+  const notice = /Gemini usage limit reached; switching to Codex until \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\./;
+  const clearLog = (h: Harness) => rmSync(join(h.root, "providers"), { force: true });
+
+  // A limit without a reset time falls back and records nothing.
+  const plain = new Harness(join(root, "plain"), "gemini");
+  const first = plain.check(repo, plain.command(repo), false, { FAKE_LIMIT: "quota exhausted" });
+  assert.deepEqual(providers(plain), ["agy", "codex"]);
+  assert(!existsSync(record(plain)), "Recorded a limit with no reset time");
+  assert(!notice.test(first.stdout.toString()));
+
+  // A limit with a reset time is recorded as an absolute time.
+  const limited = new Harness(join(root, "limited"), "gemini");
+  const hours = 110 * 3600 + 9 * 60 + 9;
+  const before = Math.floor(Date.now() / 1000);
+  limited.check(repo, limited.command(repo), false, {
+    FAKE_LIMIT: "quota exhausted. Resets in 110h9m9s",
+  });
+  assert.deepEqual(providers(limited), ["agy", "codex"]);
+  const deadline = Number(read(record(limited)).trim());
+  assert(deadline >= before + hours && deadline <= before + hours + 120, String(deadline));
+
+  // Within the window agy is not called, and one notice line is printed.
+  clearLog(limited);
+  const second = limited.check(repo, limited.command(repo), false);
+  assert.deepEqual(providers(limited), ["codex"]);
+  const out = second.stdout.toString();
+  assert.equal(out.split("\n").filter((line) => notice.test(line)).length, 1, out);
+
+  // Without a fallback, it fails at once naming the reset time.
+  const bare = new Harness(join(root, "bare"), "gemini");
+  write(bare.config, read(bare.config) + "FALLBACK_PROVIDER=\n");
+  mkdirSync(join(bare.root, "cache", "quill"), { recursive: true });
+  write(record(bare), String(before + 3600) + "\n");
+  const failed = bare.check(repo, bare.command(repo), true);
+  assert.deepEqual(providers(bare), []);
+  assert(/Gemini usage limit reached; resets at \d{4}-/.test(failed.stderr.toString()), failed.stderr.toString());
+
+  // An expired record is ignored, and a success clears it.
+  const expired = new Harness(join(root, "expired"), "gemini");
+  mkdirSync(join(expired.root, "cache", "quill"), { recursive: true });
+  write(record(expired), String(before - 60) + "\n");
+  expired.check(repo, expired.command(repo), false);
+  assert.deepEqual(providers(expired), ["agy"]);
+  assert(!existsSync(record(expired)), "Success left the record");
+}
+
 export const cases: Record<string, (root: string) => void | Promise<void>> = {
+  providerIsolation,
+  providerResetRecord,
+  prDiffThreshold,
+  conciseMessages,
   payloads,
+  generatedDiffs,
   batches,
   cancel,
   supervisor_exits_successfully: supervisorExitsSuccessfully,
@@ -651,6 +850,18 @@ async function fakeProvider(args: string[]) {
     .run(prompt).lastInsertRowid;
   db.run("COMMIT");
   write(join(root, `prompt-${call}`), prompt);
+  {
+    const log = join(root, "providers");
+    write(log, (existsSync(log) ? read(log) : "") + provider + "\n");
+  }
+  if (process.env.FAKE_RECORD_INVOCATION) {
+    const cwd = process.cwd();
+    const instructionFile = args.find((arg) => arg.startsWith("model_instructions_file="));
+    write(join(root, "invocation"), JSON.stringify({
+      args, cwd, files: readdirSync(cwd), codexHome: process.env.CODEX_HOME,
+      instructions: instructionFile && read(instructionFile.slice("model_instructions_file=".length)),
+    }));
+  }
   if (process.env.FAKE_BLOCK) {
     if (provider === "agy") write(join(root, "agy-cwd"), process.cwd());
     const child = spawn(
@@ -668,6 +879,10 @@ async function fakeProvider(args: string[]) {
     await new Promise(() => {});
   }
   await sleep(Number(process.env.FAKE_DELAY ?? "0.03") * 1000);
+  if (process.env.FAKE_LIMIT && provider === "agy") {
+    console.log(JSON.stringify({ event: "result", result: { status: "ERROR", response: "", error: process.env.FAKE_LIMIT } }));
+    process.exit(1);
+  }
   if (process.env.FAKE_FAIL) {
     console.error("ordinary provider failure");
     process.exit(7);

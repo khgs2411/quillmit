@@ -940,6 +940,28 @@ test_commits_with_generated_message() {
   [[ -z "$(git -C "$repo" status --short)" ]] || fail "expected repo to be clean after commit"
 }
 
+test_non_terminal_output_drops_timestamps_and_commit_echo() {
+  local repo="$TMP_ROOT/non-terminal" prepared commit
+  make_dirty_repo "$repo"
+  git -C "$repo" add file.txt
+  git -C "$repo" config user.email "test@example.com"
+  git -C "$repo" config user.name "Test User"
+
+  prepared="$(PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --prepare "$repo" </dev/null 2>&1)"
+  assert_contains "$prepared" "Generated commit message with Codex"
+  assert_contains "$prepared" "── Generated commit message: ──"
+  assert_contains "$prepared" "Add terminal commit message helper"
+  if [[ "$prepared" =~ '\[[0-9]{2}/[0-9]{2}/[0-9]{4}' ]]; then fail "timestamp in non-terminal output"; fi
+
+  commit="$(PATH="$(make_fake_bin):$PATH" "$ROOT/quill" -c "$repo" </dev/null 2>&1)"
+  assert_contains "$commit" "Generated commit message with Codex"
+  assert_not_contains "$commit" "── Generated commit message: ──"
+  assert_not_contains "$commit" "Keeps the actual commit behind an explicit terminal action."
+  assert_contains "$commit" "Add terminal commit message helper"
+  if [[ "$commit" =~ '\[[0-9]{2}/[0-9]{2}/[0-9]{4}' ]]; then fail "timestamp in non-terminal output"; fi
+  assert_equals "$(git -C "$repo" log -1 --pretty=%s)" "Add terminal commit message helper"
+}
+
 test_commits_only_staged_changes_when_staged_changes_exist() {
   local repo="$TMP_ROOT/staged-commit"
   git init -q "$repo"
@@ -1195,7 +1217,7 @@ test_pr_prompt_without_guidance() {
   make_pr_repo "$repo" "$TMP_ROOT/pr-plain-prompt.git"
   QUILL_STDIN_CAPTURE="$capture" PATH="$(make_fake_bin)" \
     "$ROOT/quill" pr --base develop --no-preview "$repo" >/dev/null
-  assert_not_contains "$(<"$capture")" 'Additional user guidance steers content only'
+  assert_not_contains "$(<"$capture")" 'Exceed 5 bullets if it asks for more.'
   assert_not_contains "$(<"$capture")" 'Additional guidance from the user'
   assert_contains "$(<"$capture")" 'Do not write issue-closing keywords'
 }
@@ -1290,7 +1312,7 @@ prompt = Path(sys.argv[1]).read_text()
 assert prompt.index('Requirements:') < prompt.index('Additional guidance from the user')
 assert 'Explain the rollout; keep \\n literal.' in prompt
 assert 'Do not write issue-closing keywords' in prompt
-assert prompt.index('Additional user guidance steers content only') < prompt.index('Additional guidance from the user')
+assert prompt.index('Exceed 5 bullets if it asks for more.') < prompt.index('Additional guidance from the user')
 PROMPT
 }
 
@@ -2549,6 +2571,7 @@ CASES=(
   test_single_oversized_file_splits_across_batches
   test_batch_budget_is_selected_per_provider
   test_commits_with_generated_message
+  test_non_terminal_output_drops_timestamps_and_commit_echo
   test_commits_only_staged_changes_when_staged_changes_exist
   test_commit_mode_fails_cleanly_without_staged_changes
   test_add_flag_stages_all_changes_before_commit

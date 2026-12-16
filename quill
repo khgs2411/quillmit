@@ -1008,7 +1008,7 @@ write_output_requirements() {
 
   print -- "Return only the commit message text."
   print -- "Requirements:"
-  print -- "- Use a clear title. Add a blank line and a body of at most 2 lines, each under 100 characters, only if the title needs more context."
+  print -- "- Use a clear title of at most 72 characters. Add a blank line and a body of one or two sentences, at most 30 words in total, only if the title needs more context."
   print -- "- Do not use conventional commit prefixes such as feat:, feat(scope):, fix:, chore:, docs:, refactor:, or test:."
   print -- "- Bad: feat(pipeline): add telemetry"
   print -- "- Good, only when the type is obvious: Feature: Add run-profile telemetry for compile/update orchestration"
@@ -1291,6 +1291,26 @@ clean_message() {
     }
   ' "$MESSAGE_FILE" > "$MESSAGE_FILE.cleaned"
   mv "$MESSAGE_FILE.cleaned" "$MESSAGE_FILE"
+  [[ "$WORKFLOW" != commit ]] || wrap_commit_body
+}
+
+# Wrap each body line of a commit message at 72 characters on word boundaries.
+# The title (first line) is never wrapped; a longer word stays whole.
+wrap_commit_body() {
+  awk '
+    NR == 1 || length($0) <= 72 { print; next }
+    {
+      n = split($0, words, /[ \t]+/); out = ""
+      for (i = 1; i <= n; i++) {
+        if (words[i] == "") continue
+        if (out == "") out = words[i]
+        else if (length(out) + 1 + length(words[i]) <= 72) out = out " " words[i]
+        else { print out; out = words[i] }
+      }
+      if (out != "") print out
+    }
+  ' "$MESSAGE_FILE" > "$MESSAGE_FILE.wrapped"
+  mv "$MESSAGE_FILE.wrapped" "$MESSAGE_FILE"
 }
 
 ui_timestamp() {

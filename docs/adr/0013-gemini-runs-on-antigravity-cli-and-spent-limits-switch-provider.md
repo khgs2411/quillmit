@@ -1,6 +1,6 @@
 # Gemini runs on Antigravity CLI, and a spent usage limit switches provider once
 
-Status: accepted (2026-12-14).
+Status: accepted (2026-12-14). Amended by [ADR 0017](0017-a-spent-usage-limit-is-remembered-until-its-reset.md): a recorded reset skips the provider before any call.
 
 Gemini CLI stopped serving personal Google logins on 2026-06-18, and Antigravity CLI (`agy`) replaced it. `--gemini` keeps its name and its `GEMINI_*` keys, and now runs `agy`. The default model for both Gemini keys is `gemini-4-hydrogen-low`: it is the cheapest model a personal plan reaches, and `agy models` lists only Gemini 4 Hydrogen on Free and AI Plus.
 

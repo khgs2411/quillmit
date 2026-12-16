@@ -1838,6 +1838,45 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         assert(!existsSync(target));
         assert(f.git(["rev-parse", "feature"]));
       }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_deletes_nested_repositories":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n");
+        const nested = join(target, "deps/repo");
+        mkdirSync(nested, { recursive: true });
+        f.git(["init", "-q"], nested);
+        f.git(
+          ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "Unpushed"],
+          nested,
+        );
+        assert(
+          f.run(["remove", "feature"], { ok: false }).includes("ignored"),
+        );
+        assert(existsSync(join(nested, ".git")));
+        assert.equal(
+          f.run(["remove", "feature", "--delete-branch", "--discard-ignored"]),
+          `Discarding ignored: 1 files in deps/\nRemoved worktree: ${target}\nDeleted branch: feature (no commits)\nMain worktree: ${f.repo}\n`,
+        );
+        f.assertBranchRemoved(target);
+      }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_keeps_a_registered_worktree_inside_the_target":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n*.cache\n");
+        writeFileSync(join(target, "first.cache"), "");
+        const inner = join(target, "deps/inner");
+        f.git(["worktree", "add", "-qb", "inner", inner], target);
+        writeFileSync(join(inner, "uncommitted"), "work");
+        assert.equal(
+          f.run(["remove", "feature", "--delete-branch", "--discard-ignored"], { ok: false }),
+          `Removal blocked: a linked worktree is inside this worktree: ${inner}. Remove or move it first.\n`,
+        );
+        assert(existsSync(join(target, "first.cache")));
+        assert.equal(read(join(inner, "uncommitted")), "work");
+        assert(f.git(["rev-parse", "feature"]));
+      }),
   "test_worktree.WorktreeContracts.test_discard_ignored_batches_git_clean":
     () =>
       worktree((f) => {

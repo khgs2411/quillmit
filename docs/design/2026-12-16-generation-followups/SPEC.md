@@ -37,6 +37,8 @@ Two leftovers from the token efficiency re-measure:
 - `quill --claude --reasoning <value>` sets it, validated against the list;
   `quill --claude --model default` restores `low` as it does for Codex.
   `--which` prints Claude's reasoning. Gemini is unchanged.
+- An invalid `CLAUDE_REASONING_EFFORT` in a config is refused at execution,
+  before any provider call (added in the build).
 
 ### D2 Commit prompt bounds in words
 
@@ -73,3 +75,8 @@ on its own line, and blank lines are kept. PR text is not wrapped.
 Inherits the token efficiency spec's boundaries and
 [CONSTRAINTS.md](../../../CONSTRAINTS.md). Every new key, flag value and
 output line is documented in `docs/configuration.md` and `docs/usage.md`.
+
+## Result
+
+Live Claude PR call on 2026-12-16 with the built flags: 0 thinking tokens,
+277 output tokens (was 659 thinking of 938).

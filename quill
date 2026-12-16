@@ -251,6 +251,7 @@ GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low
 CODEX_MAX_PROMPT_BYTES=160000
 CLAUDE_MAX_PROMPT_BYTES=160000
 GEMINI_MAX_PROMPT_BYTES=160000
+PR_DIFF_MAX_BYTES=24000
 
 if [[ "${1:-}" == worktree ]]; then
   WORKFLOW=worktree
@@ -1062,9 +1063,7 @@ write_git_overview() {
 
 write_diff() {
   {
-    if [[ "$WORKFLOW" == "pr" ]]; then
-      git -C "$REPO" diff --no-ext-diff "$PR_BASE_REF...HEAD" "$@"
-    elif [[ "$CONTEXT_MODE" == "staged changes only" ]]; then
+    if [[ "$CONTEXT_MODE" == "staged changes only" ]]; then
       git -C "$REPO" diff --cached --no-ext-diff "$@"
     else
       git -C "$REPO" diff --no-ext-diff "$@"
@@ -1099,7 +1098,7 @@ write_git_context() {
     print -- ""
     if [[ "$WORKFLOW" == "pr" ]]; then
       print -- "Pull request diff:"
-      write_diff
+      bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/filter-diff.ts" < "$TMP_DIR/pr.diff"
     elif [[ "$CONTEXT_MODE" == "staged changes only" ]]; then
       print -- "Staged diff:"
       write_diff
@@ -1117,7 +1116,7 @@ write_pr_digest_prompt() {
     print -- ""
     print -- "Do not inspect the repository yourself. Do not run commands. Do not modify files. Do not stage files. Do not commit."
     print -- ""
-    print -- "The diff is omitted because it exceeds the prompt budget."
+    print -- "The diff is omitted. Use the commit history and diffstat."
     print -- "Commit messages may describe work that a later commit changed or reverted; check them against the diff --stat."
     print -- ""
     write_output_requirements
@@ -1625,14 +1624,30 @@ generate_message() {
   ui_banner
   ui_log "Reading Git context..."
   rm -f "$FALLBACK_USED_FILE"
-  write_git_context
-
-  local prompt_bytes
-  prompt_bytes="$(wc -c < "$PROMPT_FILE" | tr -d ' ')"
+  local diff_bytes=0 omit_pr_diff=0 prompt_bytes
+  if [[ "$WORKFLOW" == pr ]]; then
+    if [[ ! "$PR_DIFF_MAX_BYTES" =~ '^[0-9]+$' ]]; then
+      print -u2 -- "Invalid PR_DIFF_MAX_BYTES: $PR_DIFF_MAX_BYTES (expected a non-negative integer)"
+      return 1
+    fi
+    if [[ "$PR_DIFF_MAX_BYTES" -eq 0 ]]; then
+      omit_pr_diff=1
+    else
+      git -C "$REPO" diff --no-ext-diff "$PR_BASE_REF...HEAD" > "$TMP_DIR/pr.diff" || return 1
+      diff_bytes="$(wc -c < "$TMP_DIR/pr.diff" | tr -d ' ')"
+      [[ "$diff_bytes" -le "$PR_DIFF_MAX_BYTES" ]] || omit_pr_diff=1
+    fi
+  fi
+  if [[ "$omit_pr_diff" -eq 1 ]]; then
+    prompt_bytes="$diff_bytes"
+  else
+    write_git_context
+    prompt_bytes="$(wc -c < "$PROMPT_FILE" | tr -d ' ')"
+  fi
   local batched=0
   local prompt_kib
   local file_word
-  if [[ "$WORKFLOW" == "pr" && "$prompt_bytes" -gt "$MAX_PROMPT_BYTES" ]]; then
+  if [[ "$WORKFLOW" == "pr" && ( "$omit_pr_diff" -eq 1 || "$prompt_bytes" -gt "$MAX_PROMPT_BYTES" ) ]]; then
     prompt_kib=$(((prompt_bytes + 1023) / 1024))
     local digest
     for digest in messages subjects; do
@@ -1645,7 +1660,12 @@ generate_message() {
       print -u2 -- "Pull request commit subjects exceed ${PROVIDER:u}_MAX_PROMPT_BYTES ($digest_bytes > $MAX_PROMPT_BYTES)."
       return 1
     fi
-    ui_log "Large pull request: $(git -C "$REPO" rev-list --count --no-merges "$PR_BASE_REF..HEAD") commits, ${prompt_kib} KiB; writing from commit $digest."
+    local commit_count="$(git -C "$REPO" rev-list --count --no-merges "$PR_BASE_REF..HEAD")"
+    if [[ "$PR_DIFF_MAX_BYTES" -eq 0 ]]; then
+      ui_log "Pull request diff disabled: $commit_count commits; writing from commit $digest."
+    else
+      ui_log "Large pull request: $commit_count commits, ${prompt_kib} KiB; writing from commit $digest."
+    fi
   elif [[ "$prompt_bytes" -gt "$MAX_PROMPT_BYTES" ]]; then
     build_batches
     write_batch_prompts

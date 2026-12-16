@@ -17,12 +17,18 @@ batches sequentially, and makes one final provider call to synthesize the commit
 message. A single file larger than a batch is split at diff-hunk boundaries,
 with a byte-bounded fallback for an individual oversized hunk.
 
-A pull request whose Git context exceeds the budget is drafted in one provider
-call from its commit history instead of the diff: every non-merge commit's full
-message, oldest first, plus the diff `--stat`. If the full messages do not fit,
+A pull request is drafted from the `base...HEAD` diff when it is at most
+`PR_DIFF_MAX_BYTES` (default 24000 bytes) and the full prompt fits the
+provider budget. Otherwise, one provider call uses every non-merge commit's
+full message, oldest first, plus the diff `--stat`. Set `PR_DIFF_MAX_BYTES=0`
+to always draft from commit history. If the full messages do not fit,
 Quillmit uses commit subjects only; if those do not fit either, it stops before
 calling the provider. The draft is only as good as the commit messages
-([why](adr/0002-large-prs-draft-from-commit-messages.md)).
+([why](adr/0015-prs-send-their-diff-only-when-it-is-small.md)).
+Progress reports `Large pull request: <count> commits, <size> KiB; writing
+from commit <messages|subjects>.` when either limit is exceeded, using the
+size that exceeded its limit. With a zero diff limit it reports
+`Pull request diff disabled: <count> commits; writing from commit <messages|subjects>.`
 
 Before measuring or batching context, Quillmit replaces valid inline Base64 data
 URL payloads with placeholders retaining the media type, normalized encoded byte

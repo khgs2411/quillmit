@@ -98,6 +98,7 @@ GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low
 CODEX_MAX_PROMPT_BYTES=160000
 CLAUDE_MAX_PROMPT_BYTES=160000
 GEMINI_MAX_PROMPT_BYTES=160000
+PR_DIFF_MAX_BYTES=24000
 ```
 
 If a primary model reports a usage limit, Quillmit retries the same request once
@@ -149,6 +150,12 @@ in the provider log.
 The byte budgets are conservative input limits that reserve context for
 provider instructions and output. They can be tuned independently when using a
 model with a different context window.
+
+`PR_DIFF_MAX_BYTES` limits the raw `base...HEAD` diff to 24000 bytes by
+default, before filtering. Set it to `0` to always draft from commit history.
+The provider's prompt budget still applies. A value other than a non-negative
+integer fails PR generation with status 1 and
+`Invalid PR_DIFF_MAX_BYTES: <value> (expected a non-negative integer)`.
 
 Use a different config file:
 

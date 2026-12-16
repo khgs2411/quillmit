@@ -303,6 +303,35 @@ function batches(root: string) {
     "PASS: sequential batches and final synthesis; first failure stops generation in quiet/verbose modes across all providers",
   );
 }
+function prDiffThreshold(root: string) {
+  for (const [bytes, limit, sendsDiff] of [
+    [23999, undefined, true],
+    [24000, undefined, true],
+    [24001, undefined, false],
+    [200, 0, false],
+  ] as const) {
+    const repo = prRepo(join(root, `pr-${bytes}`), [
+      ["change.txt", Buffer.from("marker\n"), "Add the change"],
+    ]);
+    const diffArgs = ["diff", "--no-ext-diff", "main...HEAD"];
+    const initialBytes = git(repo, ...diffArgs).length;
+    write(join(repo, "change.txt"), "marker" + "x".repeat(bytes - initialBytes) + "\n");
+    git(repo, "add", "change.txt");
+    git(repo, "commit", "--amend", "--no-edit", "-q");
+    assert.equal(git(repo, ...diffArgs).length, bytes);
+    const h = new Harness(join(root, `run-${bytes}`), "codex", 160000);
+    if (limit !== undefined) write(h.config, read(h.config) + `PR_DIFF_MAX_BYTES=${limit}\n`);
+    const result = h.pr(repo);
+    const [prompts] = h.calls();
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0].includes("Pull request diff:\n"), sendsDiff);
+    assert.equal(prompts[0].includes("+marker"), sendsDiff);
+    assert.equal(prompts[0].includes("from the commit history below"), !sendsDiff);
+    if (!sendsDiff) has(result.stdout, "writing from commit messages");
+  }
+  console.log("PASS: PR diff threshold at 23,999, 24,000 and 24,001 bytes and with the limit disabled");
+}
+
 function largePrDigest(root: string) {
   let repo = prRepo(join(root, "pr-digest"), [
     [
@@ -317,6 +346,7 @@ function largePrDigest(root: string) {
     ],
   ]);
   let h = new Harness(join(root, "pr-digest-run"));
+  write(h.config, read(h.config) + "PR_DIFF_MAX_BYTES=160000\n");
   let result = h.pr(repo);
   let [prompts, active] = h.calls();
   assert(prompts.length === 1 && active === 0);
@@ -667,6 +697,7 @@ function providerIsolation(root: string) {
 
 export const cases: Record<string, (root: string) => void | Promise<void>> = {
   providerIsolation,
+  prDiffThreshold,
   payloads,
   batches,
   cancel,

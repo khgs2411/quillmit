@@ -1860,6 +1860,23 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         );
         f.assertBranchRemoved(target);
       }),
+  "test_worktree.WorktreeContracts.test_discard_ignored_keeps_a_registered_worktree_inside_the_target":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        writeFileSync(join(f.repo, ".git/info/exclude"), "deps/\n*.cache\n");
+        writeFileSync(join(target, "first.cache"), "");
+        const inner = join(target, "deps/inner");
+        f.git(["worktree", "add", "-qb", "inner", inner], target);
+        writeFileSync(join(inner, "uncommitted"), "work");
+        assert.equal(
+          f.run(["remove", "feature", "--delete-branch", "--discard-ignored"], { ok: false }),
+          `Removal blocked: a linked worktree is inside this worktree: ${inner}. Remove or move it first.\n`,
+        );
+        assert(existsSync(join(target, "first.cache")));
+        assert.equal(read(join(inner, "uncommitted")), "work");
+        assert(f.git(["rev-parse", "feature"]));
+      }),
   "test_worktree.WorktreeContracts.test_discard_ignored_batches_git_clean":
     () =>
       worktree((f) => {

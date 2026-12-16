@@ -35,7 +35,8 @@ and update only the selected provider's settings. `--codex`, `--claude`, or
 ```sh
 quill --model gpt-6-sol --reasoning high
 quill --model default              # gpt-6-luna, reasoning low
-quill --claude --model default     # claude-haiku-5-5
+quill --claude --model default     # claude-haiku-5-5, reasoning low
+quill --claude --reasoning high    # Claude reasoning effort
 quill --fast true                  # fast service tier
 quill --fast false                 # standard service tier
 quill --claude --fast false        # Claude fast mode off (the default)
@@ -44,20 +45,29 @@ quill --help                       # commands, options, and examples
 ```
 
 `--model` alone keeps the current reasoning effort. `--reasoning` can also be
-used alone for Codex; it is refused for Claude and Gemini. `--model default`
-restores the selected provider's model (and low reasoning for Codex), leaving
+used alone for Codex or Claude; it is refused for Gemini. `--model default`
+restores the selected provider's model (and low reasoning for Codex and Claude), leaving
 fast mode as it was. Pass `--config /path/to/quill.config` with a settings command
 to update that existing file instead. Settings flags cannot be combined with an
 execution command. `--which` reads the active config and prints its path, selected
 provider, model, reasoning, and fast status without starting Git or an AI CLI.
 Use `quill --which --config /path/to/quill.config` to inspect another file. For
-Claude and Gemini, the CLI manages reasoning. Gemini shows `Provider: gemini`
-and `Reasoning: n/a (managed by the agy CLI)`. Claude's fast status comes
+Claude, reasoning comes from `CLAUDE_REASONING_EFFORT`; for Gemini the CLI
+manages it, and `--which` shows `Provider: gemini` and
+`Reasoning: n/a (managed by the agy CLI)`. Claude's fast status comes
 from `CLAUDE_FAST`; Gemini has no Quillmit fast setting. Provider flags also apply
 to `--which`, for example `quill --claude --which`.
 
-`CLAUDE_FAST=false` is the default. When true, Quillmit passes
-`--settings '{"fastMode":true}'` for that Claude invocation only. Haiku has no
+`CLAUDE_REASONING_EFFORT=low` is the default. It accepts `low`, `medium`,
+`high`, `xhigh` or `max`, and `quill --claude --reasoning <value>` sets it;
+an invalid value in a hand-edited config is refused at execution. Quillmit
+passes it on every Claude call as `--settings '{"effortLevel":"<value>"}'`.
+Commit and PR text needs no extended thinking, and Claude Haiku spent most of
+its PR output tokens on it before this default. `--settings` is used instead of
+`--effort` because it measurably stopped thinking in a live check.
+
+`CLAUDE_FAST=false` is the default. When true, Quillmit adds
+`"fastMode":true` to that same `--settings` JSON for that Claude invocation only. Haiku has no
 fast mode: enabling it is refused if either the primary or fallback model name
 contains `haiku` (case-insensitive), including hand-edited configs at execution.
 Choose non-Haiku primary and fallback models in your config before enabling it
@@ -92,6 +102,7 @@ CODEX_FALLBACK_REASONING_EFFORT=low
 CLAUDE_MODEL=claude-haiku-5-5
 CLAUDE_FALLBACK_MODEL=claude-haiku-5-5
 CLAUDE_FAST=false
+CLAUDE_REASONING_EFFORT=low
 GEMINI_MODEL=gemini-4-hydrogen-low
 GEMINI_FALLBACK_MODEL=gemini-4-hydrogen-low
 

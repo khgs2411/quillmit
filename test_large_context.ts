@@ -753,6 +753,32 @@ function providerIsolation(root: string) {
   claude.check(repo, claude.command(repo), false, { FAKE_RECORD_INVOCATION: "1" });
   const { args } = JSON.parse(read(join(claude.root, "invocation")));
   assert.equal(args[args.indexOf("--system-prompt") + 1], instruction);
+  // S1: the default call carries effortLevel low in one --settings JSON.
+  assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1]), { effortLevel: "low" });
+  assert.equal(args.filter((arg: string) => arg === "--settings").length, 1);
+  assert(!args.includes("--effort"));
+
+  // S1: a configured value passes through, merged with fast mode.
+  const fast = new Harness(join(root, "claude-fast"), "claude");
+  write(
+    fast.config,
+    read(fast.config) +
+      "CLAUDE_MODEL=claude-opus-5-5\nCLAUDE_REASONING_EFFORT=xhigh\nCLAUDE_FAST=true\n",
+  );
+  fast.check(repo, fast.command(repo), false, { FAKE_RECORD_INVOCATION: "1" });
+  const fastArgs = JSON.parse(read(join(fast.root, "invocation"))).args;
+  assert.equal(fastArgs.filter((arg: string) => arg === "--settings").length, 1);
+  assert.deepEqual(JSON.parse(fastArgs[fastArgs.indexOf("--settings") + 1]), {
+    effortLevel: "xhigh",
+    fastMode: true,
+  });
+
+  // An invalid configured value is refused before any provider call.
+  const bad = new Harness(join(root, "claude-bad"), "claude");
+  write(bad.config, read(bad.config) + "CLAUDE_REASONING_EFFORT=ultra\n");
+  const refused = bad.check(repo, bad.command(repo), true);
+  assert(refused.stderr.toString().includes("Invalid CLAUDE_REASONING_EFFORT"));
+  assert.equal(bad.calls()[0].length, 0);
 }
 
 function providerResetRecord(root: string) {

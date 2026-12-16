@@ -1195,7 +1195,7 @@ test_pr_prompt_without_guidance() {
   make_pr_repo "$repo" "$TMP_ROOT/pr-plain-prompt.git"
   QUILL_STDIN_CAPTURE="$capture" PATH="$(make_fake_bin)" \
     "$ROOT/quill" pr --base develop --no-preview "$repo" >/dev/null
-  assert_not_contains "$(<"$capture")" 'Additional user guidance steers content only'
+  assert_not_contains "$(<"$capture")" 'Exceed 5 bullets if it asks for more.'
   assert_not_contains "$(<"$capture")" 'Additional guidance from the user'
   assert_contains "$(<"$capture")" 'Do not write issue-closing keywords'
 }
@@ -1290,7 +1290,7 @@ prompt = Path(sys.argv[1]).read_text()
 assert prompt.index('Requirements:') < prompt.index('Additional guidance from the user')
 assert 'Explain the rollout; keep \\n literal.' in prompt
 assert 'Do not write issue-closing keywords' in prompt
-assert prompt.index('Additional user guidance steers content only') < prompt.index('Additional guidance from the user')
+assert prompt.index('Exceed 5 bullets if it asks for more.') < prompt.index('Additional guidance from the user')
 PROMPT
 }
 

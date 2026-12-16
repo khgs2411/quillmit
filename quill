@@ -975,33 +975,26 @@ BATCH_FILE_COUNT=0
 write_output_requirements() {
   if [[ "$WORKFLOW" == "pr" ]]; then
     print -- "Return only the pull request title and description."
-    print -- "Put the title on the first line, then one blank line, then the Markdown description."
-    print -- ""
     print -- "Requirements:"
-    print -- "- Write a concise title that describes the complete branch change."
+    print -- "- Write a concise title for the branch change, then a blank line and at most 5 Markdown bullets."
+    print -- "- Use one sentence per bullet and no headings. Describe intent and behavior without listing files."
     print -- "- Do not use conventional commit prefixes such as feat:, fix:, chore:, docs:, refactor:, or test:."
-    print -- "- Explain the intent and important behavior in the description."
-    print -- "- Use concise Markdown sections or bullets when they improve clarity."
     print -- "- Do not invent validation results, issue links, risks, or implementation details."
     print -- "- Do not write issue-closing keywords (Closes, Fixes, Resolves); Quillmit appends them separately."
     if [[ -n "$PR_PROMPT" ]]; then
-      print -- "- Additional user guidance steers content only; these output requirements always apply."
+      print -- "- Follow the additional user guidance. Exceed 5 bullets if it asks for more."
     fi
     print -- "- Do not wrap the response in quotes or an outer Markdown code fence."
     return
   fi
 
   print -- "Return only the commit message text."
-  print -- ""
   print -- "Requirements:"
-  print -- "- Use a clear, normal title by default."
+  print -- "- Use a clear title. Add a blank line and a body of at most 2 lines, each under 100 characters, only if the title needs more context."
   print -- "- Do not use conventional commit prefixes such as feat:, feat(scope):, fix:, chore:, docs:, refactor:, or test:."
   print -- "- Bad: feat(pipeline): add telemetry"
-  print -- "- Bad: chore: update release scripts"
-  print -- "- Good: Add run-profile telemetry for compile/update orchestration"
   print -- "- Good, only when the type is obvious: Feature: Add run-profile telemetry for compile/update orchestration"
   print -- "- Good, only for an obvious defect repair: Bug: Fix route-health status reporting"
-  print -- "- Make it medium length: one title line, a blank line, then 2-4 concise body lines or sentences."
   print -- "- Mention the actual intent of the diff, not a mechanical file list."
   print -- "- Do not wrap the answer in Markdown or quotes."
 }
@@ -1009,7 +1002,7 @@ write_output_requirements() {
 write_pr_guidance() {
   if [[ "$WORKFLOW" == pr && -n "$PR_PROMPT" ]]; then
     print -- ""
-    print -- "Additional guidance from the user (content only):"
+    print -- "Additional guidance from the user:"
     print -r -- "$PR_PROMPT"
   fi
 }
@@ -1046,15 +1039,9 @@ write_git_overview() {
   elif [[ "$CONTEXT_MODE" == "staged changes only" ]]; then
     print -- "Staged files:"
     git -C "$REPO" diff --cached --name-status
-    print -- ""
-    print -- "Staged diff --stat:"
-    git -C "$REPO" diff --cached --stat
   else
     print -- "Git status --short:"
     git -C "$REPO" status --short
-    print -- ""
-    print -- "Unstaged diff --stat:"
-    git -C "$REPO" diff --stat
     print -- ""
     print -- "Untracked files:"
     git -C "$REPO" ls-files --others --exclude-standard

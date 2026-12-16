@@ -303,6 +303,29 @@ function batches(root: string) {
     "PASS: sequential batches and final synthesis; first failure stops generation in quiet/verbose modes across all providers",
   );
 }
+function conciseMessages(root: string) {
+  const commitRepo = stagedRepo(join(root, "commit"), {
+    "change.txt": Buffer.from("change\n"),
+  });
+  const commit = new Harness(join(root, "commit-run"));
+  commit.generate(commitRepo);
+  const [commitPrompt] = commit.calls()[0];
+  has(commitPrompt, "a body of at most 2 lines, each under 100 characters, only if the title needs more context");
+  has(commitPrompt, "Staged files:\nA\tchange.txt");
+  assert(!commitPrompt.includes("diff --stat"));
+  assert(!commitPrompt.includes("1 file changed"));
+
+  const repo = prRepo(join(root, "pr"), [
+    ["change.txt", Buffer.from("change\n"), "Add the change"],
+  ]);
+  const pr = new Harness(join(root, "pr-run"));
+  pr.pr(repo);
+  const [prPrompt] = pr.calls()[0];
+  has(prPrompt, "at most 5 Markdown bullets");
+  has(prPrompt, "one sentence per bullet and no headings");
+  console.log("PASS: concise commit and PR prompt requirements");
+}
+
 function prDiffThreshold(root: string) {
   for (const [bytes, limit, sendsDiff] of [
     [23999, undefined, true],
@@ -698,6 +721,7 @@ function providerIsolation(root: string) {
 export const cases: Record<string, (root: string) => void | Promise<void>> = {
   providerIsolation,
   prDiffThreshold,
+  conciseMessages,
   payloads,
   batches,
   cancel,

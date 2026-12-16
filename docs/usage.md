@@ -3,9 +3,12 @@
 [README](../README.md) · [Usage](usage.md) · [Worktrees](worktrees.md) · [Issues](issues.md) · [Configuration](configuration.md) · [Install](install.md)
 
 Run it from a Git repository. Quillmit reads the Git state locally, asks the
-selected provider to write a medium-sized commit message from that context,
+selected provider to write a concise commit message from that context,
 previews it, prepares Git's `COMMIT_EDITMSG` file, then asks what to do next.
 Git resolves that file separately for each worktree.
+Quillmit asks for a title and, when it needs more context, a body of at most
+two lines with fewer than 100 characters per line. The staged file list in
+the prompt includes change types and renames.
 
 If files are staged, Quillmit generates the message from staged changes only.
 If nothing is staged, it generates from the changed working tree.
@@ -112,6 +115,8 @@ then press Enter or double-click to continue. Press Esc to cancel.
 
 Quillmit generates a title and Markdown description from the committed
 `base...HEAD` changes, then shows a scrollable preview with the source and target.
+It asks for up to five one-sentence bullets about intent and behavior, with
+no headings or file list.
 Use the arrow keys, Page Up/Page Down, or the mouse wheel to scroll. Press Enter
 to approve and create the PR. Press Esc to choose another branch and generate
 new content. Press Ctrl-C to cancel. This workflow requires an interactive
@@ -183,9 +188,9 @@ and words are rejected before
 generation. Order and duplicates are preserved. Issue numbers are not looked up
 on GitHub. Closing keywords take effect only when a PR targets the default branch.
 
-`--prompt "text"` supplies content guidance after Quillmit's output requirements,
-including in the final synthesis of large changes. It cannot override the title
-and body format. The provider is instructed not to write closing keywords;
+`--prompt "text"` supplies guidance after Quillmit's output requirements.
+Use it to request more than five bullets. The provider is instructed not to
+write closing keywords;
 deterministic closing lines come from `--closes`. Both flags also work with the
 interactive preview and `--no-preview`, and closing lines survive regeneration
 when another base branch is selected. They are rejected with `--create-from`,

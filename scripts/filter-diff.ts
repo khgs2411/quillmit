@@ -1,4 +1,4 @@
-// Replace recognized Base64 data URL payloads without rewriting surrounding bytes.
+// Collapse generated hunks and replace recognized Base64 data URL payloads.
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
@@ -90,7 +90,33 @@ const escapedWhitespace: Record<string, string> = {
   b: "\b",
   v: "\v",
 };
-const data = readFileSync(0).toString("latin1");
+function collapseGeneratedHunks(file: string): string {
+  const hunk = file.indexOf("\n@@ ");
+  if (!file.startsWith("diff --git ") || hunk === -1) return file;
+
+  const header = file.slice(0, hunk + 1);
+  const paths = /^--- (.*)\n\+\+\+ (.*)\n$/m.exec(header);
+  if (!paths) return file;
+  const destination = paths[2].split("\t")[0];
+  const path = destination === "/dev/null" ? paths[1].split("\t")[0] : destination;
+  const quoted = path.startsWith('"') && path.endsWith('"');
+  const name = (quoted ? path.slice(1, -1) : path).replace(/^[ab]\//, "");
+  const basename = name.slice(name.lastIndexOf("/") + 1);
+  if (!/(?:\.lock|\.min\.js|\.min\.css)$|^(?:package-lock\.json|pnpm-lock\.yaml|go\.sum)$/.test(basename)) {
+    return file;
+  }
+
+  const hunks = file.slice(hunk + 1);
+  const added = hunks.match(/^\+/gm)?.length ?? 0;
+  const removed = hunks.match(/^-/gm)?.length ?? 0;
+  const display = quoted ? `"${name}"` : name;
+  return header + `[Generated diff omitted: ${display} +${added} -${removed}]\n`;
+}
+
+const data = readFileSync(0).toString("latin1")
+  .split(/(?<=\n)(?=diff --git )/)
+  .map(collapseGeneratedHunks)
+  .join("");
 function matchAt(regex: RegExp, position: number) {
   regex.lastIndex = position;
   return regex.exec(data);

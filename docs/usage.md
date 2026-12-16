@@ -33,13 +33,16 @@ from commit <messages|subjects>.` when either limit is exceeded, using the
 size that exceeded its limit. With a zero diff limit it reports
 `Pull request diff disabled: <count> commits; writing from commit <messages|subjects>.`
 
-Before measuring or batching context, Quillmit replaces valid inline Base64 data
+Before measuring the provider prompt or batching context, Quillmit replaces valid inline Base64 data
 URL payloads with placeholders retaining the media type, normalized encoded byte
 count, and SHA-256 fingerprint. Filtering recognizes literal JavaScript/JSON
 escapes, HTML entities, percent encoding, omitted padding, whitespace-wrapped
 payloads, and concatenated string literals. Headers and URL fragments, surrounding
 code, string joins, and diff markers are preserved. Bare Base64 and malformed
-data URLs remain untouched. No source code is evaluated.
+data URLs remain untouched. Hunks from lockfiles (`*.lock`, `package-lock.json`,
+`pnpm-lock.yaml`, `bun.lock`, `Cargo.lock`, `go.sum`) and minified files
+(`*.min.js`, `*.min.css`) keep their file headers and become one line per file,
+`[Generated diff omitted: <file> +<added> -<removed>]`. No source code is evaluated.
 This only changes AI context; staged files remain untouched. Commit and PR
 generation use the same filtering. A failed batch stops
 generation before synthesis. Cancellation terminates the active provider process

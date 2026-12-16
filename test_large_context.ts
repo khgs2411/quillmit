@@ -273,6 +273,43 @@ function payloads(root: string) {
     "PASS: Base64 assets filtered; metadata, fingerprints, code, diff markers and unrelated text preserved across all providers",
   );
 }
+function generatedDiffs(root: string) {
+  const names = [
+    "app.lock", "package-lock.json", "pnpm-lock.yaml", "bun.lock",
+    "Cargo.lock", "go.sum", "bundle.min.js", "styles.min.css",
+    "space name.min.js", "quoted\tname.min.css", "lock.ts",
+  ];
+  const repo = stagedRepo(join(root, "generated"), Object.fromEntries(
+    names.map(name => [name, Buffer.from("--old generated line\ncontext\nold detail")]),
+  ));
+  git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+    "commit", "-qm", "Add fixtures");
+  for (const name of names) write(join(repo, name), "++new generated line\ncontext\nnew detail\nextra");
+  rmSync(join(repo, "go.sum"));
+  git(repo, "add", "--all");
+  const diff = git(repo, "diff", "--cached", "--no-ext-diff");
+  const filtered = run(["bun", "--no-env-file", "--config=/dev/null", join(ROOT, "scripts/filter-diff.ts")],
+    { input: diff }).toString();
+  const blocks = (data: string) => data.split(/(?<=\n)(?=diff --git )/);
+  const original = blocks(diff.toString());
+  const output = blocks(filtered);
+  assert.equal(output.length, names.length);
+  for (const [i, block] of original.entries()) {
+    if (block.startsWith("diff --git a/lock.ts ")) {
+      assert.equal(output[i], block);
+      continue;
+    }
+    const header = block.slice(0, block.indexOf("\n@@ ") + 1);
+    const deleted = header.includes("deleted file mode");
+    const name = names.find(name => header.includes(name.replace("\t", "\\t")));
+    assert(name);
+    const display = name.includes("\t") ? '"quoted\\tname.min.css"' : name;
+    const counts = deleted ? "+0 -3" : "+3 -2";
+    assert.equal(output[i], header + `[Generated diff omitted: ${display} ${counts}]\n`);
+  }
+  console.log("PASS: generated diff hunks collapse to accurate per-file counts and ordinary diffs stay intact");
+}
+
 function batches(root: string) {
   const repo = largeRepo(root);
   for (const provider of ["codex", "claude", "gemini"]) {
@@ -723,6 +760,7 @@ export const cases: Record<string, (root: string) => void | Promise<void>> = {
   prDiffThreshold,
   conciseMessages,
   payloads,
+  generatedDiffs,
   batches,
   cancel,
   supervisor_exits_successfully: supervisorExitsSuccessfully,

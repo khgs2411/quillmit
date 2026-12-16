@@ -1,6 +1,6 @@
 # Spec: Token efficiency — V1
 
-Status: proposed
+Status: approved (Liad, 2026-12-16)
 
 ## Objective
 
@@ -51,6 +51,9 @@ along.
 
 ### C1 Isolated provider calls
 
+Recorded in [ADR 0016](../../adr/0016-provider-calls-run-isolated.md).
+
+
 - Codex runs as in Assumption 1. Its stderr warning about approvals is not a
   failure; `-c approval_policy="never"` is added if it silences it.
 - Claude gains `--system-prompt "<one line>"` (Assumption 2).
@@ -63,9 +66,7 @@ A PR whose `base...HEAD` diff exceeds **`PR_DIFF_MAX_BYTES` (default 24000,
 ~14k tokens)** is drafted from its commit messages and diffstat, the ADR 0002
 digest. A diff at or under the limit is sent whole, as today. The existing
 `*_MAX_PROMPT_BYTES` budgets still apply on top. `PR_DIFF_MAX_BYTES=0` always
-uses the digest. This amends ADR 0002's consequence that "PRs that fit the
-budget are unchanged". A new ADR records the change, with Liad's approval (see
-Boundaries).
+uses the digest. Recorded in [ADR 0015](../../adr/0015-prs-send-their-diff-only-when-it-is-small.md), which amends ADR 0002.
 
 ### C3 Concise messages
 
@@ -155,7 +156,7 @@ Measured by S7 on the baseline samples, against the baseline:
 
 - **Always:** keep quill's prompt self-contained, since the provider has no
   tools or repo access after C1.
-- **Ask first (Liad):** the ADR amending ADR 0002 (C2); any change to
+- **Ask first (Liad):** any change to
   `DEFAULT_PROVIDER` or `FALLBACK_PROVIDER` defaults; the S7 live run.
 - **Never:** copy `auth.json` or other credentials; read or copy
   `~/.codex/config.toml` (it holds tokens).

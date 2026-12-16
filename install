@@ -108,7 +108,10 @@ rules = ['Bash(quill -c)', 'Bash(quill -a -c)'] + [
 legacy_rules = ['Bash(quill worktree land)', 'Bash(quill worktree land *)']
 pull_disclosure = ('The existing sweep permission also allows quill worktree sweep --pull,'
                    ' which fast-forwards the main checkout before retiring branches and runs repository hooks.')
-entry = (prefix + " run quill worktree remove or sweep with --discard-ignored, which deletes the worktree's ignored files, .env included. Quill refuses to remove a worktree with pending changes or to delete an unmerged branch. " + pull_disclosure)
+discard_disclosure = ('This deletes ignored files, including .env and nested Git repositories. '
+                      'A nested repository with a configured remote and unpushed or uncommitted work blocks removal.')
+entry = (prefix + ' run quill worktree remove or sweep with --discard-ignored. ' + discard_disclosure
+         + ' Quill refuses to remove a worktree with pending changes or to delete an unmerged branch. ' + pull_disclosure)
 
 def invalid_constant(value):
     raise ValueError()
@@ -198,7 +201,7 @@ try:
             choice = '--auto-mode-cleanup'
         elif interactive:
             prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree create, remove and sweep, and quill issue tree to ~/.claude/settings.json? '
-                      + pull_disclosure + ' Remove and sweep may be given --discard-ignored, which deletes ignored files, .env included. [y/N] ')
+                      + pull_disclosure + ' Remove and sweep may be given --discard-ignored. ' + discard_disclosure + ' [y/N] ')
             print(prompt, end='', flush=True)
             reply = sys.stdin.readline()
             if reply:

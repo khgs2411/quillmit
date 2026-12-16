@@ -176,11 +176,19 @@ paths without reading their contents. Preserve or remove them explicitly, or
 pass `--discard-ignored` to print one summary line per worktree on stdout,
 `Discarding ignored: <count> files in <top-level entries>`, before deleting them.
 A top-level directory ends with `/`. Ignored nested Git repositories are deleted
-too, including their unpushed commits. A registered linked worktree inside the
-worktree blocks `--discard-ignored` before anything is deleted: remove or move it
-first. This happens before Git removes the worktree, so
-the ignored files are already gone if that step later fails. All other
-removal checks apply. Remove runs
+too. Before deleting anything, Quill checks nested repositories at any depth.
+A repository with a configured remote blocks removal if it has staged, unstaged
+or untracked changes (excluding its own ignored files), or commits reachable from
+HEAD, a local branch or the stash that no remote-tracking ref contains. Quill
+uses local refs for this check. Repositories without a configured remote are
+discarded even with local changes or commits.
+A bare clone with a remote and no remote-tracking refs blocks removal and must
+be removed by hand.
+
+A registered linked worktree inside the worktree also blocks
+`--discard-ignored`. Remove or move it first. Quill discards ignored files before
+Git removes the worktree, so the ignored files are already gone if that step
+later fails. All other removal checks apply. Remove runs
 without AI, fzf or a terminal. It exits 0 on success and 1 when blocked or
 when a step fails. Without `--delete-branch` or `--discard-ignored`, Git's own
 stderr passes through instead. A command removal depends on also passes through
@@ -215,6 +223,9 @@ Removal blocked: Git could not list worktrees. Check the repository.
 Removal blocked: Git could not read branch configuration. Check the repository Git config.
 Removal blocked: Git could not read branch refs. Check the repository.
 Removal blocked: Git could not list ignored files. Check the worktree.
+Removal blocked: Git repositories in ignored directories could not be listed. Check the worktree.
+Removal blocked: Git could not verify the nested repository: <path>. Check the repository.
+Removal blocked: a nested repository has unpushed or uncommitted work: <path>. Push or preserve the work first.
 Removal blocked: Git could not check for an operation in progress. Check the worktree.
 Removal blocked: Git could not read the worktree HEAD. Check the worktree.
 Removal blocked: Git could not read the worktree branch. Check the worktree.
@@ -406,6 +417,7 @@ base <base> not found
 not merged into <base>
 ignored files (pass --discard-ignored)
 a linked worktree is inside the worktree
+a nested repository has unpushed or uncommitted work: <path>
 staged, unstaged, or untracked changes exist
 a Git operation is in progress
 the main worktree cannot be removed

@@ -465,7 +465,7 @@ for flag in ("--safe-mode", "--no-session-persistence", "--strict-mcp-config"):
     assert flag in args, args
 assert args[args.index("--tools") + 1] == "", args
 assert args[args.index("--setting-sources") + 1] == "", args
-assert "--settings" not in args, args
+assert json.loads(args[args.index("--settings") + 1]) == {"effortLevel": "low"}, args
 PY
   assert_contains "$(<"$args_capture")" "-p"
 
@@ -474,8 +474,9 @@ PY
   print -- DEFAULT_PROVIDER=claude > "$config"
   output="$("$ROOT/quill" --which --config "$config")"
   assert_contains "$output" "Model: claude-haiku-5-5"
-  assert_contains "$output" "Reasoning: n/a"
+  assert_contains "$output" "Reasoning: low"
   assert_contains "$output" "Fast: false"
+  assert_contains "$(<"$ROOT/quill.config")" "CLAUDE_REASONING_EFFORT=low"
   assert_contains "$(<"$ROOT/quill.config")" "CLAUDE_FALLBACK_MODEL=claude-haiku-5-5"
 }
 
@@ -738,10 +739,16 @@ CONFIG
   assert_contains "$(<"$config")" "CLAUDE_FAST=true"
   output="$("$ROOT/quill" --which --config "$config")"
   assert_contains "$output" "Provider: claude"
-  assert_contains "$output" "Reasoning: n/a"
+  assert_contains "$output" "Reasoning: low"
   assert_contains "$output" "Fast: true"
+  "$ROOT/quill" --claude --reasoning high --config "$config" >/dev/null
+  assert_contains "$(<"$config")" "CLAUDE_REASONING_EFFORT=high"
+  assert_contains "$(<"$config")" "CODEX_REASONING_EFFORT=ultra"
+  assert_contains "$("$ROOT/quill" --which --config "$config")" "Reasoning: high"
   "$ROOT/quill" --provider claude --model default --config "$config" >/dev/null
   assert_contains "$(<"$config")" "CLAUDE_MODEL=claude-haiku-5-5"
+  assert_contains "$(<"$config")" "CLAUDE_REASONING_EFFORT=low"
+  assert_contains "$("$ROOT/quill" --which --config "$config")" "Reasoning: low"
   assert_contains "$(<"$config")" "CLAUDE_FAST=true"
   assert_contains "$(<"$config")" "CLAUDE_FALLBACK_MODEL=claude-opus-5-5"
   "$ROOT/quill" --claude --fast false --config "$config" >/dev/null
@@ -779,12 +786,24 @@ test_claude_settings_refuse_reasoning_and_haiku_fast_without_writes() {
     assert_contains "$(<"$failure")" "Haiku has no fast mode"
     cmp -s "$config" "$config.before" || fail 'rejected fast setting changed config'
   done
-  if "$ROOT/quill" --claude --reasoning high --config "$config" > "$failure" 2>&1; then
-    fail 'expected Claude reasoning rejection'
+  local value
+  for value in ultra none minimal bogus; do
+    if "$ROOT/quill" --claude --reasoning "$value" --config "$config" > "$failure" 2>&1; then
+      fail "expected Claude reasoning rejection for $value"
+    fi
+    assert_contains "$(<"$failure")" "reasoning effort"
+    cmp -s "$config" "$config.before" || fail 'rejected reasoning changed config'
+  done
+  if "$ROOT/quill" --claude --model default --reasoning high --config "$config" > "$failure" 2>&1; then
+    fail 'expected --model default with --reasoning rejection'
   fi
-  assert_contains "$(<"$failure")" "--reasoning"
-  assert_contains "$(<"$failure")" "Claude"
-  cmp -s "$config" "$config.before" || fail 'rejected reasoning changed config'
+  assert_contains "$(<"$failure")" "--model default already sets reasoning to low"
+  cmp -s "$config" "$config.before" || fail 'rejected combination changed config'
+  if "$ROOT/quill" --gemini --reasoning high --config "$config" > "$failure" 2>&1; then
+    fail 'expected Gemini reasoning rejection'
+  fi
+  assert_contains "$(<"$failure")" "--reasoning is not supported for Gemini"
+  cmp -s "$config" "$config.before" || fail 'rejected Gemini reasoning changed config'
   # Both values are checked against the proposed model in a combined edit.
   if "$ROOT/quill" --claude --model haiku --fast true --config "$config" > "$failure" 2>&1; then
     fail 'expected proposed Haiku model rejection'
@@ -814,7 +833,7 @@ test_claude_fast_is_invocation_only_and_blocks_haiku_before_cli() {
   python3 - "$capture" <<'PY'
 import json, sys
 args = json.load(open(sys.argv[1]))
-assert json.loads(args[args.index("--settings") + 1]) == {"fastMode": True}, args
+assert json.loads(args[args.index("--settings") + 1]) == {"effortLevel": "low", "fastMode": True}, args
 assert "--safe-mode" in args and "--no-session-persistence" in args, args
 assert args[args.index("--tools") + 1] == "", args
 PY
@@ -823,7 +842,8 @@ PY
   QUILL_ARGS_JSON_CAPTURE="$capture" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --claude --config "$config" --quit "$repo" >/dev/null
   python3 - "$capture" <<'PY'
 import json, sys
-assert "--settings" not in json.load(open(sys.argv[1]))
+args = json.load(open(sys.argv[1]))
+assert json.loads(args[args.index("--settings") + 1]) == {"effortLevel": "low"}, args
 PY
 }
 

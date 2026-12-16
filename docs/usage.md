@@ -48,13 +48,14 @@ generation use the same filtering. A failed batch stops
 generation before synthesis. Cancellation terminates the active provider process
 group and waits for its supervisor before removing temporary files.
 
-Status messages use local timestamps in `[DD/MM/YYYY h:mm:ss AM/PM]:` format.
+In a terminal, status messages use local timestamps in `[DD/MM/YYYY h:mm:ss AM/PM]:`
+format. When stdout is not a terminal, status lines carry no timestamp prefix.
 The loading bar shows the active stage and elapsed time. Status output reports
 the time spent preparing context, summarizing each batch, writing the final
 message, and the generation total. Commit and push actions also report their duration.
 Terminal output adds color and emphasizes the message title. Set `NO_COLOR` to
-disable color; redirected output and `TERM=dumb` use plain, timestamped text
-without the loading animation. Display formatting never enters the generated
+disable color; redirected output and `TERM=dumb` use plain text
+without the loading animation (redirected output also drops timestamps). Display formatting never enters the generated
 commit message or PR description.
 
 By default it uses Codex. Other providers:
@@ -71,7 +72,9 @@ For a specific repo:
 quill /absolute/path/to/repo
 ```
 
-To display the generated message and commit without an approval prompt:
+To display the generated message and commit without an approval prompt (when
+stdout is not a terminal, `-c` and `-f` skip the message block, because git's
+commit summary already prints its title; `--prepare` still prints the message):
 
 ```sh
 quill -c

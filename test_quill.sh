@@ -940,6 +940,28 @@ test_commits_with_generated_message() {
   [[ -z "$(git -C "$repo" status --short)" ]] || fail "expected repo to be clean after commit"
 }
 
+test_non_terminal_output_drops_timestamps_and_commit_echo() {
+  local repo="$TMP_ROOT/non-terminal" prepared commit
+  make_dirty_repo "$repo"
+  git -C "$repo" add file.txt
+  git -C "$repo" config user.email "test@example.com"
+  git -C "$repo" config user.name "Test User"
+
+  prepared="$(PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --prepare "$repo" </dev/null 2>&1)"
+  assert_contains "$prepared" "Generated commit message with Codex"
+  assert_contains "$prepared" "── Generated commit message: ──"
+  assert_contains "$prepared" "Add terminal commit message helper"
+  if [[ "$prepared" =~ '\[[0-9]{2}/[0-9]{2}/[0-9]{4}' ]]; then fail "timestamp in non-terminal output"; fi
+
+  commit="$(PATH="$(make_fake_bin):$PATH" "$ROOT/quill" -c "$repo" </dev/null 2>&1)"
+  assert_contains "$commit" "Generated commit message with Codex"
+  assert_not_contains "$commit" "── Generated commit message: ──"
+  assert_not_contains "$commit" "Keeps the actual commit behind an explicit terminal action."
+  assert_contains "$commit" "Add terminal commit message helper"
+  if [[ "$commit" =~ '\[[0-9]{2}/[0-9]{2}/[0-9]{4}' ]]; then fail "timestamp in non-terminal output"; fi
+  assert_equals "$(git -C "$repo" log -1 --pretty=%s)" "Add terminal commit message helper"
+}
+
 test_commits_only_staged_changes_when_staged_changes_exist() {
   local repo="$TMP_ROOT/staged-commit"
   git init -q "$repo"
@@ -2549,6 +2571,7 @@ CASES=(
   test_single_oversized_file_splits_across_batches
   test_batch_budget_is_selected_per_provider
   test_commits_with_generated_message
+  test_non_terminal_output_drops_timestamps_and_commit_echo
   test_commits_only_staged_changes_when_staged_changes_exist
   test_commit_mode_fails_cleanly_without_staged_changes
   test_add_flag_stages_all_changes_before_commit

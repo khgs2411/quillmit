@@ -942,6 +942,9 @@ if ! { mkdir -p "$LOG_DIR" && : > "$LOG_FILE"; } 2>/dev/null; then
 fi
 PROGRESS_FILE="$TMP_DIR/progress"
 PROGRESS_TIMINGS_FILE="$TMP_DIR/timings"
+# Decide once: ui_log also writes to files and descriptors, where -t 1 is false.
+UI_STDOUT_TTY=0
+[[ -t 1 ]] && UI_STDOUT_TTY=1
 # Keep switch notices visible outside the provider log, including during batches.
 exec {GENERATION_FD}>&1
 exec {GENERATION_ERR_FD}>&2
@@ -1286,6 +1289,11 @@ ui_duration() {
 }
 
 ui_log() {
+  # Agents read non-terminal output: the timestamp is noise there.
+  if [[ "$UI_STDOUT_TTY" -eq 0 ]]; then
+    print -r -- "$*"
+    return
+  fi
   ui_timestamp
   print -r -- "${UI_DIM}[$UI_TIMESTAMP]:${UI_RESET} $*"
 }
@@ -1770,6 +1778,8 @@ generate_message() {
 }
 
 show_message() {
+  # git's commit summary already prints the title; --prepare still shows the message.
+  [[ "$MODE" == commit && "$UI_STDOUT_TTY" -eq 0 ]] && return 0
   print -- ""
   print -r -- "${UI_ACCENT}── Generated commit message: ──${UI_RESET}"
   local line
@@ -1931,8 +1941,12 @@ create_pull_request() {
 }
 
 if [[ "$WORKFLOW" == worktree ]]; then
-  if [[ "$NEEDS_PROVIDER" -eq 1 ]]; then
-    prepare_generation_provider
+  if [[ "$WT_SCRIPTED" -eq 0 ]]; then
+    if [[ "$NEEDS_PROVIDER" -eq 1 ]]; then
+      prepare_generation_provider || exit 1
+    else
+      load_provider "$(provider_command)" || exit 1
+    fi
   fi
   worktree_main
   exit 0

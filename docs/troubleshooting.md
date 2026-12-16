@@ -47,6 +47,12 @@ before another invocation replaces them. Redact logs before sharing them.
 A usage-limit response can trigger the configured fallback model. Other provider
 failures do not trigger fallback. See [configuration](configuration.md).
 
+If quill reports `<Provider> usage limit reached; resets at <time>.` without
+calling the provider, a recent usage limit recorded its reset time. Wait until
+then, set `FALLBACK_PROVIDER` or select another provider, or clear the record
+with `rm "${XDG_CACHE_HOME:-$HOME/.cache}/quill/<provider>.reset"` (for example
+`gemini.reset`).
+
 ## A commit succeeds but push fails
 
 The local commit remains. Inspect the branch and intended remote:

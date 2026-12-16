@@ -897,15 +897,6 @@ load_provider() {
   fi
 }
 
-if [[ -z "$PR_CREATE_FROM" && "$WT_SCRIPTED" -eq 0 ]]; then
-  load_provider "$(provider_command)" || exit 1
-  if [[ "$NEEDS_PROVIDER" -eq 1 ]] && ! command -v "$CLI" >/dev/null 2>&1; then
-    print -u2 -- "$LABEL CLI not found in PATH: $CLI"
-    exit 1
-  fi
-  BATCH_CONTENT_BYTES=$((MAX_PROMPT_BYTES - 12000))
-fi
-
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/quill.XXXXXX")"
 ACTIVE_COMMAND_PID=""
 PROGRESS_PID=""
@@ -940,7 +931,8 @@ trap cleanup EXIT ZERR
 install_cleanup_signal_traps
 MESSAGE_FILE="$TMP_DIR/message.txt"
 PROMPT_FILE="$TMP_DIR/prompt.txt"
-LOG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/quill"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/quill"
+LOG_DIR="$CACHE_DIR"
 LOG_FILE="$LOG_DIR/last.log"
 if ! { mkdir -p "$LOG_DIR" && : > "$LOG_FILE"; } 2>/dev/null; then
   LOG_DIR="${TMPDIR:-/tmp}/quill"
@@ -1513,6 +1505,78 @@ provider_hit_usage_limit() {
   esac
 }
 
+provider_reset_duration() {
+  local -a match
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ 'Resets in ([0-9]{1,9}d)?([0-9]{1,9}h)?([0-9]{1,9}m)?([0-9]{1,9}s)?([[:space:][:punct:]]|$)' ]]; then
+      local days="${match[1]%d}" hours="${match[2]%h}"
+      local minutes="${match[3]%m}" seconds="${match[4]%s}"
+      local duration=$((days * 86400 + hours * 3600 + minutes * 60 + seconds))
+      if (( duration > 0 )); then
+        print -r -- "$duration"
+        return 0
+      fi
+    fi
+  done < "$1"
+  return 1
+}
+
+record_provider_reset() {
+  local deadline="$1" pending
+  pending="$(mktemp "$CACHE_DIR/.provider-reset.XXXXXX")" || return 1
+  if ! { print -r -- "$deadline" > "$pending" && mv -f "$pending" "$CACHE_DIR/$PROVIDER.reset"; }; then
+    rm -f "$pending"
+    return 1
+  fi
+}
+
+active_provider_reset() {
+  local record="$CACHE_DIR/$1.reset"
+  local deadline
+  [[ -f "$record" && -r "$record" ]] || return 1
+  deadline="$(<"$record")"
+  [[ "$deadline" =~ '^[0-9]{1,14}$' && "$deadline" -gt "$EPOCHSECONDS" ]] || return 1
+  TZ=UTC LC_ALL=C strftime '%Y-%m-%d %H:%M:%S UTC' "$deadline"
+}
+
+provider_has_fallback() {
+  [[ "$PROVIDER" == "$SELECTED_PROVIDER" && -n "$FALLBACK_PROVIDER" && "$FALLBACK_PROVIDER" != "$PROVIDER" ]]
+}
+
+switch_provider() {
+  local fallback_cli="$(provider_command "$FALLBACK_PROVIDER")" reset
+  if reset="$(active_provider_reset "$FALLBACK_PROVIDER")"; then
+    print -r -- "$FALLBACK_PROVIDER usage limit reached; resets at $reset." >&$GENERATION_ERR_FD
+    return 1
+  fi
+  if ! command -v "$fallback_cli" >/dev/null 2>&1; then
+    print -r -- "Skipping fallback to $FALLBACK_PROVIDER because its CLI is not installed." >&$GENERATION_ERR_FD
+    return 1
+  fi
+  PROVIDER="$FALLBACK_PROVIDER"
+  validate_provider_settings || return 1
+  load_provider "$fallback_cli"
+}
+
+prepare_generation_provider() {
+  local previous="$(provider_label)" reset
+  if reset="$(active_provider_reset "$PROVIDER")"; then
+    if ! provider_has_fallback || ! switch_provider; then
+      print -u2 -r -- "$previous usage limit reached; resets at $reset."
+      return 1
+    fi
+    ui_log "$previous usage limit reached; switching to $LABEL until $reset."
+  else
+    load_provider "$(provider_command)" || return 1
+    if ! command -v "$CLI" >/dev/null 2>&1; then
+      print -u2 -- "$LABEL CLI not found in PATH: $CLI"
+      return 1
+    fi
+  fi
+  BATCH_CONTENT_BYTES=$((MAX_PROMPT_BYTES - 12000))
+}
+
 run_provider() {
   local prompt_file="$1" message_file="$2" completed="${3:-0}"
   local model="$MODEL" reasoning="$CODEX_REASONING_EFFORT" attempt=primary provider_log result
@@ -1533,20 +1597,28 @@ run_provider() {
         print -u2 -- "$source completed without writing the $OUTPUT_NAME."
         return 1
       fi
+      if [[ -e "$CACHE_DIR/$PROVIDER.reset" ]]; then
+        rm -f "$CACHE_DIR/$PROVIDER.reset" 2>/dev/null || true
+      fi
       if [[ "$attempt" == fallback ]]; then
         print -r -- "$model" > "$FALLBACK_USED_FILE"
       fi
       return 0
     fi
 
-    local retry_model=0
-    if [[ "$attempt" == primary && -n "$FALLBACK_MODEL" && "$FALLBACK_MODEL" != "$MODEL" ]]; then
+    local retry_model=0 duration=""
+    if [[ "$PROVIDER" == "$SELECTED_PROVIDER" && "$attempt" == primary &&
+          -n "$FALLBACK_MODEL" && "$FALLBACK_MODEL" != "$MODEL" ]]; then
       retry_model=1
     fi
-    if [[ "$PROVIDER" != "$SELECTED_PROVIDER" ]] ||
-       [[ "$retry_model" -eq 0 && ( -z "$FALLBACK_PROVIDER" || "$FALLBACK_PROVIDER" == "$PROVIDER" ) ]] ||
-       ! provider_hit_usage_limit "$provider_log"; then
+    duration="$(provider_reset_duration "$provider_log")" || true
+    local deadline=$((EPOCHSECONDS + duration))
+    if [[ -z "$duration" && "$retry_model" -eq 0 ]] && ! provider_has_fallback; then
       return "$result"
+    fi
+    provider_hit_usage_limit "$provider_log" || return "$result"
+    if [[ -n "$duration" ]]; then
+      record_provider_reset "$deadline" 2>/dev/null || true
     fi
     if [[ "$retry_model" -eq 1 ]]; then
       print -u2 -- "$LABEL model $MODEL reached its usage limit. Retrying with $FALLBACK_MODEL."
@@ -1556,14 +1628,9 @@ run_provider() {
       continue
     fi
 
-    local previous="$LABEL" fallback_cli="$(provider_command "$FALLBACK_PROVIDER")"
-    if ! command -v "$fallback_cli" >/dev/null 2>&1; then
-      print -r -- "Skipping fallback to $FALLBACK_PROVIDER because its CLI is not installed." >&$GENERATION_ERR_FD
-      return "$result"
-    fi
-    PROVIDER="$FALLBACK_PROVIDER"
-    validate_provider_settings || return 1
-    load_provider "$fallback_cli" || return 1
+    local previous="$LABEL"
+    provider_has_fallback || return "$result"
+    switch_provider || return "$result"
     rm -f "$FALLBACK_USED_FILE"
     if [[ -n "$PROGRESS_PID" ]]; then
       print -rn -- $'\r\e[2K' >&$GENERATION_FD
@@ -1602,8 +1669,8 @@ run_batched_provider() {
 
 generate_message() {
   # Keep a switch for the rest of this generation, including all later batches.
-  local PROVIDER="$PROVIDER" CLI="$CLI" LABEL="$LABEL" MODEL="$MODEL"
-  local FALLBACK_MODEL="$FALLBACK_MODEL" MAX_PROMPT_BYTES="$MAX_PROMPT_BYTES"
+  local PROVIDER="$PROVIDER" CLI LABEL MODEL FALLBACK_MODEL MAX_PROMPT_BYTES BATCH_CONTENT_BYTES
+  prepare_generation_provider || return 1
   GENERATION_STARTED="$SECONDS"
   BATCH_COUNT=0
   PROGRESS_TOTAL=1
@@ -1864,6 +1931,9 @@ create_pull_request() {
 }
 
 if [[ "$WORKFLOW" == worktree ]]; then
+  if [[ "$NEEDS_PROVIDER" -eq 1 ]]; then
+    prepare_generation_provider
+  fi
   worktree_main
   exit 0
 fi

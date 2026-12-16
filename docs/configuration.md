@@ -119,6 +119,17 @@ exits with `Unknown fallback provider: <name>` and status 1.
 If the fallback CLI is missing, Quillmit keeps the original failure and writes
 `Skipping fallback to <provider> because its CLI is not installed.` to stderr.
 
+When a confirmed usage limit names a reset time (Gemini prints `Resets in
+110h9m9s`), Quillmit records the provider and the absolute reset time in
+`${XDG_CACHE_HOME:-$HOME/.cache}/quill/<provider>.reset` (for example
+`gemini.reset`), a file holding Unix seconds. Until that time, a generation that
+would start with the provider skips it and goes straight to `FALLBACK_PROVIDER`,
+printing `<Provider> usage limit reached; switching to <Fallback> until <UTC
+time>.` With no usable fallback, it fails at once with `<Provider> usage limit
+reached; resets at <UTC time>.` and a non-zero status. A limit without a reset
+time is not recorded. An expired record is ignored, and a successful run on the
+provider deletes it. To use the provider sooner, delete its `.reset` file.
+
 Quillmit requires Codex 0.177.4 or later for generation. Each Codex call starts
 in a fresh, empty scratch directory that is removed afterward. Quillmit keeps
 `--sandbox read-only` and `--ephemeral`, and passes `--skip-git-repo-check` and

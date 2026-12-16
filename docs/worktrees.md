@@ -175,7 +175,8 @@ Ignored files can include `.env` and build directories. Quillmit lists blocking
 paths without reading their contents. Preserve or remove them explicitly, or
 pass `--discard-ignored` to print one summary line per worktree on stdout,
 `Discarding ignored: <count> files in <top-level entries>`, before deleting them.
-A top-level directory ends with `/`. This happens before Git removes the worktree, so
+A top-level directory ends with `/`. Ignored nested Git repositories are deleted
+too, including their unpushed commits. This happens before Git removes the worktree, so
 the ignored files are already gone if that step later fails. All other
 removal checks apply. Remove runs
 without AI, fzf or a terminal. It exits 0 on success and 1 when blocked or

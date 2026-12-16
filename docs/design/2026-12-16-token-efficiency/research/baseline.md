@@ -50,3 +50,26 @@ The isolated commit message was valid. The replaced base instructions and the
 tool schemas are the largest share (~7.5k); user config is ~3.2k. Most of the
 remaining ~3.5 s is model and network time. Isolated runs print an approval
 warning on stderr. `--ignore-user-config` exists but was not measured.
+
+## After the build — 2026-12-16 (S7)
+
+Same samples and harness, new quill (`change-request/token-efficiency` at
+`fb5ee1c`), no fallback, `PR_DIFF_MAX_BYTES` 24000. One run each.
+
+| Run | Input before → after | Provider call | Message chars |
+| --- | --- | --- | --- |
+| Codex COMMIT | 18,669 → 8,061 | 6.0 → 4.4 s | 232 → 188 |
+| Codex PR-small (now digest) | 30,537 → 6,684 | 6.0 → 4.6 s | 725 → 745 |
+| Codex PR-large | 18,821 → 8,375 | 5.7 → 5.7 s | 687 → 604 |
+| Codex "Reply OK" probe | 16,389 → 5,873 | 4.4 → 2.8 s | — |
+| Claude COMMIT | 7,165 → 4,331 | 2.4 → 2.3 s | 375 → 353 |
+| Claude PR-small (now digest) | 27,910 → 2,244 | 5.3 → 4.8 s | 2,095 → 763 |
+| Claude PR-large | 7,588 → 4,946 | 4.9 → 5.6 s | 2,301 → 746 |
+| Claude "Reply OK" probe | 3,545 → 890 | 1.8 → 1.8 s | — |
+
+Targets: all pass except Codex COMMIT, by a hair: 8,061 tokens (≤ 8k) and
+4.4 s (≤ 4 s). Codex's isolated overhead is ~5.9k, ~1.3k above the
+temporary-`CODEX_HOME` probe: consistent with `~/.codex/AGENTS.md` still
+loading under `--ignore-user-config`, the cost the spec accepted. Commit bodies
+are one line, but neither model keeps it under 100 chars (Claude's ran ~290).
+Most of Claude's PR output tokens are thinking (512 and 645).

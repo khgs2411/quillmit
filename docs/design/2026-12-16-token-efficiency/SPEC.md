@@ -171,9 +171,9 @@ Measured by S7 on the baseline samples, against the baseline:
 - Output token caps: neither CLI exposes one cleanly; C3's format does the
   work.
 
-## Open questions
+## Settled questions
 
-1. Is a 24 KB PR diff limit right, or should PRs always use the digest when
-   the branch has more than one commit?
-2. C6 removes the commit message echo for agents. Do agents rely on it beyond
-   git's title line?
+1. The PR diff limit stays at 24 KB rather than always using the digest: a
+   one-commit branch still deserves its diff (Liad, 2026-12-16).
+2. Dropping the commit message echo for agents is safe: git's commit summary
+   carries the title (Liad, 2026-12-16).

@@ -140,10 +140,11 @@ parts, both written to `~/.claude/settings.json`:
   rule also covers `quill worktree sweep --pull`, which fetches, changes the main
   checkout's files and runs that repository's Git hooks.
 - **One guidance entry** in `autoMode.allow` that tells the classifier that
-  `quill worktree remove` and `sweep` may run with `--discard-ignored`, which
-  deletes the worktree's ignored files, `.env` included, and that Quill refuses to
-  remove a worktree with pending changes or to delete an unmerged branch. This is
-  guidance the classifier reads, not a rule it must obey.
+  `quill worktree remove` and `sweep` may run with `--discard-ignored`. It deletes
+  ignored files, including `.env` and nested Git repositories. A nested repository
+  with a configured remote and unpushed or uncommitted work blocks removal.
+  Quill also refuses to remove a worktree with pending changes or to delete an
+  unmerged branch. The classifier reads this guidance and can still block a command.
 
 It applies to Claude Code only. Auto mode reads `autoMode` from the user file
 alone, so install never writes project or local settings.
@@ -151,7 +152,7 @@ alone, so install never writes project or local settings.
 Install asks first, and approves nothing without consent:
 
 ```text
-Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree create, remove and sweep, and quill issue tree to ~/.claude/settings.json? The existing sweep permission also allows quill worktree sweep --pull, which fast-forwards the main checkout before retiring branches and runs repository hooks. Remove and sweep may be given --discard-ignored, which deletes ignored files, .env included. [y/N]
+Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree create, remove and sweep, and quill issue tree to ~/.claude/settings.json? The existing sweep permission also allows quill worktree sweep --pull, which fast-forwards the main checkout before retiring branches and runs repository hooks. Remove and sweep may be given --discard-ignored. This deletes ignored files, including .env and nested Git repositories. A nested repository with a configured remote and unpushed or uncommitted work blocks removal. [y/N]
 ```
 
 - The prompt appears only when both stdin and stdout are terminals and no flag

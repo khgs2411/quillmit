@@ -146,7 +146,7 @@ quill commands, with your consent. See [Install](docs/install.md#agent-guide).
 | Platform | Status | Clipboard for `--copy` |
 | --- | --- | --- |
 | macOS | Supported | `pbcopy` |
-| Linux | Tested on Ubuntu CI | `wl-copy`, `xclip` or `xsel` |
+| Linux | Untested; releases are verified on macOS | `wl-copy`, `xclip` or `xsel` |
 | Windows | Not supported | WSL may work |
 
 ## More

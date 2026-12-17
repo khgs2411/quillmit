@@ -637,7 +637,7 @@ test_codex_remembers_usage_limit() {
   done
 }
 
-test_claude_remembers_weekly_and_session_limits() {
+test_claude_remembers_usage_limits() {
   local repo="$TMP_ROOT/claude-reset" output
   make_dirty_repo "$repo"
   zmodload zsh/datetime
@@ -653,11 +653,14 @@ test_claude_remembers_weekly_and_session_limits() {
     PATH="$bin:$PATH" "$ROOT/quill" --claude --quit "$repo" 2>&1)" || fail "$output"
   assert_contains "$output" 'Claude usage limit reached; switching to Codex'
   assert_equals "$(<"$reset")" "$weekly_deadline"
-  rm "$reset"
-  output="$(CLAUDE_LIMIT_MESSAGE="You've hit your session limit · resets ${session:l} ($zone)" \
-    PATH="$bin:$PATH" "$ROOT/quill" --claude --quit "$repo" 2>&1)" || fail "$output"
-  assert_contains "$output" 'Claude usage limit reached; switching to Codex'
-  assert_equals "$(<"$reset")" "$deadline"
+  local wording
+  for wording in session 5-hour; do
+    rm "$reset"
+    output="$(CLAUDE_LIMIT_MESSAGE="You've hit your $wording limit · resets ${session:l} ($zone)" \
+      PATH="$bin:$PATH" "$ROOT/quill" --claude --quit "$repo" 2>&1)" || fail "$output"
+    assert_contains "$output" 'Claude usage limit reached; switching to Codex'
+    assert_equals "$(<"$reset")" "$deadline"
+  done
 }
 
 test_provider_limit_without_reset_still_switches() {
@@ -2683,7 +2686,7 @@ CASES=(
   test_provider_switch_on_empty_quota
   test_gemini_remembers_exhausted_bucket
   test_codex_remembers_usage_limit
-  test_claude_remembers_weekly_and_session_limits
+  test_claude_remembers_usage_limits
   test_provider_limit_without_reset_still_switches
   test_provider_success_does_not_query_quota
   test_provider_failure_with_quota_left_does_not_switch

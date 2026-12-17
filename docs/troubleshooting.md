@@ -56,8 +56,8 @@ with `rm "${XDG_CACHE_HOME:-$HOME/.cache}/quill/<provider>.reset"` (for example
 If both the selected provider and its fallback are out of quota, the error
 names both providers and includes each known reset time in UTC. Quillmit
 remembers usable reset times from Gemini generation errors or exhausted
-`agy usage` buckets, Codex usage-limit messages, and Claude Code weekly or
-session limit messages. A limit without a usable reset still triggers the
+`agy usage` buckets, Codex usage-limit messages, and Claude Code weekly,
+session, or 5-hour limit messages. A limit without a usable reset still triggers the
 configured fallback for that run.
 
 ## A commit succeeds but push fails

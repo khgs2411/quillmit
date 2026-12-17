@@ -14,7 +14,7 @@ function resetInstant(line: string): Temporal.Instant | undefined {
     if (!retry) return;
     [, date, clock] = retry;
   } else {
-    const retry = line.match(/^(?:Error: )?You['’]ve hit your (?:weekly|session) limit · resets (?:(\w{3} \d{1,2}), )?(\d{1,2}(?::\d{2})?[ap]m) \(([^()]+)\)$/i);
+    const retry = line.match(/^(?:Error: )?You['’]ve hit your (?:weekly|session|5-hour) limit · resets (?:(\w{3} \d{1,2}), )?(\d{1,2}(?::\d{2})?[ap]m) \(([^()]+)\)$/i);
     if (!retry) return;
     [, date, clock, zone] = retry;
   }

@@ -1551,7 +1551,7 @@ provider_hit_usage_limit() {
       LC_ALL=C grep -Eqi "^ERROR: You('|’)ve hit your usage limit( for |[.!]|$)" "$provider_log"
       ;;
     claude)
-      grep -Eqi "^(Error: )?You('|’)ve hit your (weekly|session) limit([[:space:].]|$)" "$provider_log" "$message_file" 2>/dev/null ||
+      grep -Eqi "^(Error: )?You('|’)ve hit your (weekly|session|5-hour) limit([[:space:].]|$)" "$provider_log" "$message_file" 2>/dev/null ||
         LC_ALL=C grep -Eqi 'usage limit|rate limit' "$provider_log"
       ;;
     gemini)

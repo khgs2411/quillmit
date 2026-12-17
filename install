@@ -315,7 +315,7 @@ if [[ -z "$VERSION" || "$VERSION" == *[!0-9A-Za-z._-]* ]]; then
   exit 1
 fi
 
-helpers=(scripts/{filter-diff,run-provider,parse-pr-draft,issue}.ts)
+helpers=(scripts/{filter-diff,run-provider,provider-reset,parse-pr-draft,issue}.ts)
 for source_file in scripts/worktree/{main,policy,create,proof,remove,land,sweep} quill quill.config QUILLMIT.md VERSION scripts/setup-deps "${helpers[@]}" third-party/fzf.lock third-party/fzf.LICENSE; do
   if [[ ! -f "$SCRIPT_DIR/$source_file" ]]; then
     print -u2 -- "Missing install source: $SCRIPT_DIR/$source_file"

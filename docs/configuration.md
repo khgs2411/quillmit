@@ -130,16 +130,23 @@ exits with `Unknown fallback provider: <name>` and status 1.
 If the fallback CLI is missing, Quillmit keeps the original failure and writes
 `Skipping fallback to <provider> because its CLI is not installed.` to stderr.
 
-When a confirmed usage limit names a reset time (Gemini prints `Resets in
-110h9m9s`), Quillmit records the provider and the absolute reset time in
+When a confirmed usage limit gives a usable future reset time, Quillmit
+records the provider and the absolute reset time in
 `${XDG_CACHE_HOME:-$HOME/.cache}/quill/<provider>.reset` (for example
 `gemini.reset`), a file holding Unix seconds. Until that time, a generation that
 would start with the provider skips it and goes straight to `FALLBACK_PROVIDER`,
 printing `<Provider> usage limit reached; switching to <Fallback> until <UTC
 time>.` With no usable fallback, it fails at once with `<Provider> usage limit
 reached; resets at <UTC time>.` and a non-zero status. A limit without a reset
-time is not recorded. An expired record is ignored, and a successful run on the
+time still triggers the configured fallback. Codex account and model limits use
+the CLI's local retry time. Claude Code weekly, session, and 5-hour limits use
+the time and timezone in the message. An expired record is ignored, and a successful run on the
 provider deletes it. To use the provider sooner, delete its `.reset` file.
+If both the selected provider and its fallback are out of quota, Quillmit
+exits non-zero and prints one error that names both providers and each known
+reset in UTC, such as `Gemini (resets at 2099-01-02 03:04:05 UTC) and Codex
+usage limits reached.` This applies to cached limits and limits detected
+during generation.
 
 Quillmit requires Codex 0.177.4 or later for generation. Each Codex call starts
 in a fresh, empty scratch directory that is removed afterward. Quillmit keeps
@@ -159,7 +166,9 @@ existing safe-mode, settings, tool, MCP and session flags. Gemini runs
 from its own scratch directory with tool permissions denied.
 
 For Gemini, Quillmit can also check `agy usage --json` after a failed attempt.
-A Gemini bucket with zero remaining quota counts as a usage limit.
+A Gemini bucket with zero remaining quota counts as a usage limit. When
+`agy usage --json` confirms exhaustion, Quillmit uses the exhausted bucket's
+`reset_time` if it gives a future timestamp.
 The check times out after 15 seconds. A timeout leaves the original failure
 in place without switching providers.
 Quillmit announces the switch once, for example

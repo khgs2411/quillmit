@@ -40,19 +40,30 @@ function agyResponse(output: string): string | undefined {
   }
 }
 
-function geminiQuotaSpent(output: string): boolean {
+function geminiQuotaReset(output: string): number | undefined {
   let groups;
   try {
     groups = JSON.parse(output)?.command?.data?.groups;
   } catch {
-    return false;
+    return;
   }
-  return Array.isArray(groups) && groups.some(group =>
-    typeof group?.name === "string" && /^gemini\b/i.test(group.name) &&
-    Array.isArray(group.buckets) && group.buckets.some(
-      (bucket: { remaining_fraction?: number }) => bucket?.remaining_fraction === 0,
-    ),
-  );
+  if (!Array.isArray(groups)) return;
+  let reset = Infinity;
+  let spent = false;
+  const now = Date.now();
+  for (const group of groups) {
+    if (typeof group?.name !== "string" || !/^gemini\b/i.test(group.name) || !Array.isArray(group.buckets)) continue;
+    for (const bucket of group.buckets) {
+      if (bucket?.remaining_fraction !== 0) continue;
+      spent = true;
+      const time = bucket.reset_time;
+      if (typeof time !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(time)) continue;
+      const deadline = Date.parse(time);
+      if (deadline > now) reset = Math.min(reset, deadline);
+    }
+  }
+  // Zero confirms exhaustion without a usable deadline.
+  if (spent) return Number.isFinite(reset) ? Math.ceil(reset / 1000) : 0;
 }
 
 const command = process.argv.slice(2);
@@ -113,7 +124,13 @@ ${process.env.QUILL_PROVIDER_INSTRUCTION}
 }
 if (output && !cancelled && usage) {
   // Exit zero only for a confirmed exhausted Gemini bucket.
-  if (usageTimedOut || (!result && !geminiQuotaSpent(await output))) result = 1;
+  if (usageTimedOut || result) {
+    result = 1;
+  } else {
+    const reset = geminiQuotaReset(await output);
+    if (reset === undefined) result = 1;
+    else if (reset > 0) console.log(reset);
+  }
 } else if (output && !cancelled) {
   const response = agyResponse(await output);
   if (!result && response) {

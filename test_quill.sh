@@ -115,7 +115,7 @@ if args == ["usage", "--json"]:
         with open(os.environ["AGY_EVENTS"], "a") as f: f.write("woke\n")
     print(json.dumps({"command": {"data": {"groups": [
         {"name": "Other", "buckets": [{"remaining_fraction": 0}]},
-        {"name": "Gemini Models", "buckets": [{"remaining_fraction": float(os.getenv("AGY_REMAINING", "1"))}]}
+        {"name": "Gemini Models", "buckets": [{"remaining_fraction": float(os.getenv("AGY_REMAINING", "1")), "reset_time": os.getenv("AGY_RESET")}]}
     ]}}}))
     sys.exit(0)
 if os.getenv("AGY_EVENTS"):
@@ -595,6 +595,20 @@ test_provider_switch_on_empty_quota() {
   setup_provider_switch
   check_provider_switch error 0
   assert_contains "$(<"$events")" 'usage'
+}
+
+test_gemini_remembers_exhausted_bucket() {
+  local repo config events calls gemini_prompt codex_prompt codex_args output
+  setup_provider_switch
+  local reset="$XDG_CACHE_HOME/quill/gemini.reset"
+  local bin="$(make_fake_bin)"
+  output="$(AGY_BEHAVIOR=error AGY_REMAINING=0 AGY_RESET=2099-01-02T03:04:05Z AGY_EVENTS="$events" \
+    PATH="$bin:$PATH" "$ROOT/quill" --config "$config" --quit "$repo" 2>&1)" || fail "$output"
+  assert_equals "$(<"$reset")" 4071006245
+  assert_equals "$(<"$events")" $'generate\nusage\ngenerate\nusage'
+  output="$(AGY_EVENTS="$events" PATH="$bin:$PATH" "$ROOT/quill" --config "$config" --quit "$repo" 2>&1)" || fail "$output"
+  assert_contains "$output" 'Gemini usage limit reached; switching to Codex until 2099-01-02 03:04:05 UTC.'
+  assert_equals "$(<"$events")" $'generate\nusage\ngenerate\nusage'
 }
 
 test_provider_success_does_not_query_quota() {
@@ -2576,6 +2590,7 @@ CASES=(
   test_gemini_quota_fallback
   test_provider_switch_on_limit
   test_provider_switch_on_empty_quota
+  test_gemini_remembers_exhausted_bucket
   test_provider_success_does_not_query_quota
   test_provider_failure_with_quota_left_does_not_switch
   test_empty_fallback_provider_does_not_switch

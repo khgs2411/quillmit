@@ -1553,7 +1553,7 @@ provider_hit_usage_limit() {
       ;;
     gemini)
       LC_ALL=C grep -Eqi 'usage limit|rate limit|quota.*(exceeded|exhausted)|resource_exhausted' "$provider_log" || \
-        run_supervised_command agy usage --json < /dev/null
+        run_supervised_command agy usage --json < /dev/null > "$2"
       ;;
   esac
 }
@@ -1659,18 +1659,20 @@ run_provider() {
       return 0
     fi
 
-    local retry_model=0 duration=""
+    local retry_model=0 duration="" deadline="" quota_reset="$provider_log.reset"
     if [[ "$PROVIDER" == "$SELECTED_PROVIDER" && "$attempt" == primary &&
           -n "$FALLBACK_MODEL" && "$FALLBACK_MODEL" != "$MODEL" ]]; then
       retry_model=1
     fi
-    duration="$(provider_reset_duration "$provider_log")" || true
-    local deadline=$((EPOCHSECONDS + duration))
-    if [[ -z "$duration" && "$retry_model" -eq 0 ]] && ! provider_has_fallback; then
-      return "$result"
+    : > "$quota_reset"
+    provider_hit_usage_limit "$provider_log" "$quota_reset" || return "$result"
+    if [[ "$PROVIDER" == gemini ]]; then
+      deadline="$(<"$quota_reset")"
+      if [[ -z "$deadline" ]] && duration="$(provider_reset_duration "$provider_log")"; then
+        deadline=$((EPOCHSECONDS + duration))
+      fi
     fi
-    provider_hit_usage_limit "$provider_log" || return "$result"
-    if [[ -n "$duration" ]]; then
+    if [[ -n "$deadline" ]]; then
       record_provider_reset "$deadline" 2>/dev/null || true
     fi
     if [[ "$retry_model" -eq 1 ]]; then

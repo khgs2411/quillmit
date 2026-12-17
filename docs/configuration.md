@@ -159,7 +159,9 @@ existing safe-mode, settings, tool, MCP and session flags. Gemini runs
 from its own scratch directory with tool permissions denied.
 
 For Gemini, Quillmit can also check `agy usage --json` after a failed attempt.
-A Gemini bucket with zero remaining quota counts as a usage limit.
+A Gemini bucket with zero remaining quota counts as a usage limit. When
+`agy usage --json` confirms exhaustion, Quillmit uses the exhausted bucket's
+`reset_time` if it gives a future timestamp.
 The check times out after 15 seconds. A timeout leaves the original failure
 in place without switching providers.
 Quillmit announces the switch once, for example

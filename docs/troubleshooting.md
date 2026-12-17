@@ -133,5 +133,5 @@ Do not run another version bump. Resume reruns the full test gate, including
 real AI usage. After the release commit exists, resume requires a clean checkout
 at that commit.
 
-Use the [release recovery guide](releasing.md#recover-a-failed-release) for CI,
-tag conflicts, locks, uncertain publication, and installation failures.
+Use the [release recovery guide](releasing.md#recover-a-failed-release) for
+verification failures, tag conflicts, locks, uncertain publication, and installation failures.

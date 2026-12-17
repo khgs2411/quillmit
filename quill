@@ -973,6 +973,8 @@ UI_STDOUT_TTY=0
 # Keep switch notices visible outside the provider log, including during batches.
 exec {GENERATION_FD}>&1
 exec {GENERATION_ERR_FD}>&2
+PRIMARY_LIMIT_RESET=""
+BOTH_PROVIDERS_SPENT=""
 SELECTED_PROVIDER="$PROVIDER"
 PROGRESS_PHASE=""
 FALLBACK_USED_FILE="$TMP_DIR/provider-fallback-used"
@@ -1451,7 +1453,7 @@ stop_progress() {
     else
       ui_log "${UI_SUCCESS}✓${UI_RESET} Generated $OUTPUT_NAME with $LABEL · $UI_DURATION total"
     fi
-  else
+  elif [[ -z "$BOTH_PROVIDERS_SPENT" ]]; then
     ui_log "${UI_ERROR}✗${UI_RESET} $LABEL failed while generating the $OUTPUT_NAME · $UI_DURATION total"
   fi
 }
@@ -1591,19 +1593,27 @@ active_provider_reset() {
   [[ -f "$record" && -r "$record" ]] || return 1
   deadline="$(<"$record")"
   [[ "$deadline" =~ '^[0-9]{1,14}$' && "$deadline" -gt "$EPOCHSECONDS" ]] || return 1
-  TZ=UTC LC_ALL=C strftime '%Y-%m-%d %H:%M:%S UTC' "$deadline"
+  format_provider_reset "$deadline"
+}
+
+format_provider_reset() {
+  TZ=UTC LC_ALL=C strftime '%Y-%m-%d %H:%M:%S UTC' "$1"
 }
 
 provider_has_fallback() {
   [[ "$PROVIDER" == "$SELECTED_PROVIDER" && -n "$FALLBACK_PROVIDER" && "$FALLBACK_PROVIDER" != "$PROVIDER" ]]
 }
 
+both_providers_spent() {
+  local primary="$(PROVIDER="$SELECTED_PROVIDER" provider_label)"
+  local fallback="$(PROVIDER="$FALLBACK_PROVIDER" provider_label)"
+  [[ -z "$PRIMARY_LIMIT_RESET" ]] || primary+=" (resets at $PRIMARY_LIMIT_RESET)"
+  [[ -z "$1" ]] || fallback+=" (resets at $1)"
+  BOTH_PROVIDERS_SPENT="$primary and $fallback usage limits reached."
+}
+
 switch_provider() {
-  local fallback_cli="$(provider_command "$FALLBACK_PROVIDER")" reset
-  if reset="$(active_provider_reset "$FALLBACK_PROVIDER")"; then
-    print -r -- "$FALLBACK_PROVIDER usage limit reached; resets at $reset." >&$GENERATION_ERR_FD
-    return 1
-  fi
+  local fallback_cli="$(provider_command "$FALLBACK_PROVIDER")"
   if ! command -v "$fallback_cli" >/dev/null 2>&1; then
     print -r -- "Skipping fallback to $FALLBACK_PROVIDER because its CLI is not installed." >&$GENERATION_ERR_FD
     return 1
@@ -1614,8 +1624,14 @@ switch_provider() {
 }
 
 prepare_generation_provider() {
-  local previous="$(provider_label)" reset
+  local previous="$(provider_label)" reset fallback_reset
   if reset="$(active_provider_reset "$PROVIDER")"; then
+    PRIMARY_LIMIT_RESET="$reset"
+    if provider_has_fallback && fallback_reset="$(active_provider_reset "$FALLBACK_PROVIDER")"; then
+      both_providers_spent "$fallback_reset"
+      print -u2 -r -- "$BOTH_PROVIDERS_SPENT"
+      return 1
+    fi
     if ! provider_has_fallback || ! switch_provider; then
       print -u2 -r -- "$previous usage limit reached; resets at $reset."
       return 1
@@ -1633,7 +1649,7 @@ prepare_generation_provider() {
 
 run_provider() {
   local prompt_file="$1" message_file="$2" completed="${3:-0}"
-  local model="$MODEL" reasoning="$CODEX_REASONING_EFFORT" attempt=primary provider_log result
+  local model="$MODEL" reasoning="$CODEX_REASONING_EFFORT" attempt=primary provider_log result primary_reset=""
 
   while true; do
     if [[ "$PROVIDER" != "$SELECTED_PROVIDER" && "$(wc -c < "$prompt_file")" -gt "$MAX_PROMPT_BYTES" ]]; then
@@ -1643,8 +1659,8 @@ run_provider() {
     provider_log="$message_file.$PROVIDER-$attempt.log"
     result=0
     run_provider_once "$prompt_file" "$message_file" "$model" "$reasoning" > "$provider_log" 2>&1 || result=$?
-    cat "$provider_log"
     if [[ "$result" -eq 0 ]]; then
+      cat "$provider_log"
       if [[ ! -s "$message_file" ]]; then
         local source="$LABEL"
         [[ "$attempt" != fallback ]] || source+=" fallback"
@@ -1666,7 +1682,10 @@ run_provider() {
       retry_model=1
     fi
     : > "$quota_reset"
-    provider_hit_usage_limit "$provider_log" "$message_file" "$quota_reset" || return "$result"
+    if ! provider_hit_usage_limit "$provider_log" "$message_file" "$quota_reset" 2>> "$provider_log"; then
+      cat "$provider_log"
+      return "$result"
+    fi
     if [[ "$PROVIDER" == gemini ]]; then
       deadline="$(<"$quota_reset")"
       if [[ -z "$deadline" ]] && duration="$(provider_reset_duration "$provider_log")"; then
@@ -1677,9 +1696,30 @@ run_provider() {
       [[ "$PROVIDER" != claude ]] || reset_sources+=("$message_file")
       deadline="$(bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/provider-reset.ts" "$PROVIDER" "${reset_sources[@]}")" || true
     fi
+    local reset="" fallback_reset
     if [[ -n "$deadline" ]]; then
       record_provider_reset "$deadline" 2>/dev/null || true
+      reset="$(format_provider_reset "$deadline")"
+    else
+      reset="$(active_provider_reset "$PROVIDER")" || true
     fi
+    if [[ "$PROVIDER" != "$SELECTED_PROVIDER" ]]; then
+      both_providers_spent "$reset"
+    else
+      [[ -z "$reset" ]] || primary_reset="$reset"
+      if [[ "$retry_model" -eq 0 ]]; then
+        PRIMARY_LIMIT_RESET="$primary_reset"
+        if provider_has_fallback && fallback_reset="$(active_provider_reset "$FALLBACK_PROVIDER")"; then
+          both_providers_spent "$fallback_reset"
+        fi
+      fi
+    fi
+    if [[ -n "$BOTH_PROVIDERS_SPENT" && "$VERBOSE" -eq 1 ]]; then
+      cat "$provider_log" >> "$LOG_FILE"
+    else
+      cat "$provider_log"
+    fi
+    [[ -z "$BOTH_PROVIDERS_SPENT" ]] || return "$result"
     if [[ "$retry_model" -eq 1 ]]; then
       print -u2 -- "$LABEL model $MODEL reached its usage limit. Retrying with $FALLBACK_MODEL."
       attempt=fallback
@@ -1814,7 +1854,11 @@ generate_message() {
   fi
   if [[ "$result" -ne 0 ]]; then
     stop_progress 0
-    ui_log "$LABEL failed. Log: $LOG_FILE" >&2
+    if [[ -n "$BOTH_PROVIDERS_SPENT" ]]; then
+      print -u2 -r -- "$BOTH_PROVIDERS_SPENT"
+    else
+      ui_log "$LABEL failed. Log: $LOG_FILE" >&2
+    fi
     return 1
   fi
   clean_message

@@ -755,6 +755,39 @@ test_fallback_provider_does_not_chain() {
   assert_single_switch "$output"
 }
 
+test_both_providers_spent() {
+  local repo config events calls gemini_prompt codex_prompt codex_args
+  setup_provider_switch
+  local bin="$(make_fake_bin)" output errors="$TMP_ROOT/errors" codex_calls="$TMP_ROOT/codex-calls"
+  local expected='Gemini (resets at 2099-01-02 03:04:05 UTC) and Codex (resets at 2099-01-03 03:04:00 UTC) usage limits reached.'
+  local -a args=(--config "$config" --quit "$repo")
+  if output="$(TZ=UTC AGY_BEHAVIOR=error AGY_REMAINING=0 AGY_RESET=2099-01-02T03:04:05Z AGY_CALLS="$calls" \
+    CODEX_LIMIT_MESSAGE="ERROR: You've hit your usage limit. Try again at Jan 3rd, 2099 3:04 AM." \
+    CODEX_CALLS="$codex_calls" PATH="$bin:$PATH" "$ROOT/quill" "${args[@]}" 2>"$errors")"; then
+    fail 'two limits during generation unexpectedly succeeded'
+  fi
+  assert_equals "$(<"$errors")" "$expected"
+  assert_not_contains "$output" 'failed while generating'
+  assert_equals "$(<"$calls")" $'primary\nsecondary'
+  assert_equals "$(<"$codex_calls")" call
+
+  if AGY_CALLS="$calls" CODEX_CALLS="$codex_calls" PATH="$bin:$PATH" "$ROOT/quill" "${args[@]}" >/dev/null 2>"$errors"; then
+    fail 'two cached limits unexpectedly succeeded'
+  fi
+  assert_equals "$(<"$errors")" "$expected"
+  assert_equals "$(<"$calls")" $'primary\nsecondary'
+  assert_equals "$(<"$codex_calls")" call
+
+  rm "$XDG_CACHE_HOME/quill/codex.reset"
+  if AGY_CALLS="$calls" CODEX_CALLS="$codex_calls" CODEX_BEHAVIOR=limit PATH="$bin:$PATH" \
+    "$ROOT/quill" "${args[@]}" >/dev/null 2>"$errors"; then
+    fail 'cached primary and fallback limit without a reset unexpectedly succeeded'
+  fi
+  assert_equals "$(<"$errors")" 'Gemini (resets at 2099-01-02 03:04:05 UTC) and Codex usage limits reached.'
+  assert_equals "$(<"$calls")" $'primary\nsecondary'
+  assert_equals "$(<"$codex_calls")" $'call\ncall'
+}
+
 test_pr_switches_provider() {
   local repo="$TMP_ROOT/pr-provider-switch" config="$TMP_ROOT/pr-provider-switch.config" output
   local gemini_prompt="$TMP_ROOT/pr-switch-gemini" codex_prompt="$TMP_ROOT/pr-switch-codex"
@@ -2658,6 +2691,7 @@ CASES=(
   test_missing_fallback_cli_preserves_provider_failure
   test_fallback_provider_matching_primary_does_not_switch
   test_fallback_provider_does_not_chain
+  test_both_providers_spent
   test_pr_switches_provider
   test_config_overrides_default_provider_and_models
   test_settings_target_selected_provider

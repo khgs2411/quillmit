@@ -142,6 +142,11 @@ time still triggers the configured fallback. Codex account and model limits use
 the CLI's local retry time. Claude Code weekly and session limits use the time
 and timezone in the message. An expired record is ignored, and a successful run on the
 provider deletes it. To use the provider sooner, delete its `.reset` file.
+If both the selected provider and its fallback are out of quota, Quillmit
+exits non-zero and prints one error that names both providers and each known
+reset in UTC, such as `Gemini (resets at 2099-01-02 03:04:05 UTC) and Codex
+usage limits reached.` This applies to cached limits and limits detected
+during generation.
 
 Quillmit requires Codex 0.177.4 or later for generation. Each Codex call starts
 in a fresh, empty scratch directory that is removed afterward. Quillmit keeps

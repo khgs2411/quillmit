@@ -8,7 +8,7 @@ usage() {
 Usage: deploy [--patch|--minor|--major|--no-bump | --resume]
 
 Prepare a version (default: patch after publication), verify an isolated installation, commit and
-push all changes, wait for CI, create the matching GitHub release, then install
+push all changes, create the matching GitHub release, then install
 it locally. Keep VERSION if it is prepared and has no remote tag or release.
 All working-tree changes are included in the release commit.
 Verification includes real terminal and live AI smoke tests using quill.config.
@@ -145,16 +145,8 @@ if [[ -z "$release_commit" ]]; then
 fi
 if [[ "$remote_head" != "$release_commit" ]]; then git push origin "${release_commit}:refs/heads/master"; fi
 [[ "$(git ls-remote origin refs/heads/master | awk '{print $1}')" == "$release_commit" ]] || fail "Remote master does not match the release commit."
-run_id=""
-for attempt in {1..30}; do
-  run_id="$(github run list --repo "$github_repo" --commit "$release_commit" --branch master --event push --workflow test.yml --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-  [[ -n "$run_id" ]] && break
-  sleep 2
-done
-[[ -n "$run_id" ]] || fail "CI run not found. Use ./deploy --resume when it is available."
-github run watch "$run_id" --repo "$github_repo" --exit-status || fail "CI did not pass. Resolve the failure, then use ./deploy --resume."
-[[ "$(git rev-parse HEAD)" == "$release_commit" && -z "$(git status --porcelain)" ]] || fail "Checkout changed while waiting for CI."
-[[ "$(git ls-remote origin refs/heads/master | awk '{print $1}')" == "$release_commit" ]] || fail "origin/master changed while waiting for CI."
+[[ "$(git rev-parse HEAD)" == "$release_commit" && -z "$(git status --porcelain)" ]] || fail "Checkout changed before publication."
+[[ "$(git ls-remote origin refs/heads/master | awk '{print $1}')" == "$release_commit" ]] || fail "origin/master changed before publication."
 existing_tag="$(remote_tag_commit)"
 if [[ -z "$existing_tag" ]]; then git push origin "${release_commit}:refs/tags/$tag"; fi
 [[ "$(remote_tag_commit)" == "$release_commit" ]] || fail "Tag $tag does not match the verified commit."

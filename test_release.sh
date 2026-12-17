@@ -66,13 +66,6 @@ case "$1 $2" in
     [[ "$3" == repos/test/release/releases/tags/v* ]] || exit 84
     if [[ "${FAIL_LOOKUP:-0}" == 1 ]]; then print -- 'HTTP/2.0 403 Forbidden'; exit 1; fi
     if [[ -f "$RELEASE_CASE/published" ]]; then print -- 'HTTP/2.0 200 OK'; else print -- 'HTTP/2.0 404 Not Found'; exit 1; fi ;;
-  'run list')
-    [[ "$*" == *'--repo test/release'* && "$*" == *"--commit $(git rev-parse HEAD)"* && "$*" == *'--event push'* ]] || exit 85
-    print -- 17 ;;
-  'run watch')
-    [[ "$*" == *'--repo test/release'* ]] || exit 86
-    print -- ci >> "$RELEASE_CASE/events"
-    [[ "${FAIL_CI:-0}" == 0 ]] || exit 1 ;;
   'release view')
     [[ "$*" == *'--repo test/release'* ]] || exit 87
     print -- false ;;
@@ -116,7 +109,7 @@ fixture prepared
 print -- 1.3.0 > "$CASE/repo/VERSION"
 run_release || { cat "$CASE/output"; fail prepared; }
 [[ "$(cat "$CASE/repo/VERSION")" == 1.3.0 ]] || fail 'prepared version bumped again'
-[[ "$(cat "$CASE/events")" == $'check-all\nverify-package\ncommit\nci\npublish\ninstall' ]] || fail 'incorrect release ordering'
+[[ "$(cat "$CASE/events")" == $'check-all\nverify-package\ncommit\npublish\ninstall' ]] || fail 'incorrect release ordering'
 [[ ! -f "$CASE/repo/.git/quill-release/pending" ]] || fail 'state not cleared'
 }
 
@@ -184,17 +177,17 @@ run_release --resume || { cat "$CASE/output"; fail push-resume; }
 [[ "$(git -C "$CASE/repo" rev-parse HEAD)" == "$release_head" && "$(count_event commit)" == 1 ]] || fail 'push resume made another commit'
 }
 
-test_ci() {
-fixture ci
-FAIL_CI=1 expect_failure
-[[ "$(count_event publish)" == 0 && "$(count_event install)" == 0 ]] || fail 'CI failure published or installed'
-[[ "$(git --git-dir="$CASE/remote.git" tag)" == v1.2.3 ]] || fail 'CI failure created tag'
+test_dirty_resume() {
+fixture dirty-resume
+FAIL_PUSH=1 expect_failure
+[[ "$(count_event publish)" == 0 && "$(count_event install)" == 0 ]] || fail 'failed push published or installed'
+[[ "$(git --git-dir="$CASE/remote.git" tag)" == v1.2.3 ]] || fail 'failed push created tag'
 print -- changed > "$CASE/repo/new-file"
 expect_failure --resume
 contains "$(cat "$CASE/output")" 'clean checkout'
 rm "$CASE/repo/new-file"
-run_release --resume || { cat "$CASE/output"; fail ci-resume; }
-[[ "$(count_event commit)" == 1 ]] || fail 'CI resume made another commit'
+run_release --resume || { cat "$CASE/output"; fail clean-resume; }
+[[ "$(count_event commit)" == 1 ]] || fail 'clean resume made another commit'
 }
 
 test_publication() {
@@ -232,7 +225,7 @@ run_release --resume || { cat "$CASE/output"; fail publication-before-resume; }
 
 test_tag_conflict() {
 fixture tag-conflict
-FAIL_CI=1 expect_failure
+FAIL_PUSH=1 expect_failure
 base="$(git -C "$CASE/repo" rev-parse HEAD^)"
 git --git-dir="$CASE/remote.git" update-ref refs/tags/v1.2.4 "$base"
 expect_failure --resume
@@ -281,7 +274,7 @@ CASES=(
   test_check_gate
   test_verification
   test_push
-  test_ci
+  test_dirty_resume
   test_publication
   test_installation
   test_interrupted_commit

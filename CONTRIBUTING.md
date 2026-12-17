@@ -77,8 +77,8 @@ appears in the smoke worktree, cleanup stops for inspection.
 
 `deploy` always runs `./scripts/check --live`, including on `--resume`, before
 its isolated install, commit, push, tag, publication, or normal installation.
-A failure stops deployment. Public CI runs `./scripts/check` without live AI;
-contributors do not need provider credentials to run the deterministic suites.
+A failure stops deployment. Run `./scripts/check` locally to verify changes
+without provider credentials.
 
 Individual suites remain available. Run `./scripts/setup-deps` before the real
 terminal suite (`test_tui_real.ts`):
@@ -149,7 +149,6 @@ Keep the downloaded binary out of Git. Commit the lock file and license.
 | `scripts/setup-deps`, `third-party/` | Pinned TUI binary and license |
 | `scripts/check`, `test_*` | Verification entry point and suites |
 | `install`, `deploy`, `scripts/version` | Installation, publication, and version selection |
-| `.github/workflows/test.yml` | Deterministic and terminal checks on macOS and Ubuntu |
 
 ## Pull requests
 

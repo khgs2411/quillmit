@@ -1,6 +1,6 @@
 # Constraints
 
-Last reviewed: 2026-12-14 by Liad
+Last reviewed: 2026-12-17 by Liad
 
 The definition of done for any change to quillmit. A change clears every row
 before it is handed back. This file is never weakened to make a change pass.
@@ -23,9 +23,9 @@ before it is handed back. This file is never weakened to make a change pass.
 
 | Dimension | Rule | Checked by | Runs at |
 | --- | --- | --- | --- |
-| Behaviour | Every suite passes: syntax, CLI, release, PR and worktree contracts, real terminal tests | `./scripts/check` | task end, and CI on macOS and Ubuntu |
+| Behaviour | Every suite passes: syntax, CLI, release, PR and worktree contracts, real terminal tests | `./scripts/check` | task end, locally; there is no CI |
 | Live AI | The live smoke tests pass | `./scripts/check --live` | before every release (`deploy` runs it) |
-| Secrets | No findings | `gitleaks dir . --redact --no-banner` | task end, and CI |
+| Secrets | No findings | `gitleaks dir . --redact --no-banner` | task end |
 
 The first two rows are this project's own suites. Gitleaks is the outside
 opinion. Always run it with `--redact`, so a matched value never reaches a

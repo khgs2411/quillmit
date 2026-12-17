@@ -10,7 +10,8 @@
 | `./deploy --no-bump` | Publishes the current VERSION; uses HEAD directly if the checkout is clean. |
 | `./deploy --resume` | Continues the pending release with the same version and commit. |
 
-A release is a GitHub release and a tag pointing to the commit that passed CI.
+A release is a GitHub release and a tag pointing to the commit whose contents
+passed local verification.
 GitHub provides source archives. There are no uploaded platform packages;
 installation downloads the pinned fzf binary and checks its recorded checksum.
 
@@ -79,8 +80,8 @@ After a failed attempt, use `--resume` without `--no-bump`.
 4. Use the checkout's `./quill --add --commit` to commit all working-tree changes.
    For an unpublished prepared version and a clean checkout, reuse HEAD.
 5. Push that commit explicitly to `origin/master`.
-6. Wait for the `test.yml` push workflow for that exact commit to pass. CI also
-   downloads the private dependency and runs the real terminal tests.
+6. Confirm that `origin/master` points to the release commit and that the local
+   checkout is clean at that commit.
 7. Create the remote tag if absent. Verify that its resolved commit matches the
    release commit, including annotated tags.
 8. Publish with an explicit repository and `--verify-tag`.
@@ -99,9 +100,10 @@ Fix the reported cause, then use:
 ./deploy --resume
 ```
 
-Resume rechecks the target, full test gate (including paid AI usage), package,
-and CI. It does not bump the version or make another release commit. Before a
-release commit exists, you can fix working-tree files and resume. After it exists, the checkout must be clean at that commit.
+Resume rechecks the target and reruns `./scripts/check --live` (including paid AI
+usage) and the isolated install. It does not bump the version or make another
+release commit. Before a release commit exists, you can fix working-tree files
+and resume. After it exists, the checkout must be clean at that commit.
 An interruption immediately after the commit can be recovered when HEAD is the
 single clean child of the recorded base commit.
 
@@ -110,7 +112,7 @@ single clean child of the recorded base commit.
 | Preflight/authentication/network | Fix access and retry the original command if no pending record exists. |
 | Syntax, tests, isolated install, or AI generation | Fix the cause and use `--resume`. Preserve the selected VERSION. |
 | Push | Fix Git access and use `--resume`; the release commit remains local. |
-| CI unavailable or failed | Inspect the run. Rerun a transient CI failure, then resume. Code changes require a new release attempt. |
+| Checkout changed before publication | Inspect and preserve the changes. Resume from a clean checkout at the release commit. |
 | Tag points to another commit | Stop and inspect the remote tag. Deployment will not move it. |
 | Publication response is uncertain | Resume checks the release and tag before creating anything again. |
 | Existing draft release | Resolve the draft deliberately, then resume. Deployment does not overwrite it. |
@@ -151,8 +153,9 @@ git status --short
 ```
 
 Check that the command reports the published version and the checkout is clean.
-Inspect the release and its tag on GitHub. Deployment verifies that the tag points
-to the exact commit that passed CI before publication.
+Inspect the release and its tag on GitHub. Before publication, deployment
+verifies that the tag points to the release commit whose contents passed local
+verification.
 
 For installation and command failures, see [Troubleshooting](troubleshooting.md).
 For test setup, see [Contributing](../CONTRIBUTING.md).

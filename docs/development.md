@@ -44,9 +44,9 @@ running the rest offline.
   `Record blocked: <owner>/<repo> is private; fixtures would publish its issues.`
 
 Maintainers use `./deploy` to commit and publish all working-tree changes.
-It runs all tests, including live AI smoke tests, verifies an isolated install,
-waits for CI, publishes the release, then
-updates the local installation. `./deploy --resume` continues a failed release.
+It runs `./scripts/check --live`, verifies an isolated install, commits and
+pushes the changes, publishes the release, then updates the local installation.
+`./deploy --resume` continues a failed release.
 See the [release guide](releasing.md) for version selection, prerequisites,
 publication boundaries, and recovery.
 

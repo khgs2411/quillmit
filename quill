@@ -1543,17 +1543,18 @@ run_provider_once() {
 }
 
 provider_hit_usage_limit() {
-  local provider_log="$1"
+  local provider_log="$1" message_file="$2" quota_reset="$3"
   case "$PROVIDER" in
     codex)
-      LC_ALL=C grep -Fqi "ERROR: You've hit your usage limit for" "$provider_log"
+      LC_ALL=C grep -Eqi "^ERROR: You('|’)ve hit your usage limit( for |[.!]|$)" "$provider_log"
       ;;
     claude)
-      LC_ALL=C grep -Eqi 'usage limit|rate limit' "$provider_log"
+      grep -Eqi "^(Error: )?You('|’)ve hit your (weekly|session) limit([[:space:].]|$)" "$provider_log" "$message_file" 2>/dev/null ||
+        LC_ALL=C grep -Eqi 'usage limit|rate limit' "$provider_log"
       ;;
     gemini)
       LC_ALL=C grep -Eqi 'usage limit|rate limit|quota.*(exceeded|exhausted)|resource_exhausted' "$provider_log" || \
-        run_supervised_command agy usage --json < /dev/null > "$2"
+        run_supervised_command agy usage --json < /dev/null > "$quota_reset"
       ;;
   esac
 }
@@ -1665,12 +1666,16 @@ run_provider() {
       retry_model=1
     fi
     : > "$quota_reset"
-    provider_hit_usage_limit "$provider_log" "$quota_reset" || return "$result"
+    provider_hit_usage_limit "$provider_log" "$message_file" "$quota_reset" || return "$result"
     if [[ "$PROVIDER" == gemini ]]; then
       deadline="$(<"$quota_reset")"
       if [[ -z "$deadline" ]] && duration="$(provider_reset_duration "$provider_log")"; then
         deadline=$((EPOCHSECONDS + duration))
       fi
+    else
+      local -a reset_sources=("$provider_log")
+      [[ "$PROVIDER" != claude ]] || reset_sources+=("$message_file")
+      deadline="$(bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/provider-reset.ts" "$PROVIDER" "${reset_sources[@]}")" || true
     fi
     if [[ -n "$deadline" ]]; then
       record_provider_reset "$deadline" 2>/dev/null || true

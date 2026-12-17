@@ -52,6 +52,14 @@ if [[ "\${${name:u}_BEHAVIOR:-}" == limit ]]; then
   print -u2 -- "ERROR: You've hit your usage limit for fake model"
   exit 1
 fi
+if [[ -n "\${${name:u}_LIMIT_MESSAGE:-}" ]]; then
+  if [[ "$name" == claude ]]; then
+    print -r -- "\${${name:u}_LIMIT_MESSAGE}"
+  else
+    print -u2 -r -- "\${${name:u}_LIMIT_MESSAGE}"
+  fi
+  exit 1
+fi
 if [[ -n "\${QUILL_ARGS_JSON_CAPTURE:-}" ]]; then
   python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "\$@" > "\$QUILL_ARGS_JSON_CAPTURE"
 fi
@@ -609,6 +617,56 @@ test_gemini_remembers_exhausted_bucket() {
   output="$(AGY_EVENTS="$events" PATH="$bin:$PATH" "$ROOT/quill" --config "$config" --quit "$repo" 2>&1)" || fail "$output"
   assert_contains "$output" 'Gemini usage limit reached; switching to Codex until 2099-01-02 03:04:05 UTC.'
   assert_equals "$(<"$events")" $'generate\nusage\ngenerate\nusage'
+}
+
+test_codex_remembers_usage_limit() {
+  local repo="$TMP_ROOT/codex-reset" config="$TMP_ROOT/config" calls="$TMP_ROOT/calls" output
+  make_dirty_repo "$repo"
+  print -rl -- FALLBACK_PROVIDER=claude CODEX_MODEL=primary CODEX_FALLBACK_MODEL=primary > "$config"
+  local bin="$(make_fake_bin)" reset="$XDG_CACHE_HOME/quill/codex.reset" wording
+  for wording in "You've hit your usage limit." "You’ve hit your usage limit for fake model."; do
+    output="$(TZ=Asia/Tokyo CODEX_LIMIT_MESSAGE="ERROR: $wording Try again at Jan 2nd, 2099 12:04 PM." \
+      CODEX_CALLS="$calls" PATH="$bin:$PATH" "$ROOT/quill" --codex --config "$config" --quit "$repo" 2>&1)" || fail "$output"
+    assert_contains "$output" 'Codex usage limit reached; switching to Claude'
+    assert_equals "$(<"$reset")" 4071006240
+    output="$(CODEX_CALLS="$calls" PATH="$bin:$PATH" "$ROOT/quill" --codex --config "$config" --quit "$repo" 2>&1)" || fail "$output"
+    assert_contains "$output" 'Codex usage limit reached; switching to Claude until 2099-01-02 03:04:00 UTC.'
+    assert_equals "$(<"$calls")" 'call'
+    print -r -- 1 > "$reset"
+    rm "$calls"
+  done
+}
+
+test_claude_remembers_weekly_and_session_limits() {
+  local repo="$TMP_ROOT/claude-reset" output
+  make_dirty_repo "$repo"
+  zmodload zsh/datetime
+  local bin="$(make_fake_bin)" reset="$XDG_CACHE_HOME/quill/claude.reset"
+  local hour="$(TZ=UTC strftime %H "$EPOCHSECONDS")" zone=UTC
+  (( 10#$hour < 22 )) || zone=America/New_York
+  local deadline=$(( (EPOCHSECONDS / 3600 + 1) * 3600 ))
+  local session="$(TZ="$zone" LC_ALL=C strftime '%I%p' "$deadline")"
+  local weekly_deadline=$((deadline + 86400))
+  local weekly="$(TZ="$zone" LC_ALL=C strftime '%b %e, %I%p' "$weekly_deadline")"
+  weekly="${weekly//  / }"
+  output="$(CLAUDE_LIMIT_MESSAGE="You've hit your weekly limit · resets ${weekly:l} ($zone)" \
+    PATH="$bin:$PATH" "$ROOT/quill" --claude --quit "$repo" 2>&1)" || fail "$output"
+  assert_contains "$output" 'Claude usage limit reached; switching to Codex'
+  assert_equals "$(<"$reset")" "$weekly_deadline"
+  rm "$reset"
+  output="$(CLAUDE_LIMIT_MESSAGE="You've hit your session limit · resets ${session:l} ($zone)" \
+    PATH="$bin:$PATH" "$ROOT/quill" --claude --quit "$repo" 2>&1)" || fail "$output"
+  assert_contains "$output" 'Claude usage limit reached; switching to Codex'
+  assert_equals "$(<"$reset")" "$deadline"
+}
+
+test_provider_limit_without_reset_still_switches() {
+  local repo="$TMP_ROOT/unknown-reset" output
+  make_dirty_repo "$repo"
+  output="$(CLAUDE_LIMIT_MESSAGE="You've hit your session limit" \
+    PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --claude --quit "$repo" 2>&1)" || fail "$output"
+  assert_contains "$output" 'Claude usage limit reached; switching to Codex'
+  [[ ! -e "$XDG_CACHE_HOME/quill/claude.reset" ]] || fail 'unexpected reset record'
 }
 
 test_provider_success_does_not_query_quota() {
@@ -1654,7 +1712,7 @@ make_install_source() {
   mkdir -p "$source/scripts" "$source/third-party" "$source/fake-bin" "$source/archive"
   cp "$ROOT/quill" "$ROOT/quill.config" "$ROOT/QUILLMIT.md" "$ROOT/VERSION" "$ROOT/install" "$source/"
   cp -R "$ROOT/scripts/worktree" "$source/scripts/"
-  cp "$ROOT/scripts/setup-deps" "$ROOT"/scripts/{filter-diff,run-provider,parse-pr-draft,issue}.ts "$source/scripts/"
+  cp "$ROOT/scripts/setup-deps" "$ROOT"/scripts/{filter-diff,run-provider,provider-reset,parse-pr-draft,issue}.ts "$source/scripts/"
   cp "$ROOT/third-party/fzf.LICENSE" "$source/third-party/"
   print -rl -- '#!/bin/sh' 'echo fixture-fzf' > "$source/archive/fzf"
   chmod +x "$source/archive/fzf"
@@ -2591,6 +2649,9 @@ CASES=(
   test_provider_switch_on_limit
   test_provider_switch_on_empty_quota
   test_gemini_remembers_exhausted_bucket
+  test_codex_remembers_usage_limit
+  test_claude_remembers_weekly_and_session_limits
+  test_provider_limit_without_reset_still_switches
   test_provider_success_does_not_query_quota
   test_provider_failure_with_quota_left_does_not_switch
   test_empty_fallback_provider_does_not_switch

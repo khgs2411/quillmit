@@ -107,12 +107,25 @@ const statusWrite = (...ids: string[]) => ({
   response: { data: Object.fromEntries(ids.map(id => [id, { issue: { status: { id: "a" } } }])) },
 });
 const one = { i12: { id: "first", status: null } };
+const batchNumbers = Array.from({ length: 45 }, (_, i) => 100 - i);
+const batchIssues = Object.fromEntries(batchNumbers.map(n => [`i${n}`, { id: `id-${n}`, status: null }]));
+const batchChunks = [batchNumbers.slice(0, 20), batchNumbers.slice(20, 40), batchNumbers.slice(40)];
+const batchReply = (numbers: number[]) => statusWrite(...numbers.map(n => `i${n}`));
+const batchOutput = (numbers: number[]) => numbers.map(n => `#${n} none → Active\n`).join("");
 
-const startRead = (ids: string[], state = "OPEN") => ({
+const startRead = (ids: string[], state = "OPEN", parentIssue: typeof parent | null = null, statusOptions = options) => ({
   response: { data: { viewer: { id: "me" }, repository: {
-    planningStatuses: page(options),
-    i12: { ...one.i12, state, assignees: page(ids.map(id => ({ id }))) },
+    planningStatuses: page(statusOptions),
+    i12: { ...one.i12, number: 12, repository, parent: parentIssue, state, assignees: page(ids.map(id => ({ id }))) },
   } } },
+});
+const claimReply = () => {
+  const reply = statusWrite("i12");
+  Object.assign(reply.response.data, { addAssigneesToAssignable: { assignable: { assignees: page([{ id: "me" }]) } } });
+  return reply;
+};
+const statusParentRead = (ref: typeof parent, next: typeof parent | null, status: typeof options[number] | null, state = "OPEN") => ({
+  response: { data: { node: { ...ref, parent: next, state, status } } },
 });
 
 const outline = "#428 [ ] Root\n  #429 [x] Finished\n  #430 [ ] Parent\n    #432 [ ] First\n    other/project#433 [ ] Second (blocked by #432, other/project#55)\n  #434 [-] Dropped\n";
@@ -141,6 +154,36 @@ const cases: Record<string, () => void> = {
       assert(f.calls()[1].args.includes("status=a"));
     });
   },
+  statusChunks() {
+    fixture([statusRead(batchIssues), ...batchChunks.map(batchReply)], f => {
+      f.run(["status", batchNumbers.join(","), "Active"], { stdout: batchOutput(batchNumbers) });
+      const [read, ...writes] = f.calls();
+      const readQuery = read.args.find(arg => arg.startsWith("query="))!;
+      for (const n of batchNumbers) assert(readQuery.includes(`i${n}: issue(number: ${n})`));
+      assert.equal(writes.length, 3);
+      for (const [index, write] of writes.entries()) {
+        const query = write.args.find(arg => arg.startsWith("query="))!;
+        assert.deepEqual([...query.matchAll(/i(\d+): setIssueStatus/g)].map(match => Number(match[1])), batchChunks[index]);
+        assert.deepEqual(write.args.filter(arg => /^i\d+=/.test(arg)), batchChunks[index].map(n => `i${n}=id-${n}`));
+        assert(write.args.includes("status=a"));
+      }
+    });
+  },
+  statusChunkFailure() {
+    fixture([statusRead(batchIssues), batchReply(batchChunks[0]), { status: 1, stderr: "gh: resource limit exceeded\n" }], f => {
+      f.run(["status", batchNumbers.join(","), "Active"], {
+        stdout: batchOutput(batchChunks[0]), status: 1,
+        stderr: `gh: resource limit exceeded\nStatus failed: gh exited 1 on ${batchChunks[1].map(n => `#${n}`).join(",")}.\n`,
+      });
+      assert.equal(f.calls().length, 3);
+    });
+  },
+  statusMissingLateIssue() {
+    fixture([statusRead({ ...batchIssues, i56: null })], f => {
+      f.run(["status", batchNumbers.join(","), "Active"], { status: 1, stderr: "Issue #56 not found.\n" });
+      assert.equal(f.calls().length, 1);
+    });
+  },
   statusUnknown() {
     fixture([statusRead(one)], f => {
       f.run(["status", "12", "Missing"], { status: 1, stderr: "Unknown Status 'Missing'. Options: Queued, Active, Under review.\n" });
@@ -148,9 +191,7 @@ const cases: Record<string, () => void> = {
     });
   },
   start() {
-    const reply = statusWrite("i12");
-    Object.assign(reply.response.data, { addAssigneesToAssignable: { assignable: { assignees: page([{ id: "me" }]) } } });
-    fixture([startRead([]), reply], f => {
+    fixture([startRead([]), claimReply()], f => {
       f.run(["start", "12"], { stdout: "#12 none → Active\n" });
       const calls = f.calls();
       assert.equal(calls.length, 2);
@@ -159,6 +200,76 @@ const cases: Record<string, () => void> = {
       assert(read.includes("assignees(first: 100)") && read.includes("state"));
       assert(write.includes("addAssigneesToAssignable(input: { assignableId: $i12, assigneeIds: [$viewer] })"));
       assert(write.includes("viewer=me") && write.includes("status=a") && write.includes("setIssueStatus"));
+    });
+  },
+  startParents() {
+    const top = { number: 420, id: "top-id", repository };
+    fixture([
+      startRead([], "OPEN", parent), claimReply(),
+      statusParentRead(parent, grandparent, options[0]), statusWrite("i430"),
+      statusParentRead(grandparent, top, null), statusWrite("i428"),
+      statusParentRead(top, null, options[0]), statusWrite("i420"),
+    ], f => {
+      f.run(["start", "12"], { stdout: "#12 none → Active\n#430 Queued → Active\n#428 none → Active\n#420 Queued → Active\n" });
+      const calls = f.calls();
+      assert.equal(calls.length, 8);
+      const query = calls[0].args.find(arg => arg.startsWith("query="))!;
+      assert.match(query, /parent\s*\{\s*id number repository\s*\{\s*nameWithOwner/);
+      assert(calls[1].args.join(" ").includes("addAssigneesToAssignable"));
+      for (const [index, ref] of [parent, grandparent, top].entries()) {
+        const [read, write] = calls.slice(2 + index * 2, 4 + index * 2);
+        assert(read.args.includes(`id=${ref.id}`));
+        assert.match(read.args.join(" "), /status\s*\{ name category \{ key \} \}/);
+        assert(write.args.includes(`i${ref.number}=${ref.id}`) && write.args.includes("status=a"));
+        assert(write.args.join(" ").includes("setIssueStatus"));
+        assert(!write.args.join(" ").includes("addAssignees"));
+      }
+    });
+  },
+  startSkipsStartedParent() {
+    fixture([
+      startRead(["me"], "OPEN", parent), statusWrite("i12"),
+      statusParentRead(parent, grandparent, options[2]),
+      statusParentRead(grandparent, null, options[0]), statusWrite("i428"),
+    ], f => {
+      f.run(["start", "12"], { stdout: "#12 none → Active\n#428 Queued → Active\n" });
+      const calls = f.calls();
+      assert.equal(calls.length, 5);
+      assert(calls[3].args.includes("id=grandparent-id"));
+      assert(calls[4].args.includes("i428=grandparent-id"));
+    });
+  },
+  startStopsAtClosedParent() {
+    fixture([
+      startRead([], "OPEN", parent), claimReply(), statusParentRead(parent, grandparent, options[0], "CLOSED"),
+    ], f => {
+      f.run(["start", "12"], { stdout: "#12 none → Active\n" });
+      assert.equal(f.calls().length, 3);
+    });
+  },
+  startStopsAtForeignParent() {
+    fixture([startRead([], "OPEN", { ...parent, repository: outside }), claimReply()], f => {
+      f.run(["start", "12"], { stdout: "#12 none → Active\n" });
+      assert.equal(f.calls().length, 2);
+    });
+  },
+  startParentFailureAndRetry() {
+    fixture([
+      startRead([], "OPEN", parent), claimReply(),
+      statusParentRead(parent, grandparent, options[0]), statusWrite("i430"),
+      statusParentRead(grandparent, null, options[0]), { status: 4, stderr: "gh: permission denied\n" },
+      startRead(["me"], "OPEN", parent), statusWrite("i12"),
+      statusParentRead(parent, grandparent, options[1]),
+      statusParentRead(grandparent, null, options[0]), statusWrite("i428"),
+    ], f => {
+      f.run(["start", "12"], {
+        stdout: "#12 none → Active\n#430 Queued → Active\n", status: 1,
+        stderr: "gh: permission denied\nStart failed: gh exited 4 on #428.\n",
+      });
+      assert.equal(f.calls().length, 6);
+      f.run(["start", "12"], { stdout: "#12 none → Active\n#428 Queued → Active\n" });
+      assert.equal(f.calls().length, 11);
+      assert(!f.calls()[7].args.join(" ").includes("addAssignees"));
     });
   },
   startUnconfirmed() {
@@ -174,14 +285,20 @@ const cases: Record<string, () => void> = {
     });
   },
   startClosed() {
-    fixture([startRead([], "CLOSED")], f => {
+    fixture([startRead([], "CLOSED", parent)], f => {
       f.run(["start", "12"], { status: 1, stderr: "Start blocked: #12 is closed.\n" });
       assert.equal(f.calls().length, 1);
     });
   },
   startAssigned() {
-    for (const ids of [["other"], ["me", "other"]]) fixture([startRead(ids)], f => {
+    for (const ids of [["other"], ["me", "other"]]) fixture([startRead(ids, "OPEN", parent)], f => {
       f.run(["start", "12"], { status: 1, stderr: "Start blocked: #12 is assigned to someone else.\n" });
+      assert.equal(f.calls().length, 1);
+    });
+  },
+  startNoStartedOption() {
+    fixture([startRead([], "OPEN", parent, [options[0]])], f => {
+      f.run(["start", "12"], { status: 1, stderr: "Start blocked: no Status in the started category.\n" });
       assert.equal(f.calls().length, 1);
     });
   },
@@ -230,7 +347,7 @@ const cases: Record<string, () => void> = {
   },
   usage() {
     fixture([], f => {
-      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue status <number>[,<number>...] <name>\n  quill issue start <number>\n  quill issue --help\n\n--ready skips issues with assignees or linked work and lists them on a claimed: line.\nIt ends with a finished, still open: line for open parents with all sub-issues closed.\n";
+      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue status <number>[,<number>...] <name>\n  quill issue start <number>\n  quill issue --help\n\n--ready skips issues with assignees or linked work and lists them on a claimed: line.\nIt ends with a finished, still open: line for open parents with all sub-issues closed.\nstatus validates all issues first, then writes and prints in chunks of at most 20.\nA failed chunk stops the command and names its issues.\nstart claims the issue, then moves open parents in the same repository to the\nstarted Status without assigning them. It skips parents already started and\nstops at a closed or cross-repository parent. Each moved parent prints a transition.\nRerun start to repair a failed parent walk; the claim stays.\n";
       f.run(["--help"], { stdout: usage });
       f.run(["tree", "428", "--repo", "here"], { stderr: usage, status: 1 });
       f.run(["tree", "-428"], { stderr: usage, status: 1 });

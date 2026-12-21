@@ -89,9 +89,12 @@ in another repository is written `<owner>/<repo>#<n>` or
 `quill issue status 12,13,14 "Under review"` sets GitHub's native issue Status.
 Quote names containing spaces. One GraphQL read fetches the repository options
 and current values. Names match regardless of case. An unknown name or missing
-issue stops the batch before any write. One mutation sets all distinct issues.
-GitHub can apply part of a mutation before reporting an error. Check the issues
-before retrying. Success prints one line per distinct issue in input order,
+issue stops the batch before any write. Mutations set distinct issues in
+chunks of at most 20, in input order. Each successful chunk prints its
+transitions immediately. A failed chunk stops the command with exit `1`
+and names only its issues. GitHub can apply part of a mutation before
+reporting an error. Check the failed chunk's issues before retrying.
+Each transition is
 `#<n> <old Status or none> → <new Status>`.
 
 ## Start an issue
@@ -100,9 +103,19 @@ before retrying. Success prints one line per distinct issue in input order,
 its Status to the repository's first option in the `started` category.
 It prints the same transition as `status`. If you're the sole assignee, only
 Status changes. A closed issue, any other assignee or a missing option stops
-the command before writing. The checks use one read followed by one mutation.
+the command before writing. The claim uses one read followed by one mutation.
 Another user can claim the issue between those requests, and a failed Status
 change can leave the assignment in place.
+
+After the claim, quill walks up the parent chain, setting each open parent
+in the same repository to the same Status. A parent already in the `started`
+category keeps its Status and the walk continues. Parents in another
+repository or closed parents stop the walk. Only the issue passed to
+`start` gets an assignee. Each parent moved prints the same transition
+as `status`. Parents left alone print nothing. If a parent read or write
+fails, the command exits `1` naming the parent. The claim and successful
+transitions stay in place. Rerunning `start` on your claimed issue resumes
+the walk. Dropping or returning an issue leaves its parents' Status as is.
 
 ## Close an issue
 

@@ -176,6 +176,12 @@ Usage:
 
 --ready skips issues with assignees or linked work and lists them on a claimed: line.
 It ends with a finished, still open: line for open parents with all sub-issues closed.
+status validates all issues first, then writes and prints in chunks of at most 20.
+A failed chunk stops the command and names its issues.
+start claims the issue, then moves open parents in the same repository to the
+started Status without assigning them. It skips parents already started and
+stops at a closed or cross-repository parent. Each moved parent prints a transition.
+Rerun start to repair a failed parent walk; the claim stays.
 TEXT
 }
 

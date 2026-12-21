@@ -1149,6 +1149,66 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
         assert(existsSync(locked));
         f.assertBranchRemoved(clean, "c");
       }),
+  "test_worktree.WorktreeContracts.test_parallel_creates_each_record_their_base":
+    () =>
+      worktreeAsync(async (f) => {
+        writeFileSync(join(f.repo, ".gitignore"), "/.worktrees/\n");
+        const start = f.git(["rev-parse", "main"]);
+        const branches = Array.from({ length: 8 }, (_, i) => `feature/p${i}`);
+        const results = await Promise.all(
+          branches.map((branch) => landCapture(spawn(
+            join(f.package, "quill"),
+            ["worktree", "create", "--branch", branch, "--from", "main", "--no-preview"],
+            { cwd: f.repo, env: f.env, stdio: ["ignore", "pipe", "pipe"], timeout: 20000 },
+          ))),
+        );
+        for (const [i, branch] of branches.entries()) {
+          const { status, stdout, stderr } = results[i];
+          assert.equal(status, 0, stdout + stderr);
+          assert.equal(
+            f.git(["config", "--local", "--get", `branch.${branch}.quill-base`]),
+            "main",
+          );
+          assert.equal(
+            f.git(["config", "--local", "--get", `branch.${branch}.quill-start`]),
+            start,
+          );
+        }
+      }),
+  "test_worktree.WorktreeContracts.test_base_record_waits_for_a_released_git_config_lock":
+    () =>
+      worktreeAsync(async (f) => {
+        const lock = join(f.repo, ".git/config.lock");
+        const ready = join(f.root, "ready");
+        const start = f.git(["rev-parse", "main"]);
+        writeFileSync(lock, "");
+        // Start the release timer when create reaches the config write, even on a busy machine.
+        wrapGit(f, `case " $* " in *' rev-parse --path-format=absolute --git-path config '*) touch "$WT_TEST_ROOT/ready";; esac`);
+        const child = spawn(
+          join(f.package, "quill"),
+          ["worktree", "create", "--branch", "feature/waiting", "--from", "main", "--no-preview"],
+          { cwd: f.repo, env: f.env, stdio: ["ignore", "pipe", "pipe"], timeout: 20000 },
+        );
+        const result = landCapture(child);
+        try {
+          await landWait(() => existsSync(ready), child);
+          await Bun.sleep(300);
+          unlinkSync(lock);
+          const { status, stdout, stderr } = await result;
+          assert.equal(status, 0, stdout + stderr);
+          assert.equal(
+            f.git(["config", "--local", "--get", "branch.feature/waiting.quill-base"]),
+            "main",
+          );
+          assert.equal(
+            f.git(["config", "--local", "--get", "branch.feature/waiting.quill-start"]),
+            start,
+          );
+        } finally {
+          if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+          await result;
+        }
+      }),
   "test_worktree.WorktreeContracts.test_base_record_respects_an_existing_git_config_lock":
     () =>
       worktree((f) => {

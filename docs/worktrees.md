@@ -64,8 +64,10 @@ The base is the remote default branch's local name, the local branch named by
 Successful creation exits 0 and prints `Base: <base>` on stdout when it has
 recorded a base. For a commit, detached HEAD, or another ref that does not
 name a local branch, it writes neither key and prints
-`No base recorded: <ref> is not a branch.` A config write failure exits 1,
-leaves both keys unwritten, and reports the path and branch of the kept worktree.
+`No base recorded: <ref> is not a branch.` Create waits up to 2 seconds for
+Git's config lock before reporting a config write failure. A config write failure
+exits 1, leaves both keys unwritten, and reports the path and branch of the kept
+worktree.
 
 For scripted creation, supply the topic or full branch name:
 

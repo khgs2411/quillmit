@@ -161,7 +161,11 @@ wt_record_base() (
 
   # Hold Git's config lock until both keys can be published together.
   zmodload zsh/system || return 1
-  sysopen -w -o creat,excl,cloexec -u lock_fd "$lock_file" || return 1
+  local -F SECONDS=0
+  until sysopen -w -o creat,excl,cloexec -u lock_fd "$lock_file"; do
+    sleep 0.05 || return 1
+    (( SECONDS < 2 )) || return 1
+  done
   trap '[[ -z "$staged_config" ]] || rm -f -- "$staged_config"; rm -f -- "$lock_file"' EXIT
   trap 'exit 1' HUP INT TERM
   staged_config="$(mktemp "$config_file.quill.XXXXXX")" || return 1

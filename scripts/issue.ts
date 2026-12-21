@@ -11,6 +11,7 @@ type TreeIssue = IssueRef & IssueState & {
   linkedBranches: Connection<{ ref: BranchRef | null } | null>;
   closedByPullRequestsReferences: Connection<IssueRef | null> | null;
   subIssues?: Connection<TreeIssue>;
+  subIssuesSummary?: { total: number; completed: number };
 };
 type GraphError = { type?: string; path?: string[] };
 type GraphResponse<T> = { data?: T; errors?: GraphError[] | string };
@@ -35,7 +36,13 @@ const treeQuery = `
           totalCount
           nodes {
             ...TreeIssue
-            subIssues(first: 100) { totalCount nodes { ...TreeIssue } }
+            subIssues(first: 100) {
+              totalCount
+              nodes {
+                ...TreeIssue
+                subIssuesSummary { total completed }
+              }
+            }
           }
         }
       }
@@ -184,15 +191,18 @@ function claimReference(issue: TreeIssue, repo: string): string | undefined {
 }
 
 function isFinishedParent(issue: TreeIssue) {
+  if (issue.state !== "OPEN") return false;
+  const summary = issue.subIssuesSummary;
+  if (summary) return summary.total > 0 && summary.total === summary.completed;
   const children = issue.subIssues;
-  return issue.state === "OPEN" && children !== undefined && children.totalCount > 0
+  return children !== undefined && children.totalCount > 0
     && children.totalCount === children.nodes.length
     && children.nodes.every(child => child.state === "CLOSED");
 }
 
 function printReady(root: TreeIssue, repo: string, bodies: boolean) {
   const eligible = (issue: TreeIssue) => issue.state === "OPEN" && issue.issueDependenciesSummary.blockedBy === 0;
-  const leaf = (issue: TreeIssue) => !issue.subIssues?.totalCount;
+  const leaf = (issue: TreeIssue) => !(issue.subIssues?.totalCount ?? issue.subIssuesSummary?.total);
   const children = root.subIssues!.nodes;
   const claimed: string[] = [];
   let printed = false;
@@ -219,7 +229,8 @@ function printReady(root: TreeIssue, repo: string, bodies: boolean) {
   }
   if (!printed) console.log(`No ready issues under #${root.number}.`);
   if (claimed.length) console.log(`claimed: ${claimed.join(", ")}`);
-  const finished = [root, ...children].filter(isFinishedParent).map(issue => issueReference(issue, repo));
+  const finished = [root, ...children, ...children.flatMap(child => child.subIssues!.nodes)]
+    .filter(isFinishedParent).map(issue => issueReference(issue, repo));
   if (finished.length) console.log(`finished, still open: ${finished.join(", ")}`);
 }
 

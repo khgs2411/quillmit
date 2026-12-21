@@ -341,6 +341,56 @@ const cases: Record<string, () => void> = {
       assert.equal(f.calls().length, 1);
     });
   },
+  finishedSecondLevelParent() {
+    const response = treeResponse(issue(428, "Root", { subIssues: page([
+      issue(430, "Parent", { subIssues: page([
+        issue(432, "Finished", { subIssues: undefined, subIssuesSummary: { total: 2, completed: 2 } }),
+        issue(433, "Closed parent", { ...closed, subIssues: undefined, subIssuesSummary: { total: 1, completed: 1 } }),
+      ]) }),
+    ]) }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], {
+        stdout: "No ready issues under #428.\nfinished, still open: #432\n",
+      });
+      const calls = f.calls();
+      assert.equal(calls.length, 1);
+      const query = calls[0].args.find(arg => arg.startsWith("query="))!;
+      assert.match(query, /subIssues\(first: 100\)\s*\{\s*totalCount\s*nodes\s*\{\s*\.\.\.TreeIssue\s*subIssuesSummary\s*\{\s*total completed\s*\}/);
+      assert.equal([...query.matchAll(/subIssues\(first: 100\)/g)].length, 2);
+    });
+  },
+  claimedFinishedSecondLevelParent() {
+    const response = treeResponse(issue(428, "Root", { subIssues: page([
+      issue(430, "Parent", { subIssues: page([
+        issue(432, "Finished", {
+          repository: outside, assignees: page([{ login: "alex" }]),
+          subIssues: undefined, subIssuesSummary: { total: 1, completed: 1 },
+        }),
+      ]) }),
+    ]) }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], {
+        stdout: "No ready issues under #428.\nfinished, still open: other/project#432\n",
+      });
+      assert.equal(f.calls().length, 1);
+    });
+  },
+  unfinishedSecondLevelParents() {
+    const response = treeResponse(issue(428, "Root", { subIssues: page([
+      issue(430, "Parent", { subIssues: page([
+        issue(432, "Unfinished", { subIssues: undefined, subIssuesSummary: { total: 2, completed: 1 } }),
+        issue(433, "Unfinished and claimed", {
+          linkedBranches: page([linkedBranch("feature/claimed")]),
+          subIssues: undefined, subIssuesSummary: { total: 1, completed: 0 },
+        }),
+        issue(434, "Ready", { subIssues: undefined, subIssuesSummary: { total: 0, completed: 0 } }),
+      ]) }),
+    ]) }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], { stdout: "#430 Parent\n  #434 Ready\n" });
+      assert.equal(f.calls().length, 1);
+    });
+  },
   cascade() {
     for (const { children, reason, stateReason } of [
       { children: [notPlanned, closed], reason: "completed", stateReason: "COMPLETED" },

@@ -132,8 +132,9 @@ Every command, safety check and output line: [Worktrees](docs/worktrees.md).
 
 `quill issue tree <n>` prints an issue, its sub-issues and their open blockers
 as one outline, cheaper for an agent than a `gh` call per issue. `--ready`
-lists the issues free to start, and `close <n> --cascade` closes the parents a
-close finishes. See [Issue trees](docs/issues.md).
+lists the issues free to start, `start <n>` claims one and moves its parents to
+In progress, and `close <n> --cascade` closes the parents a close finishes. See
+[Issue trees](docs/issues.md).
 
 ## Agents
 

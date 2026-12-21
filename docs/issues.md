@@ -44,8 +44,10 @@ indented two spaces per level, in GitHub's sub-issue order:
   prints `… <n> more not shown` one indent deeper. A third level is read by
   running `tree` on the issue above it.
 
-`--ready` prints only the **ready issues**: open, unassigned, with nothing beneath them as
-read, and with every blocker on them and on each ancestor in the tree closed.
+`--ready` prints only the **ready issues**: open, unassigned, with no sub-issues,
+and with every blocker on them and on each ancestor in the tree closed.
+At the second level, quill reads sub-issue counts without reading the issues
+themselves. Parents with open sub-issues below that level are omitted.
 GitHub doesn't carry a parent's blockers down, so quill checks each ancestor.
 They print grouped under their parent; `--bodies` works with it and `--all`
 has no effect:
@@ -59,8 +61,9 @@ With none ready, it prints `No ready issues under #<root>.` and exits `0`.
 
 An issue someone has started is **claimed**: it has an assignee, a linked branch (from
 `gh issue develop`, say), or an open pull request that will close it. A claimed
-issue is left out of the ready list and named on a line after it, with its
-first pull request, first branch or first assignee, in that order of preference.
+issue with no sub-issues is left out of the ready list and named on a line after
+it, with its first pull request, first branch or first assignee, in that order
+of preference.
 
 ```text
 claimed: #433 (pull request #451), #434 (branch feature/floor-measure), #435 (assignee @alex)
@@ -68,8 +71,9 @@ claimed: #433 (pull request #451), #434 (branch feature/floor-measure), #435 (as
 
 A **finished parent** is an open issue whose sub-issues are all closed, which
 happens when a pull request's `Closes #n` closes the last one: GitHub doesn't
-close the parent. `--ready` names those it read in full (the root and the first
-level) on the last line:
+close the parent. `--ready` names finished parents at the root and first level
+when it read all their sub-issues, and at the second level using the sub-issue
+counts, on the last line:
 
 ```text
 finished, still open: #441

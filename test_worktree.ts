@@ -1239,11 +1239,12 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
   "test_worktree.WorktreeContracts.test_create_lock_timeout_leaves_repository_unchanged":
     () => worktreeAsync(async (f) => {
       const before = f.git(["show-ref"]);
+      f.env.QUILL_TEST_WORKTREE_LOCK_TIMEOUT = "0.5";
       await withWorktreeLock(f, true, async () => {
         const result = f.process(["create", "--branch", "blocked", "--from", "HEAD"]);
         assert.equal(result.status, 1, result.stdout + result.stderr);
         assert.equal(result.stdout, "");
-        assert.equal(result.stderr, "Creation blocked: could not acquire the worktree lock within 5 seconds. Retry after other worktree commands finish; check the repository Git directory if it persists.\n");
+        assert.equal(result.stderr, "Creation blocked: could not acquire the worktree lock within 0.5 seconds. Retry after other worktree commands finish; check the repository Git directory if it persists.\n");
         assert.equal(f.git(["show-ref"]), before);
         assert(!existsSync(join(f.repo, ".gitignore")));
         assert(!existsSync(join(f.repo, ".worktrees")));
@@ -1251,11 +1252,12 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
     }),
   "test_worktree.WorktreeContracts.test_inventory_lock_timeout_blocks_list":
     () => worktreeAsync(async (f) => {
+      f.env.QUILL_TEST_WORKTREE_LOCK_TIMEOUT = "0.5";
       await withWorktreeLock(f, false, async () => {
         const result = f.process(["list"]);
         assert.equal(result.status, 1, result.stdout + result.stderr);
         assert.equal(result.stdout, "");
-        assert.equal(result.stderr, "Worktree command blocked: could not acquire the worktree lock within 5 seconds. Retry after other worktree commands finish; check the repository Git directory if it persists.\n");
+        assert.equal(result.stderr, "Worktree command blocked: could not acquire the worktree lock within 0.5 seconds. Retry after other worktree commands finish; check the repository Git directory if it persists.\n");
       });
     }),
   "test_worktree.WorktreeContracts.test_killed_create_releases_worktree_lock":

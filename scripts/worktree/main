@@ -67,12 +67,13 @@ wt_validate_flags() {
 
 wt_lock() {
   local prefix="$1"
+  local timeout="${QUILL_TEST_WORKTREE_LOCK_TIMEOUT:-60}"
   shift
   # Keep the lock file in place so every caller locks the same inode.
   { zmodload zsh/system &&
     { [[ -f "$WT_WORKTREE_LOCK" ]] || : >> "$WT_WORKTREE_LOCK"; } &&
-    zsystem flock -t 5 -i 0.05 -f lock_fd "$@" "$WT_WORKTREE_LOCK"; } 2>/dev/null ||
-    wt_fail "$prefix blocked: could not acquire the worktree lock within 5 seconds. Retry after other worktree commands finish; check the repository Git directory if it persists."
+    zsystem flock -t "$timeout" -i 0.05 -f lock_fd "$@" "$WT_WORKTREE_LOCK"; } 2>/dev/null ||
+    wt_fail "$prefix blocked: could not acquire the worktree lock within $timeout seconds. Retry after other worktree commands finish; check the repository Git directory if it persists."
 }
 
 wt_inventory() {

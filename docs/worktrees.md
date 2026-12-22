@@ -69,6 +69,23 @@ Git's config lock before reporting a config write failure. A config write failur
 exits 1, leaves both keys unwritten, and reports the path and branch of the kept
 worktree.
 
+Parallel Quillmit worktree commands use a kernel lock in the repository's common
+Git directory, shared by the main and all linked worktrees. Creation takes an
+exclusive lock for its final destination check and `git worktree add`. Worktree
+inventory reads (including those in `land` and `sweep`) take a shared lock and
+wait for creation to finish. The kernel releases the lock when its holder exits,
+even if killed. Git commands run outside Quillmit do not participate.
+
+Each lock acquisition waits up to 60 seconds. If acquisition fails, the command
+exits 1 with one of these diagnostics on stderr. A create that cannot acquire
+the lock leaves the branch, worktree and root `.gitignore` unchanged.
+
+```text
+Creation blocked: could not acquire the worktree lock within 60 seconds. Retry after other worktree commands finish; check the repository Git directory if it persists.
+Worktree command blocked: could not acquire the worktree lock within 60 seconds. Retry after other worktree commands finish; check the repository Git directory if it persists.
+Worktree command blocked: could not find the common Git directory. Check the repository.
+```
+
 For scripted creation, supply the topic or full branch name:
 
 ```sh

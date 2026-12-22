@@ -394,6 +394,32 @@ async function landWait(
   }
 }
 
+async function withWorktreeLock(
+  f: WorktreeFixture,
+  shared: boolean,
+  run: (release: () => Promise<void>) => Promise<void>,
+) {
+  const lock = join(f.repo, ".git/quill-worktree.lock");
+  const ready = join(f.root, "lock-ready");
+  appendFileSync(lock, "");
+  const holder = spawn("/bin/zsh", ["-fc", `zmodload zsh/system && zsystem flock ${shared ? "-r" : ""} "$1" && : > "$2" && read -r release`, "lock-holder", lock, ready], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const result = landCapture(holder);
+  const release = async () => {
+    holder.stdin!.end("release\n");
+    const done = await result;
+    assert.equal(done.status, 0, done.stderr);
+  };
+  try {
+    await landWait(() => existsSync(ready), holder);
+    await run(release);
+  } finally {
+    if (holder.exitCode === null && holder.signalCode === null) holder.kill("SIGKILL");
+    await result;
+  }
+}
+
 async function landAwaitResult<T>(
   result: Promise<T>,
   timeout: number,
@@ -1175,6 +1201,87 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
           );
         }
       }),
+  "test_worktree.WorktreeContracts.test_worktree_commands_wait_for_an_exclusive_lock":
+    () => worktreeAsync(async (f) => {
+      const linked = f.create("existing");
+      await withWorktreeLock(f, false, async (release) => {
+        wrapGit(f, `case " $* " in *' rev-parse --show-toplevel '*) touch "$WT_TEST_ROOT/$WT_WAITER-ready";; *' worktree list '*) [ -e "$WT_TEST_ROOT/releasing" ] || exit 99;; esac`);
+        const waiters = [
+          { name: "create", args: ["create", "--branch", "waiting", "--from", "HEAD"], cwd: linked },
+          { name: "list", args: ["list"], cwd: f.repo },
+        ].map(({ name, args, cwd }) => {
+          const child = spawn(join(f.package, "quill"), ["worktree", ...args], {
+            cwd, env: { ...f.env, WT_WAITER: name }, stdio: ["ignore", "pipe", "pipe"], timeout: 20000,
+          });
+          return { name, child, result: landCapture(child) };
+        });
+        try {
+          for (const { name, child } of waiters) {
+            await landWait(() => existsSync(join(f.root, `${name}-ready`)), child);
+          }
+          await Bun.sleep(300);
+          for (const { child } of waiters) assert.equal(child.exitCode, null);
+          writeFileSync(join(f.root, "releasing"), "");
+          await release();
+          for (const { result } of waiters) {
+            const done = await result;
+            assert.equal(done.status, 0, done.stdout + done.stderr);
+          }
+          assert(existsSync(join(f.repo, ".worktrees/waiting")));
+        } finally {
+          for (const { child, result } of waiters) {
+            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+            await result;
+          }
+        }
+      });
+    }),
+  "test_worktree.WorktreeContracts.test_create_lock_timeout_leaves_repository_unchanged":
+    () => worktreeAsync(async (f) => {
+      const before = f.git(["show-ref"]);
+      f.env.QUILL_TEST_WORKTREE_LOCK_TIMEOUT = "0.5";
+      await withWorktreeLock(f, true, async () => {
+        const result = f.process(["create", "--branch", "blocked", "--from", "HEAD"]);
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.equal(result.stdout, "");
+        assert.equal(result.stderr, "Creation blocked: could not acquire the worktree lock within 0.5 seconds. Retry after other worktree commands finish; check the repository Git directory if it persists.\n");
+        assert.equal(f.git(["show-ref"]), before);
+        assert(!existsSync(join(f.repo, ".gitignore")));
+        assert(!existsSync(join(f.repo, ".worktrees")));
+      });
+    }),
+  "test_worktree.WorktreeContracts.test_inventory_lock_timeout_blocks_list":
+    () => worktreeAsync(async (f) => {
+      f.env.QUILL_TEST_WORKTREE_LOCK_TIMEOUT = "0.5";
+      await withWorktreeLock(f, false, async () => {
+        const result = f.process(["list"]);
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.equal(result.stdout, "");
+        assert.equal(result.stderr, "Worktree command blocked: could not acquire the worktree lock within 0.5 seconds. Retry after other worktree commands finish; check the repository Git directory if it persists.\n");
+      });
+    }),
+  "test_worktree.WorktreeContracts.test_killed_create_releases_worktree_lock":
+    () => worktreeAsync(async (f) => {
+      wrapGit(f, `case " $* " in *' worktree add '*blocked*) touch "$WT_TEST_ROOT/ready"; while [ ! -e "$WT_TEST_ROOT/release" ]; do sleep 0.05; done; exit 1;; esac`);
+      const child = spawn(join(f.package, "quill"), ["worktree", "create", "--branch", "blocked", "--from", "HEAD"], {
+        cwd: f.repo, env: f.env, stdio: ["ignore", "pipe", "pipe"], timeout: 20000,
+      });
+      const result = landCapture(child);
+      try {
+        await landWait(() => existsSync(join(f.root, "ready")), child);
+        const probe = spawnSync("/bin/zsh", ["-fc", 'zmodload zsh/system && zsystem flock -r -t 0.1 -i 0.05 "$1"', "probe", join(f.repo, ".git/quill-worktree.lock")]);
+        assert.equal(probe.status, 2, probe.stderr.toString());
+        child.kill("SIGKILL");
+        writeFileSync(join(f.root, "release"), "");
+        await result;
+        f.create("after-kill");
+        assert(existsSync(join(f.repo, ".worktrees/after-kill")));
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        writeFileSync(join(f.root, "release"), "");
+        await result;
+      }
+    }),
   "test_worktree.WorktreeContracts.test_base_record_waits_for_a_released_git_config_lock":
     () =>
       worktreeAsync(async (f) => {

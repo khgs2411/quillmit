@@ -44,10 +44,12 @@ indented two spaces per level, in GitHub's sub-issue order:
   prints `… <n> more not shown` one indent deeper. A third level is read by
   running `tree` on the issue above it.
 
-`--ready` prints only the **ready issues**: open, unassigned, with no sub-issues,
-and with every blocker on them and on each ancestor in the tree closed.
+`--ready` prints only the **ready issues**: open, unclaimed, with no sub-issues,
+with every blocker on them and on each ancestor in the tree closed, and with
+no Status in the `started` category.
 At the second level, quill reads sub-issue counts without reading the issues
-themselves. Parents with open sub-issues below that level are omitted.
+themselves. Parents with open sub-issues below that level are excluded from
+the ready list.
 GitHub doesn't carry a parent's blockers down, so quill checks each ancestor.
 They print grouped under their parent; `--bodies` works with it and `--all`
 has no effect:
@@ -67,6 +69,23 @@ of preference.
 
 ```text
 claimed: #433 (pull request #451), #434 (branch feature/floor-measure), #435 (assignee @alex)
+```
+
+`--ready` reads Status in the same tree request. Open issues whose blockers
+and ancestors' blockers are closed appear on a `started:` line if their
+Status category is `started` and they have no sub-issues or are second-level
+parents with unfinished sub-issues. A claimed issue with no sub-issues
+appears on `claimed:` only. A finished parent appears on
+`finished, still open:` only. The root and first-level parents still group
+their ready sub-issues regardless of Status. An issue with no Status is
+eligible for the ready list under the other readiness rules.
+
+The `started:` line follows `claimed:`, when present, and precedes the
+finished parents. References appear in tree order, separated by `, `, with
+the repository prefix for issues in other repositories. An empty line is omitted.
+
+```text
+started: #436, other/project#437
 ```
 
 A **finished parent** is an open issue whose sub-issues are all closed, which

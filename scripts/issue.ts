@@ -2,9 +2,11 @@ type IssueRef = { number: number; repository: { nameWithOwner: string } };
 type IssueState = { state: "OPEN" | "CLOSED"; stateReason: string | null };
 type Connection<T> = { totalCount: number; nodes: T[] };
 type BranchRef = { name: string; repository: IssueRef["repository"] };
+type IssueStatus = { name: string; category: { key: string } };
 type TreeIssue = IssueRef & IssueState & {
   title: string;
   body: string;
+  status: IssueStatus | null;
   blockedBy: Connection<IssueRef & IssueState>;
   issueDependenciesSummary: { blockedBy: number };
   assignees: { nodes: { login: string }[] };
@@ -50,6 +52,7 @@ const treeQuery = `
   }
   fragment TreeIssue on Issue {
     number title body state stateReason repository { nameWithOwner }
+    status { name category { key } }
     blockedBy(first: 20) { totalCount nodes { number state repository { nameWithOwner } } }
     issueDependenciesSummary { blockedBy }
     assignees(first: 1) { nodes { login } }
@@ -205,6 +208,7 @@ function printReady(root: TreeIssue, repo: string, bodies: boolean) {
   const leaf = (issue: TreeIssue) => !(issue.subIssues?.totalCount ?? issue.subIssuesSummary?.total);
   const children = root.subIssues!.nodes;
   const claimed: string[] = [];
+  const started = new Set<TreeIssue>();
   let printed = false;
   if (eligible(root)) {
     const eligibleChildren = children.filter(eligible);
@@ -212,9 +216,14 @@ function printReady(root: TreeIssue, repo: string, bodies: boolean) {
     for (const parent of groups) {
       const candidates = parent === root ? eligibleChildren : parent.subIssues!.nodes.filter(eligible);
       const ready: TreeIssue[] = [];
-      for (const issue of candidates.filter(leaf)) {
+      for (const issue of candidates) {
+        if (!leaf(issue)) {
+          if (parent !== root && issue.status?.category.key === "started" && !isFinishedParent(issue)) started.add(issue);
+          continue;
+        }
         const claim = claimReference(issue, repo);
         if (claim) claimed.push(`${issueReference(issue, repo)} (${claim})`);
+        else if (issue.status?.category.key === "started") started.add(issue);
         else ready.push(issue);
       }
       if (!ready.length) continue;
@@ -229,6 +238,9 @@ function printReady(root: TreeIssue, repo: string, bodies: boolean) {
   }
   if (!printed) console.log(`No ready issues under #${root.number}.`);
   if (claimed.length) console.log(`claimed: ${claimed.join(", ")}`);
+  const startedRefs = children.flatMap(child => [child, ...child.subIssues!.nodes])
+    .filter(issue => started.has(issue)).map(issue => issueReference(issue, repo));
+  if (startedRefs.length) console.log(`started: ${startedRefs.join(", ")}`);
   const finished = [root, ...children, ...children.flatMap(child => child.subIssues!.nodes)]
     .filter(isFinishedParent).map(issue => issueReference(issue, repo));
   if (finished.length) console.log(`finished, still open: ${finished.join(", ")}`);
@@ -244,11 +256,11 @@ function tree(number: number, flags: string[]) {
   else printOutline(root, repo, bodies, flags.includes("--all"));
 }
 
-type StatusOption = { id: string; name: string; category: { key: string } };
+type StatusOption = IssueStatus & { id: string };
 type StatusTarget = { id: string; status: { name: string } | null };
 
 type StartTarget = StatusTarget & ParentedTarget & { assignees: Connection<{ id: string }> };
-type StatusParent = ParentedTarget & { status: { name: string; category: { key: string } } | null };
+type StatusParent = ParentedTarget & { status: IssueStatus | null };
 const statusParentQuery = `
   query($id: ID!) {
     node(id: $id) {

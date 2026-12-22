@@ -57,7 +57,7 @@ A GitHub issue, its sub-issues and theirs, with the blocked-by links between the
 _Avoid_: hierarchy, epic
 
 **Ready issue**:
-An open issue in an **Issue tree** with nothing beneath it as read, whose own blockers and every ancestor's blockers are closed, and that is not a **Claimed issue**.
+An open issue in an **Issue tree** with nothing beneath it as read, whose own blockers and every ancestor's blockers are closed, and that is neither a **Claimed issue** nor in a `started` **Status**.
 _Avoid_: free, unblocked, available
 
 **Status**:
@@ -65,7 +65,7 @@ GitHub's native Status of an issue: one of the options the repository holds, eac
 _Avoid_: column, stage (an issue's open or closed state is not its Status)
 
 **Claimed issue**:
-An open issue with an assignee, with a branch linked to it, or with an open pull request that will close it: someone has started it. A parent that `start` moved to a `started` **Status** is in progress through its sub-issues and is not claimed.
+An open issue with an assignee, with a branch linked to it, or with an open pull request that will close it: someone has started it. A parent that `start` moved to a `started` **Status** is in progress through its sub-issues and is not claimed. `tree --ready` names it apart from claimed issues.
 _Avoid_: in progress, taken, assigned
 
 **Finished parent**:

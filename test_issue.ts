@@ -10,7 +10,7 @@ const page = <T>(nodes: T[], totalCount = nodes.length) => ({ nodes, totalCount 
 const pullRequest = (number: number, repo = repository) => ({ number, repository: repo });
 const linkedBranch = (name: string, repo = repository) => ({ ref: { name, repository: repo } });
 const issue = (number: number, title: string, extra = {}) => ({
-  number, title, repository, state: "OPEN", stateReason: null, body: "",
+  number, title, repository, state: "OPEN", stateReason: null, body: "", status: null,
   assignees: page([]), linkedBranches: page([]), closedByPullRequestsReferences: page([]),
   blockedBy: page([]), issueDependenciesSummary: { blockedBy: 0 }, subIssues: page([]), ...extra,
 });
@@ -347,7 +347,7 @@ const cases: Record<string, () => void> = {
   },
   usage() {
     fixture([], f => {
-      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue status <number>[,<number>...] <name>\n  quill issue start <number>\n  quill issue --help\n\n--ready skips issues with assignees or linked work and lists them on a claimed: line.\nIt ends with a finished, still open: line for open parents with all sub-issues closed.\nstatus validates all issues first, then writes and prints in chunks of at most 20.\nA failed chunk stops the command and names its issues.\nstart claims the issue, then moves open parents in the same repository to the\nstarted Status without assigning them. It skips parents already started and\nstops at a closed or cross-repository parent. Each moved parent prints a transition.\nRerun start to repair a failed parent walk; the claim stays.\n";
+      const usage = "Usage:\n  quill issue tree <number> [--ready] [--bodies] [--all]\n  quill issue close <number> [--reason completed|not-planned] [--comment-file <path>|-] [--cascade]\n  quill issue move <number> (--after <sibling> | --before <sibling>)\n  quill issue status <number>[,<number>...] <name>\n  quill issue start <number>\n  quill issue --help\n\n--ready skips leaves with assignees or linked work (claimed:).\nIt skips leaves in the started Status category and names them on started: unless\nclaimed. Started second-level parents with unfinished sub-issues also appear there.\nThe root and first-level parents still group their ready sub-issues.\nIt ends with a finished, still open: line for open parents with all sub-issues closed.\nstatus validates all issues first, then writes and prints in chunks of at most 20.\nA failed chunk stops the command and names its issues.\nstart claims the issue, then moves open parents in the same repository to the\nstarted Status without assigning them. It skips parents already started and\nstops at a closed or cross-repository parent. Each moved parent prints a transition.\nRerun start to repair a failed parent walk; the claim stays.\n";
       f.run(["--help"], { stdout: usage });
       f.run(["tree", "428", "--repo", "here"], { stderr: usage, status: 1 });
       f.run(["tree", "-428"], { stderr: usage, status: 1 });
@@ -381,6 +381,93 @@ const cases: Record<string, () => void> = {
       assert.equal(f.calls().length, 5);
       const calls = f.calls();
       for (const call of calls) assert.deepEqual(call, calls[0]);
+    });
+  },
+  startedLeaf() {
+    const response = treeResponse(issue(428, "Root", { subIssues: page([
+      issue(430, "Started", { status: options[1] }),
+    ]) }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], {
+        stdout: "No ready issues under #428.\nstarted: #430\n",
+      });
+      const calls = f.calls();
+      assert.equal(calls.length, 1);
+      const query = calls[0].args.find(arg => arg.startsWith("query="))!;
+      assert.match(query, /fragment TreeIssue on Issue\s*\{[^]*?status\s*\{\s*name category\s*\{\s*key\s*\}\s*\}/);
+    });
+  },
+  startedSecondLevelParents() {
+    const response = treeResponse(issue(428, "Root", { subIssues: page([
+      issue(430, "Parent", { subIssues: page([
+        issue(439, "Unfinished", { status: options[1], subIssues: undefined, subIssuesSummary: { total: 2, completed: 1 } }),
+        issue(432, "Unfinished with linked work", {
+          repository: outside, status: options[2], linkedBranches: page([linkedBranch("feature/claimed")]),
+          subIssues: undefined, subIssuesSummary: { total: 1, completed: 0 },
+        }),
+        issue(434, "Started leaf", { status: options[1], subIssues: undefined, subIssuesSummary: { total: 0, completed: 0 } }),
+      ]) }),
+      issue(429, "Started first-level leaf", { status: options[1] }),
+    ]) }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], {
+        stdout: "No ready issues under #428.\nstarted: #439, other/project#432, #434, #429\n",
+      });
+    });
+  },
+  startedGroupingParents() {
+    const response = treeResponse(issue(428, "Root", { status: options[1], subIssues: page([
+      issue(430, "Parent", { status: options[2], subIssues: page([
+        issue(432, "Todo", { status: options[0] }),
+      ]) }),
+    ]) }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], { stdout: "#430 Parent\n  #432 Todo\n" });
+    });
+  },
+  startedPrecedence() {
+    const response = treeResponse(issue(428, "Root", { subIssues: page([
+      issue(430, "Claimed", { status: options[1], assignees: page([{ login: "alex" }]) }),
+      issue(431, "Started", { status: options[1] }),
+      issue(433, "Parent", { subIssues: page([
+        issue(441, "Finished", { status: options[2], subIssues: undefined, subIssuesSummary: { total: 1, completed: 1 } }),
+      ]) }),
+    ]) }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], {
+        stdout: "No ready issues under #428.\nclaimed: #430 (assignee @alex)\nstarted: #431\nfinished, still open: #441\n",
+      });
+    });
+  },
+  readyStatusCategories() {
+    const response = treeResponse(issue(428, "Root", { subIssues: page([
+      issue(430, "Todo", { status: options[0] }),
+      issue(431, "Backlog", { status: { name: "Active", category: { key: "backlog" } } }),
+      issue(432, "Custom started option", { status: { name: "Todo", category: { key: "started" } } }),
+    ]) }));
+    fixture([{ response }], f => {
+      f.run(["tree", "428", "--ready"], { stdout: "#428 Root\n  #430 Todo\n  #431 Backlog\nstarted: #432\n" });
+    });
+  },
+  readyWithoutStatus() {
+    fixture([{ response: treeResponse(root) }], f => {
+      f.run(["tree", "428", "--ready"], { stdout: "#430 Parent\n  #432 First\n" });
+    });
+  },
+  startedBlocked() {
+    const blocked = { issueDependenciesSummary: { blockedBy: 1 } };
+    const tree = issue(428, "Root", { subIssues: page([
+      issue(430, "Blocked leaf", { ...blocked, status: options[1] }),
+      issue(431, "Blocked parent", { ...blocked, subIssues: page([issue(432, "Started", { status: options[1] })]) }),
+      issue(433, "Parent", { subIssues: page([
+        issue(434, "Blocked second-level parent", { ...blocked, status: options[1], subIssues: undefined, subIssuesSummary: { total: 2, completed: 1 } }),
+        issue(435, "Closed started issue", { ...closed, status: options[1] }),
+      ]) }),
+      issue(436, "Started", { status: options[1] }),
+    ]) });
+    fixture([{ response: treeResponse(tree) }, { response: treeResponse({ ...tree, ...blocked }) }], f => {
+      f.run(["tree", "428", "--ready"], { stdout: "No ready issues under #428.\nstarted: #436\n" });
+      f.run(["tree", "428", "--ready"], { stdout: "No ready issues under #428.\n" });
     });
   },
   claimed() {

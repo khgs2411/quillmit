@@ -174,7 +174,10 @@ Usage:
   quill issue start <number>
   quill issue --help
 
---ready skips issues with assignees or linked work and lists them on a claimed: line.
+--ready skips leaves with assignees or linked work (claimed:).
+It skips leaves in the started Status category and names them on started: unless
+claimed. Started second-level parents with unfinished sub-issues also appear there.
+The root and first-level parents still group their ready sub-issues.
 It ends with a finished, still open: line for open parents with all sub-issues closed.
 status validates all issues first, then writes and prints in chunks of at most 20.
 A failed chunk stops the command and names its issues.

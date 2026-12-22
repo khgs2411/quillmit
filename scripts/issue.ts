@@ -18,9 +18,9 @@ type GraphResponse<T> = { data?: T; errors?: GraphError[] | string };
 type GhResult = { status: number; stdout: string; stderr: string };
 type IssueId = { id: string; number: number };
 type ParentedIssue = { id: string; parent: IssueId | null };
-type CloseIssueRef = IssueId & IssueRef;
-type CloseTarget = CloseIssueRef & { state: IssueState["state"]; parent: CloseIssueRef | null };
-type CascadeParent = CloseTarget & { subIssues: Connection<IssueState> };
+type IssueIdentity = IssueId & IssueRef;
+type ParentedTarget = IssueIdentity & { state: IssueState["state"]; parent: IssueIdentity | null };
+type CascadeParent = ParentedTarget & { subIssues: Connection<IssueState> };
 const closeReasons = {
   completed: { api: "COMPLETED", label: "completed" },
   "not-planned": { api: "NOT_PLANNED", label: "not planned" },
@@ -64,14 +64,14 @@ const treeQuery = `
   }
 `;
 const repositoryFields = ["-F", "owner={owner}", "-F", "repo={repo}"];
-const closeIssueFields = `
+const parentedIssueFields = `
   id number state repository { nameWithOwner }
   parent { id number repository { nameWithOwner } }
 `;
 const closeTargetQuery = `
   query($owner: String!, $repo: String!, $number: Int!) {
     repository(owner: $owner, name: $repo) {
-      issue(number: $number) { ${closeIssueFields} }
+      issue(number: $number) { ${parentedIssueFields} }
     }
   }
 `;
@@ -79,7 +79,7 @@ const cascadeParentQuery = `
   query($id: ID!) {
     node(id: $id) {
       ... on Issue {
-        ${closeIssueFields}
+        ${parentedIssueFields}
         subIssues(first: 100) { totalCount nodes { state stateReason } }
       }
     }
@@ -247,7 +247,18 @@ function tree(number: number, flags: string[]) {
 type StatusOption = { id: string; name: string; category: { key: string } };
 type StatusTarget = { id: string; status: { name: string } | null };
 
-type StartTarget = StatusTarget & { state: IssueState["state"]; assignees: Connection<{ id: string }> };
+type StartTarget = StatusTarget & ParentedTarget & { assignees: Connection<{ id: string }> };
+type StatusParent = ParentedTarget & { status: { name: string; category: { key: string } } | null };
+const statusParentQuery = `
+  query($id: ID!) {
+    node(id: $id) {
+      ... on Issue {
+        ${parentedIssueFields}
+        status { name category { key } }
+      }
+    }
+  }
+`;
 
 function startAssignment(issue: StartTarget, n: number, viewer: string) {
   if (issue.state === "CLOSED") throw new IssueError(`Start blocked: #${n} is closed.`);
@@ -264,13 +275,13 @@ function setStatus(numbers: number[], name?: string) {
   const ref = numbers.map(n => `#${n}`).join(",");
   const aliases = Object.fromEntries(numbers.map(n => [`i${n}`, n]));
   checkGh();
-  const claimFields = start ? "state assignees(first: 100) { totalCount nodes { id } }" : "";
+  const claimFields = start ? `${parentedIssueFields} assignees(first: 100) { totalCount nodes { id } }` : "id";
   const query = `
     query($owner: String!, $repo: String!) {
       ${start ? "viewer { id }" : ""}
       repository(owner: $owner, name: $repo) {
         planningStatuses(first: 100) { nodes { id name category { key } } }
-        ${numbers.map(n => `i${n}: issue(number: ${n}) { id status { name } ${claimFields} }`).join("\n")}
+        ${numbers.map(n => `i${n}: issue(number: ${n}) { status { name } ${claimFields} }`).join("\n")}
       }
     }
   `;
@@ -284,13 +295,41 @@ function setStatus(numbers: number[], name?: string) {
     throw new IssueError(`Unknown Status '${name}'. Options: ${options.map(o => o.name).join(", ")}.`);
   }
   const targets = numbers.map(n => ({ n, issue: requireIssue(repository[`i${n}`], n) }));
-  const assign = start && startAssignment(targets[0].issue as StartTarget, numbers[0], viewer.id);
-  const assignment = assign ? `
+  if (start) {
+    const issue = targets[0].issue as StartTarget;
+    const assign = startAssignment(issue, numbers[0], viewer.id);
+    writeStatus(command, targets, option, assign ? viewer.id : undefined);
+    startParents(issue.parent, issue.repository.nameWithOwner, option);
+    return;
+  }
+  for (let offset = 0; offset < targets.length; offset += 20) {
+    writeStatus(command, targets.slice(offset, offset + 20), option);
+  }
+}
+
+function startParents(parent: IssueIdentity | null, repo: string, option: StatusOption) {
+  while (parent && parent.repository.nameWithOwner === repo) {
+    const { node } = graphql<{ node: StatusParent | { id?: never } | null }>(
+      "Start", parent.number, statusParentQuery, ["-f", `id=${parent.id}`],
+    );
+    const issue = requireIssue(node?.id ? node : null, parent.number);
+    if (issue.state === "CLOSED" || issue.repository.nameWithOwner !== repo) return;
+    if (issue.status?.category.key !== "started") {
+      writeStatus("Start", [{ n: issue.number, issue }], option);
+    }
+    parent = issue.parent;
+  }
+}
+
+function writeStatus(command: string, targets: { n: number; issue: StatusTarget }[], option: StatusOption, assignee?: string) {
+  const numbers = targets.map(({ n }) => n);
+  const ref = numbers.map(n => `#${n}`).join(",");
+  const assignment = assignee ? `
     addAssigneesToAssignable(input: { assignableId: $i${numbers[0]}, assigneeIds: [$viewer] }) {
       assignable { ... on Issue { assignees(first: 100) { nodes { id } } } }
     }` : "";
   const mutation = `
-    mutation(${assign ? "$viewer: ID!," : ""} $status: ID!, ${numbers.map(n => `$i${n}: ID!`).join(", ")}) {
+    mutation(${assignee ? "$viewer: ID!," : ""} $status: ID!, ${numbers.map(n => `$i${n}: ID!`).join(", ")}) {
       ${assignment}
       ${numbers.map(n => `i${n}: setIssueStatus(input: { issueId: $i${n}, statusId: $status }) {
         issue { status { id } }
@@ -298,7 +337,7 @@ function setStatus(numbers: number[], name?: string) {
     }
   `;
   const fields = targets.flatMap(({ n, issue }) => ["-f", `i${n}=${issue.id}`]);
-  if (assign) fields.push("-f", `viewer=${viewer.id}`);
+  if (assignee) fields.push("-f", `viewer=${assignee}`);
   type Result = {
     addAssigneesToAssignable?: { assignable: { assignees: { nodes: { id: string }[] } } };
     [key: `i${number}`]: { issue: { status: { id: string } } };
@@ -306,11 +345,13 @@ function setStatus(numbers: number[], name?: string) {
   const result = graphql<Result>(
     command, ref, mutation, ["-f", `status=${option.id}`, ...fields],
   );
-  if (assign && !result.addAssigneesToAssignable?.assignable?.assignees?.nodes?.some(user => user.id === viewer.id)) {
+  if (assignee && !result.addAssigneesToAssignable?.assignable?.assignees?.nodes?.some(user => user.id === assignee)) {
     throw new IssueError(`Start failed: invalid gh response on ${ref}.`);
   }
+  if (numbers.some(n => result[`i${n}`]?.issue?.status?.id !== option.id)) {
+    throw new IssueError(`${command} failed: invalid gh response on ${ref}.`);
+  }
   for (const { n, issue } of targets) {
-    if (result[`i${n}`]?.issue?.status?.id !== option.id) throw new IssueError(`${command} failed: invalid gh response on #${n}.`);
     console.log(`#${n} ${issue.status?.name ?? "none"} → ${option.name}`);
   }
 }
@@ -321,7 +362,7 @@ function closeIssue(id: string, ref: string, reason: CloseReason, suffix = "") {
   console.log(`closed ${ref} (${label})${suffix}`);
 }
 
-function cascadeClose(parent: CloseIssueRef | null, repo: string) {
+function cascadeClose(parent: IssueIdentity | null, repo: string) {
   while (parent) {
     const parentRef = issueReference(parent, repo);
     const { node } = graphql<{ node: CascadeParent | { subIssues?: never } | null }>(
@@ -373,7 +414,7 @@ function close(number: number, flags: string[]) {
     }
   }
   checkGh();
-  const issue = readIssue<CloseTarget>("Close", number, closeTargetQuery);
+  const issue = readIssue<ParentedTarget>("Close", number, closeTargetQuery);
   const repo = issue.repository.nameWithOwner;
   const ref = issueReference(issue, repo);
   if (issue.state === "CLOSED") console.log(`${ref} already closed`);

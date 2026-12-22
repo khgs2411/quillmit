@@ -928,7 +928,7 @@ load_provider() {
   fi
 }
 
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/quill.XXXXXX")"
+TMP_DIR="$(CDPATH= cd -q -P -- "${TMPDIR:-/tmp}" && mktemp -d "$PWD/quill.XXXXXX")"
 ACTIVE_COMMAND_PID=""
 PROGRESS_PID=""
 stop_supervised_command() {
@@ -950,7 +950,8 @@ cleanup() {
     PROGRESS_PID=""
     print -rn -- $'\r\e[2K'
   fi
-  rm -rf "$TMP_DIR"
+  # The caller's worktree may be gone by the time cleanup runs.
+  (cd / && rm -rf "$TMP_DIR")
 }
 install_cleanup_signal_traps() {
   trap 'cleanup; exit 130' INT

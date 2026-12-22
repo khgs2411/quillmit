@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { Fixture } from "./test_tui_fixtures";
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -1870,6 +1870,46 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
           `Removed worktree: ${target}\nDeleted branch: feature\nMain worktree: ${f.repo}\n`,
         );
         f.assertBranchRemoved(target);
+      }),
+  "test_worktree.WorktreeContracts.test_remove_from_inside_cleans_temp_with_shell_rm":
+    () =>
+      worktree((f) => {
+        const temp = join(f.root, "temporary files");
+        mkdirSync(temp);
+        shellScript(join(f.bin, "rm"), 'pwd -P >/dev/null || exit 1\nexec /bin/rm "$@"\n');
+        for (const relativeTemp of [false, true]) {
+          const target = f.create();
+          const result = f.process(["remove"], {
+            cwd: target,
+            env: { ...f.env, TMPDIR: relativeTemp ? relative(target, temp) : temp },
+          });
+          assert.equal(result.status, 0, result.stderr);
+          assert.equal(
+            result.stdout,
+            `Removed worktree: ${target}\nPreserved local branch: feature\nMain worktree: ${f.repo}\n`,
+          );
+          assert.equal(result.stderr, "");
+          assert(!existsSync(target));
+          assert.deepEqual(readdirSync(temp), []);
+          f.git(["branch", "-d", "feature"]);
+        }
+      }),
+  "test_worktree.WorktreeContracts.test_removal_error_cleans_relative_temp":
+    () =>
+      worktree((f) => {
+        const target = f.create();
+        const temp = join(f.root, "temporary files");
+        mkdirSync(temp);
+        writeFileSync(join(target, "file"), "pending\n");
+        const result = f.process(["remove"], {
+          cwd: target,
+          env: { ...f.env, TMPDIR: relative(target, temp) },
+        });
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.equal(result.stdout, "");
+        assert.equal(result.stderr, "Removal blocked: staged, unstaged, or untracked changes exist. Commit or preserve them first.\n");
+        assert.equal(read(join(target, "file")), "pending\n");
+        assert.deepEqual(readdirSync(temp), []);
       }),
   "test_worktree.WorktreeContracts.test_delete_remote_uses_the_same_push_destination_from_a_linked_worktree":
     () =>
@@ -4193,6 +4233,8 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
           tip = f.commitWorktreeChange(target);
         f.fakeMergedPrs();
         const [head, index, , original] = f.baseState();
+        const temp = join(f.root, "temporary files");
+        mkdirSync(temp);
         for (const [signal, number] of [
           ["SIGINT", 2],
           ["SIGTERM", 15],
@@ -4205,7 +4247,7 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
             ["worktree", "land", "feature", "--verify", verifier],
             {
               cwd: f.repo,
-              env: f.env,
+              env: { ...f.env, TMPDIR: relative(f.repo, temp) },
               detached: true,
               stdio: ["ignore", "pipe", "pipe"],
             },
@@ -4217,6 +4259,7 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
             await landWait(() => initial.includes("ready\n"), child);
             assert(initial.startsWith("ready\n"));
             assert(existsSync(join(f.repo, ".git/MERGE_HEAD")));
+            assert(readdirSync(temp).some(name => name.startsWith("quill.")));
             child.kill(signal);
             const done = await landAwaitResult(result, 5_000);
             assert.equal(done.status, 128 + number, done.stdout + done.stderr);
@@ -4225,6 +4268,7 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
               "Left untracked: verifier-output\n",
             );
             assert.equal(done.stderr, "");
+            assert.deepEqual(readdirSync(temp), []);
             assert(!existsSync(join(f.repo, ".git/MERGE_HEAD")));
             assert.deepEqual(f.baseState(), [
               head,

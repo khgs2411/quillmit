@@ -65,11 +65,24 @@ wt_validate_flags() {
   esac
 }
 
+wt_lock() {
+  local prefix="$1"
+  local timeout="${QUILL_TEST_WORKTREE_LOCK_TIMEOUT:-60}"
+  shift
+  # Keep the lock file in place so every caller locks the same inode.
+  { zmodload zsh/system &&
+    { [[ -f "$WT_WORKTREE_LOCK" ]] || : >> "$WT_WORKTREE_LOCK"; } &&
+    zsystem flock -t "$timeout" -i 0.05 -f lock_fd "$@" "$WT_WORKTREE_LOCK"; } 2>/dev/null ||
+    wt_fail "$prefix blocked: could not acquire the worktree lock within $timeout seconds. Retry after other worktree commands finish; check the repository Git directory if it persists."
+}
+
 wt_inventory() {
   WT_PATHS=() WT_BRANCHES=() WT_LOCKED=()
-  local field index=0
+  local field index=0 lock_fd
+  wt_lock 'Worktree command' -r
   "$1" 'Git could not list worktrees. Check the repository.' required \
     git -C "$REPO" worktree list --porcelain -z > "$TMP_DIR/worktrees" || exit $?
+  zsystem flock -u "$lock_fd" || exit 1
   while IFS= read -r -d '' field; do
     case "$field" in
       'worktree '*)
@@ -124,6 +137,10 @@ wt_list() {
 
 worktree_main() {
   wt_select_removal_policy
+  local common_dir
+  common_dir="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)" ||
+    wt_fail 'Worktree command blocked: could not find the common Git directory. Check the repository.'
+  local WT_WORKTREE_LOCK="$common_dir/quill-worktree.lock"
   wt_inventory wt_command_visible_git_read
   case "$WT_ACTION" in
     create) wt_create ;;

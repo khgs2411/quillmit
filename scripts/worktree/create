@@ -202,7 +202,9 @@ wt_create() {
       *) wt_fail 'Unexpected worktree action.' ;;
     esac
   done
-  # Recheck the destination after approval.
+  # Serialize the final destination check and worktree registration.
+  local lock_fd
+  wt_lock Creation
   wt_destination
   local ignore="$WT_MAIN/.gitignore" ignore_changed=0
   if ! { grep -Fxq -e '/.worktrees/' -e '.worktrees/' -e '/.worktrees' -e '.worktrees' "$ignore" 2>/dev/null &&
@@ -213,6 +215,7 @@ wt_create() {
   fi
   mkdir -p "${WT_TARGET:h}"
   git -C "$WT_MAIN" worktree add --no-track -b "$WT_BRANCH" -- "$WT_TARGET" "$WT_BASE_COMMIT" || wt_fail 'Git could not create the worktree. The .gitignore update remains for review.'
+  zsystem flock -u "$lock_fd" || exit 1
   local base_line="No base recorded: $WT_BASE_LABEL is not a branch."
   if [[ -n "$WT_BASE_NAME" ]]; then
     wt_record_base 2>/dev/null ||

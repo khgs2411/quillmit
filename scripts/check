@@ -8,7 +8,7 @@ case "${1:-}" in
   --live) live=1 ;;
   -h|--help)
     print -- 'Usage: scripts/check [--live]'
-    print -- 'Run offline suites and real terminal tests. --live also tests a disposable GitHub issue in khgs2411/quillmit and calls the configured AI provider.'
+    print -- 'Run offline suites and real terminal tests. --live also tests disposable GitHub issues in khgs2411/quillmit and calls the configured AI provider.'
     exit 0 ;;
   *) print -u2 -- 'Usage: scripts/check [--live]'; exit 1 ;;
 esac

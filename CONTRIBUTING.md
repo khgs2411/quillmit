@@ -48,8 +48,10 @@ For the complete release gate, including real AI usage:
 ./scripts/check --live
 ```
 
-The GitHub smoke test creates a public issue in `khgs2411/quillmit`, sets
-Status, starts it, closes it twice with a reopen between, and deletes it.
+The GitHub smoke test creates a public issue and its parent in
+`khgs2411/quillmit`, sets Status, starts the child, verifies the parent's
+Status and assignees, closes the child twice with a reopen between, and
+deletes both issues.
 It requires authenticated `gh` with permission to do all of these, including
 deletion. See [Releasing](docs/releasing.md) for cleanup.
 

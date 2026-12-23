@@ -112,7 +112,7 @@ It takes the first row that fits, judged from the current directory, or from
 | --- | --- |
 | Main checkout elsewhere | `Start blocked: the main checkout is on <branch>, not <base>. Switch it back, or use quill worktree create.` A detached one reads `on a detached HEAD` |
 | No name where one is needed | `Start blocked: a new branch needs a name. Pass --kind and --topic, or --branch.` |
-| Git operation in progress in a linked worktree | `Start blocked: a Git operation is in progress. Finish or abort it first.` A rebase detaches HEAD, which would otherwise look adoptable |
+| Git operation in progress in a linked worktree | `Start blocked: a Git operation is in progress. Finish or abort it first.` A rebase or a bisect detaches HEAD, which would otherwise look adoptable. The removal checks don't detect a bisect, and stay as they are |
 | Rename of a pushed branch | `Start blocked: <branch> has a remote branch, so it can't be renamed. Run start without a name to keep it.` |
 | Rename of the base | `Start blocked: this worktree holds the base branch <base>. Detach it, or start from the main checkout.` |
 | New name already taken | `Start blocked: branch <branch> already exists. Choose another topic.` |

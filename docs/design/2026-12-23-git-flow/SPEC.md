@@ -75,8 +75,8 @@ It takes the first row that fits, judged from the current directory, or from
 
 - **S1. Output.** Each success prints the same three lines, and exits 0:
   `Found worktree: <path>` (or `Adopted worktree:`, `Created worktree:`),
-  `Branch: <branch>`, `Base: <base>`. Creation keeps `create`'s `.gitignore`
-  notice. Quill can't move the caller's shell, so the caller enters the path.
+  `Branch: <branch>`, `Base: <base>`. Creation keeps what `create`
+  prints beside them: Git's own lines and the `.gitignore` notice. Quill can't move the caller's shell, so the caller enters the path.
 - **S2. Found.**
   - **S2.1** It uses no network and needs no name. The legacy `drive-base`
     record counts as a base.
@@ -88,12 +88,14 @@ It takes the first row that fits, judged from the current directory, or from
     branch is renamed to it. With no name, an existing branch keeps its own and a
     detached HEAD is blocked. The worktree stays where it is, and its files,
     index and commits are untouched.
-  - **S3.2** A rename is refused when the branch is the base, or when a
-    remote-tracking ref has the branch's name. Renaming a pushed branch would
+  - **S3.2** A worktree that holds the base branch itself is never adopted, with
+    or without a name, since a branch can't be its own base. A rename is refused
+    when a remote-tracking ref has the branch's name. Renaming a pushed branch would
     separate it from its pull request.
   - **S3.3** The base comes from `--from`, or from the remote's default branch,
     fetched as `create` does. The recorded start is the best common ancestor of
-    HEAD with the local base **and** its remote copy, whichever exist. A
+    HEAD with the local base **and** its remote copies, whichever exist: the
+    base's upstream, whatever its name, and the base's name on every remote. A
     worktree with no commits of its own is then never taken for merged,
     whichever copy is behind.
   - **S3.4** Base and start are written together, as `create` writes them. If
@@ -114,14 +116,15 @@ It takes the first row that fits, judged from the current directory, or from
 | No name where one is needed | `Start blocked: a new branch needs a name. Pass --kind and --topic, or --branch.` |
 | Git operation in progress in a linked worktree | `Start blocked: a Git operation is in progress. Finish or abort it first.` A rebase or a bisect detaches HEAD, which would otherwise look adoptable. The removal checks don't detect a bisect, and stay as they are |
 | Rename of a pushed branch | `Start blocked: <branch> has a remote branch, so it can't be renamed. Run start without a name to keep it.` |
-| Rename of the base | `Start blocked: this worktree holds the base branch <base>. Detach it, or start from the main checkout.` |
+| Worktree on the base branch | `Start blocked: this worktree holds the base branch <base>. Detach it, or start from the main checkout.` |
 | New name already taken | `Start blocked: branch <branch> already exists. Choose another topic.` |
 | Worktree folder missing | `Start blocked: the worktree for <branch> is missing from disk. Run git worktree prune first.` |
 | No shared history | `Start blocked: <branch> shares no history with <base>. Pass --from <branch>.` |
 | `--from` isn't a local branch | `Start blocked: --from must name a local branch.` |
 
 A task description is refused with a pointer to `create`. Naming and creation
-failures shared with `create` keep `create`'s messages.
+failures shared with `create` keep `create`'s messages and leave what `create`
+leaves.
 
 ### N. Branch names
 
@@ -151,7 +154,8 @@ failures shared with `create` keep `create`'s messages.
   - **`quill worktree land`**, before merging: every commit on the branch that
     its base lacks. It reads the setup file in the base's worktree. A landed
     commit can only be fixed by rewriting a merge, so this is the last cheap
-    moment.
+    moment. A branch already proven merged, by squash included, isn't checked:
+    `land` only finishes retiring it.
   - **`quill pr`**: every commit the base lacks, once the base is known and
     before `pre-pr` runs or an AI is called, again when another base is chosen.
     Then the title and body, before the preview, draft or creation.

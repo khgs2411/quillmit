@@ -383,7 +383,7 @@ above, with their `Removal blocked:` prefix, except that a failed worktree listi
 just before retirement reports `Land blocked:`:
 
 ```text
-Use quill worktree create, list, remove, land, or sweep.
+Use quill worktree start, create, list, remove, land, or sweep.
 Worktree command blocked: <flag> applies only to land. Use quill worktree land.
 Land blocked: <flag> requires a value. Pass a value after <flag>.
 Land blocked: creation flags cannot be used with land. Use quill worktree create.

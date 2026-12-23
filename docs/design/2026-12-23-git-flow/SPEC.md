@@ -1,6 +1,6 @@
 # Spec: Worktree start, branch names and refused lines — V1
 
-Status: approved by Liad, 2026-12-23
+Status: implemented
 
 The rest of the `git-flow` module of Tenet's "rules become checks" effort. Its
 first part, [repository hooks](../2026-12-23-repository-hooks/SPEC.md), shipped
@@ -76,7 +76,8 @@ It takes the first row that fits, judged from the current directory, or from
 - **S1. Output.** Each success prints the same three lines, and exits 0:
   `Found worktree: <path>` (or `Adopted worktree:`, `Created worktree:`),
   `Branch: <branch>`, `Base: <base>`. Creation keeps what `create`
-  prints beside them: Git's own lines and the `.gitignore` notice. Quill can't move the caller's shell, so the caller enters the path.
+  prints beside them: Git's own lines and the `.gitignore` notice. Quill can't
+  move the caller's shell, so the caller enters the path.
 - **S2. Found.**
   - **S2.1** It uses no network and needs no name. The legacy `drive-base`
     record counts as a base.

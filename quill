@@ -12,8 +12,8 @@ usage() {
 Usage:
   quill [-a] [-c] [-p] [-f] [--prepare|--copy|--quit] [opts] [repo]
   quill pr [--remote name] [--base branch] [--no-preview] [--prepare]
-           [--no-assignment] [--no-hooks] [--closes n[,n...]] [--prompt text] [opts] [repo]
-  quill pr --create-from file [--no-assignment] [--no-hooks] [repo]
+           [--no-assignment] [--no-hooks] [--any-name] [--closes n[,n...]] [--prompt text] [opts] [repo]
+  quill pr --create-from file [--no-assignment] [--no-hooks] [--any-name] [repo]
   quill init [--hook pre-pr "<command>"]... [repo]
   quill approve [repo]
   quill [--model name|default] [--reasoning effort] [--fast true|false] [opts]
@@ -46,6 +46,7 @@ Repository hooks:
                                 Append a command. Repeat --hook to add more.
   quill approve [repo]         Approve the current hook commands in this clone.
   quill pr --no-hooks          Skip the repository setup file and pre-pr checks.
+  quill pr --any-name          Accept a user-chosen branch name outside branch-names.
 
 Providers:
   --codex   Codex (default) needs codex. Default model: gpt-6-luna.
@@ -102,7 +103,8 @@ TEXT
 wt_usage() {
   cat <<'TEXT'
 Usage:
-  quill worktree create [intent] [--kind K | --prefix P] [--topic TOPIC] [--branch name] [--from ref] [--remote name] [--no-preview] [--repo path]
+  quill worktree start [--kind K | --prefix P] [--topic TOPIC] [--branch name] [--from branch] [--remote name] [--any-name] [--repo path]
+  quill worktree create [intent] [--kind K | --prefix P] [--topic TOPIC] [--branch name] [--from ref] [--remote name] [--any-name] [--no-preview] [--repo path]
   quill worktree list [--config file] [--repo path]
   quill worktree remove [name|path] [--delete-branch [--delete-remote]] [--discard-ignored] [--repo path]
   quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote] [--repo path]
@@ -122,11 +124,16 @@ Examples:
   quill worktree sweep --dry-run
                                 Preview retirement of merged branches.
 
+Start:
+  Find or adopt the caller's worktree, or create one from the base checkout.
+  Supply a branch name for creation. Start needs no AI or terminal.
+
 Create:
   --kind accepts feature, issue, change-request or release. Use --prefix for a
   custom prefix such as release/0.8.0. Supply --topic with either one, using
   lowercase letters and digits with single hyphens between words.
   --branch supplies the full name and excludes --kind, --prefix and --topic.
+  --any-name accepts a user-chosen name outside branch-names, for start or create.
   With --topic or --branch, creation needs no AI, fzf or terminal. For AI
   proposals, --no-preview skips approval.
   Create records the base and starting commit. The base defaults to the
@@ -241,6 +248,7 @@ PR_BASE_INPUT=""
 PR_NO_PREVIEW=0
 PR_NO_ASSIGNMENT=0
 PR_NO_HOOKS=0
+ANY_NAME=0
 typeset -a PR_HOOK_COMMANDS=()
 PR_PREPARE=0
 PR_CREATE_FROM=""
@@ -295,7 +303,7 @@ if [[ "${1:-}" == worktree ]]; then
   [[ $# -eq 0 ]] || shift
   source "$SCRIPT_DIR/scripts/worktree/main"
   case "$WT_ACTION" in
-    create|remove|land|sweep) WT_CONFIG_REFUSED=1 ;;
+    create|start|remove|land|sweep) WT_CONFIG_REFUSED=1 ;;
   esac
 fi
 
@@ -307,7 +315,7 @@ fi
 while [[ $# -gt 0 ]]; do
   if [[ "$WORKFLOW" == pr ]]; then
     case "$1" in
-      --create-from|--no-assignment|--no-hooks|--prepare) ;;
+      --create-from|--no-assignment|--no-hooks|--prepare|--any-name) ;;
       -*) PR_GENERATION_FLAGS="${PR_GENERATION_FLAGS:+$PR_GENERATION_FLAGS }$1" ;;
     esac
   fi
@@ -409,6 +417,12 @@ while [[ $# -gt 0 ]]; do
     --no-hooks)
       [[ "$WORKFLOW" == pr ]] || { print -u2 -- "--no-hooks is only available with quill pr."; exit 1; }
       PR_NO_HOOKS=1
+      shift
+      ;;
+    --any-name)
+      [[ "$WORKFLOW" == pr || ( "$WORKFLOW" == worktree && ( "$WT_ACTION" == create || "$WT_ACTION" == start ) ) ]] ||
+        { print -u2 -- "--any-name is only available with quill pr, worktree create or worktree start."; exit 1; }
+      ANY_NAME=1
       shift
       ;;
     --no-preview)
@@ -893,6 +907,9 @@ setup_pr_context() {
 
   CONTEXT_MODE="committed pull request changes"
   OUTPUT_NAME="pull request title and description"
+  if [[ "$PR_NO_HOOKS" -eq 0 ]]; then
+    check_commit_lines "$REPO" "Pull request" HEAD "$PR_BASE_REF" || return 1
+  fi
 }
 
 if [[ -z "$REPO_INPUT" ]]; then
@@ -907,6 +924,24 @@ fi
 REPO="$(git -C "$REPO_INPUT" rev-parse --show-toplevel 2>/dev/null)" || {
   print -u2 -- "Not inside a Git repository: $REPO_INPUT"
   exit 1
+}
+
+check_branch_name() {
+  local repo="$1" branch="$2"
+  [[ -e "$repo/quill.json" || -L "$repo/quill.json" ]] || return 0
+  bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/setup-file.ts" branch-name "$repo" "$branch" "$ANY_NAME"
+}
+
+check_commit_lines() {
+  local repo="$1"
+  shift
+  [[ -e "$repo/quill.json" || -L "$repo/quill.json" ]] || return 0
+  bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/setup-file.ts" commit-lines "$repo" "$@"
+}
+
+check_pr_lines() {
+  [[ "$PR_NO_HOOKS" -eq 0 && ( -e "$REPO/quill.json" || -L "$REPO/quill.json" ) ]] || return 0
+  bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/setup-file.ts" pr-lines "$REPO" "$PR_TITLE" "$PR_BODY_FILE"
 }
 
 check_pr_hook_tree() {
@@ -934,6 +969,11 @@ check_pr_hooks() {
 
 OUTPUT_NAME="commit message"
 if [[ "$WORKFLOW" == "pr" ]]; then
+  if [[ "$PR_NO_HOOKS" -eq 0 ]]; then
+    current_branch="$(git -C "$REPO" symbolic-ref --quiet HEAD)" || current_branch=''
+    current_branch="${current_branch#refs/heads/}"
+    [[ -z "$current_branch" ]] || check_branch_name "$REPO" "$current_branch" || exit 1
+  fi
   check_pr_hooks || exit 1
   if [[ -z "$PR_CREATE_FROM" ]]; then setup_pr_context; fi
 elif [[ "$WORKFLOW" == worktree ]]; then
@@ -2118,7 +2158,7 @@ run_pr_hooks() {
 }
 
 if [[ "$WORKFLOW" == worktree ]]; then
-  if [[ "$WT_SCRIPTED" -eq 0 ]]; then
+  if [[ "$WT_ACTION" != start && "$WT_SCRIPTED" -eq 0 ]]; then
     if [[ "$NEEDS_PROVIDER" -eq 1 ]]; then
       prepare_generation_provider || exit 1
     else
@@ -2139,6 +2179,10 @@ if [[ "$WORKFLOW" == "pr" ]]; then
     PR_BASE_URL="$PR_BASE_REPO"
     PR_BASE_BRANCH="$(<"$TMP_DIR/pr-base")"
     PR_BODY_FILE="$TMP_DIR/pr-body.md"
+    if [[ "$PR_NO_HOOKS" -eq 0 ]]; then
+      check_commit_lines "$REPO" "Pull request" HEAD "$PR_BASE_BRANCH" draft || exit 1
+      check_pr_lines || exit 1
+    fi
     run_pr_hooks || exit 1
     create_pull_request
     exit 0
@@ -2147,6 +2191,7 @@ if [[ "$WORKFLOW" == "pr" ]]; then
   while true; do
     generate_message
     prepare_pull_request
+    check_pr_lines || exit 1
     if [[ "$PR_PREPARE" -eq 1 ]]; then
       draft_path="$(git -C "$REPO" rev-parse --path-format=absolute --git-path QUILL_PR_EDITMSG)"
       cp "$PR_PREVIEW_FILE" "$draft_path"

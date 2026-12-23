@@ -282,10 +282,14 @@ wt_land() {
   }
   [[ "$tip" != "$start" && "$branch" != "$base" ]] ||
     wt_fail "Land blocked: $branch has no commits."
+  if [[ -e "$base_path/quill.json" || -L "$base_path/quill.json" ]]; then
+    bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/setup-file.ts" validate "$base_path" || exit 1
+  fi
   if wt_land_already_merged "$branch" "$base" "$tip" "$base_head" "$start"; then
     proof="$REPLY"
     print -r -- "Already merged: $branch"
   else
+    check_commit_lines "$base_path" Land "$tip" "$base_head" || exit 1
     wt_land_merge "$branch" "$base" "$base_path" "$tip" "$base_head"
   fi
   if [[ "$WT_KEEP" -eq 0 ]]; then

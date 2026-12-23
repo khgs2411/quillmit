@@ -56,6 +56,7 @@ installer fetches its own pinned, checksum-verified fzf. See
 | Draft a PR for review, then publish it as edited | `quill pr --prepare --base main`, then `quill pr --create-from <file>` |
 | Use another provider for one run | `quill --claude`, `quill --gemini` |
 | Show the active provider and model | `quill --which` |
+| Find, adopt or create a worktree | `quill worktree start --kind issue --topic retries` |
 | Create a worktree from a task description | `quill worktree create "fix parser retries"` |
 | Merge a reviewed worktree and retire its branch | `quill worktree land <branch> --verify './scripts/check'` |
 | Retire every merged branch | `quill worktree sweep` |
@@ -119,12 +120,12 @@ rules and log locations: [Providers and configuration](docs/configuration.md).
 
 ## Worktrees
 
-`quill worktree` creates linked worktrees on typed branches (`feature/`,
-`issue/`, `change-request/`, `release/`), records each branch's base, and
-removes, lands or sweeps one only when it can prove nothing would be lost.
+`quill worktree start` finds, adopts or creates linked worktrees on typed branches
+(`feature/`, `issue/`, `change-request/`, `release/`) and records each branch's base.
+Quill removes, lands or sweeps worktrees only when it can prove nothing would be lost.
 
 ```sh
-quill worktree create --kind issue --topic retries --no-preview
+quill worktree start --kind issue --topic retries
 quill worktree list
 quill worktree land issue/retries --verify './scripts/check' --discard-ignored
 quill worktree sweep --pull --delete-remote --discard-ignored

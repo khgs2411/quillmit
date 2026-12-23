@@ -95,6 +95,30 @@ async function commit(run: (f: Flow) => Promise<void>) {
 }
 
 export const cases: Record<string, () => Promise<void>> = {
+  "test_tui.PullRequestFlow.test_refused_commits_checked_again_on_base_change": () => flow(async (f) => {
+    f.fixture.git("commit", "--allow-empty", "-qm", "Forbidden: on master");
+    f.fixture.git("push", "origin", "HEAD:master");
+    f.fixture.git("commit", "--allow-empty", "-qm", "Feature follow-up");
+    writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"refused-lines": ["^forbidden:"], hooks: {"pre-pr": [`echo ran >> '${join(f.root, "hook-runs")}'`]}}));
+    f.fixture.git("add", "quill.json");
+    f.fixture.git("commit", "-qm", "Configure setup");
+    const approve = spawnSync(join(f.package, "quill"), ["approve", f.repo], {env: f.fixture.env, encoding: "utf8"});
+    assert.equal(approve.status, 0, approve.stderr);
+    const output = await f.run(["master", "back", "stable"], [], {success: false});
+    assert(output.includes("Forbidden: on master"));
+    assert.deepEqual(lines(join(f.root, "generated")), ["origin/master"]);
+    assert.deepEqual(lines(join(f.root, "hook-runs")), ["ran"]);
+    assert(!existsSync(join(f.root, "created")));
+  }),
+  "test_tui.PullRequestFlow.test_refused_generated_body_blocks_preview_and_creation": () => flow(async (f) => {
+    writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"refused-lines": ["^forbidden:"]}));
+    f.provider("content", "Clean title\n\nForbidden: body\n");
+    const output = await f.run(["master"], [], {success: false});
+    assert(output.includes("refuses these lines in the pull request text"));
+    assert(output.includes("Forbidden: body"));
+    assert(!existsSync(join(f.root, "previews")));
+    assert(!existsSync(join(f.root, "created")));
+  }),
   "test_tui.PullRequestFlow.test_back_regenerates_for_new_target_before_creation": () => flow(async (f) => {
     await f.run(["master", "back", "stable", "approve"]);
     assert.deepEqual(lines(join(f.root, "generated")), ["origin/master", "origin/stable"]);

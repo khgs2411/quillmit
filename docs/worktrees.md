@@ -2,6 +2,44 @@
 
 [README](../README.md) · [Usage](usage.md) · [Worktrees](worktrees.md) · [Issues](issues.md) · [Configuration](configuration.md) · [Install](install.md)
 
+## Start a worktree
+
+Run `quill worktree start --kind issue --topic retries --from main` from the main checkout on its base branch. It creates the worktree through the same path as `create`, or finds or adopts an existing linked worktree with that name. From inside a recorded linked worktree, `quill worktree start` needs neither a name nor network access. A legacy `drive-base` record also counts.
+
+Success exits 0 and prints `Created worktree: <path>` or `Found worktree: <path>`, `Branch: <branch>` and `Base: <base>`. Creation retains Git's output and the .gitignore notice, including the existing create failure behavior. Enter the returned path with `cd`. If you name a different branch inside a recorded linked worktree, it prints `Note: this worktree holds <branch>, not <named branch>.`
+
+An unrecorded linked worktree is adopted in place. Supply a name to name a detached HEAD or rename its branch, or omit the name to keep its branch. A detached HEAD requires a name. Start preserves files, index and commits. It refuses to adopt the base branch itself or rename a branch with a remote-tracking copy, and blocks an in-progress Git operation (including bisect). The start commit is the best common ancestor with the local base and its remote copies, including its configured upstream under any name and its own name on every remote. Without shared history, use `--from <branch>`. Both Git config keys are recorded together. If writing fails, start reports the kept branch and path. Repeat start to finish adoption. Adoption prints `Adopted worktree: <path>`, `Branch: <branch>`, `Base: <base>`. If a post-checkout hook fails after Git has attached HEAD to the requested branch at the original commit, adoption completes. Without `--from`, start fetches the remote default branch's commit while preserving local remote-tracking refs.
+
+Start never sweeps or calls AI. Creation requires a name and `--from` must name a local branch. A main checkout on another branch or detached HEAD, a taken branch name without a worktree, or a missing registered worktree blocks start with exit 1. Use `create` for a task description or creation from a different checkout.
+
+Start reports these diagnostics on stderr when blocked:
+
+```text
+Start blocked: the main checkout is on <branch>, not <base>. Switch it back, or use quill worktree create.
+Start blocked: a new branch needs a name. Pass --kind and --topic, or --branch.
+Start blocked: a Git operation is in progress. Finish or abort it first.
+Start blocked: <branch> has a remote branch, so it can't be renamed. Run start without a name to keep it.
+Start blocked: this worktree holds the base branch <base>. Detach it, or start from the main checkout.
+Start blocked: branch <branch> already exists. Choose another topic.
+Start blocked: the worktree for <branch> is missing from disk. Run git worktree prune first.
+Start blocked: <branch> shares no history with <base>. Pass --from <branch>.
+Start blocked: --from must name a local branch.
+Start blocked: use quill worktree create to describe a task.
+Start blocked: Git could not rename <branch>.
+Start blocked: Git could not name the detached HEAD.
+Start blocked: could not write the base record. Kept worktree <path> on branch <branch>. Run start again to finish adoption.
+```
+
+## Create a worktree
+
+Creation and adoption check the repository's [branch-names](configuration.md#repository-setup-file)
+patterns, including AI-proposed names. A mismatch exits 1 and prints
+`Branch name blocked: <branch> matches none of quill.json's branch-names:`,
+each pattern on its own line, and
+`Rename it, or pass --any-name if the user chose this name.` Use
+`--any-name` on start or create when the user chose the name. Found,
+landed, swept and removed branches are exempt.
+
 Run `quill worktree --help` for command syntax and examples. Describe the
 task to create a linked worktree:
 
@@ -26,7 +64,7 @@ Use arrows or a mouse click to select an action, then Enter to approve it.
 Esc edits the task description. Regenerate requests another proposal. Ctrl-C or
 Cancel stops without changing `.gitignore` or creating a branch or worktree.
 Provider options such as `--claude` and `--provider` also apply. Of the worktree
-commands only `list` takes `--config`: `create`, `remove`, `land` and `sweep`
+commands only `list` takes `--config`: `start`, `create`, `remove`, `land` and `sweep`
 exit 1 with `Worktree command blocked: --config is available only with quill
 worktree list. Other worktree commands use your personal quill.config.` before
 reading the file, because a config file runs as shell code.
@@ -265,6 +303,15 @@ Removal blocked: Git could not delete <remote>/<branch>. Check the remote branch
 ```
 
 ## Land a reviewed worktree
+
+If the base's worktree contains a setup file with
+[refused-lines](configuration.md#repository-setup-file), land checks every
+commit the base lacks before merging. It exits 1 with
+`Land blocked: quill.json refuses these lines. Reword the commits, then retry:`
+followed by the commit hashes, subjects and offending lines. The base and
+worktree are preserved. There is no bypass. If the branch is already proven
+merged, including by a squash merge, land finishes retirement without checking
+its commit messages. An invalid setup file still blocks land.
 
 ```sh
 quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote] [--repo path]

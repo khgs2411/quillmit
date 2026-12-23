@@ -170,6 +170,9 @@ SCRIPT
 #!/bin/zsh
 set -euo pipefail
 
+if [[ -n "${GH_CALLS_CAPTURE:-}" ]]; then
+  print -r -- "$*" >> "$GH_CALLS_CAPTURE"
+fi
 if [[ "${1:-}" == "repo" && "${2:-}" == "view" ]]; then
   print -- "${GH_REPO_NAME:-test/repo}"
   exit 0
@@ -330,6 +333,11 @@ test_init_refuses_invalid_setup_without_writing() {
     '{"hooks":{"pre-pr":["echo\u001b"]}}' "control or invisible"
     '{"hooks":{"pre-pr":["echo\u202e"]}}' "control or invisible"
     '{"hooks":{"pre-pr":["echo\u200b"]}}' "control or invisible"
+    '{"branch-names":["["]}' 'Invalid expression in branch-names'
+    '{"refused-lines":["["]}' 'Invalid expression in refused-lines'
+    '{"branch-names":true}' 'branch-names must be a list'
+    '{"refused-lines":[""]}' 'refused-lines requires a non-empty string'
+    '{"refused-lines":["\u202e"]}' 'refused-lines pattern contains control or invisible'
   )
   for data problem in "${invalid[@]}"; do
     print -r -- "$data" > "$repo/quill.json"
@@ -482,7 +490,7 @@ test_agent_guide_keeps_commit_and_pr_basics_within_budget() {
   assert_contains "$guide" '`quill -a -c`'
   assert_contains "$guide" '`cd` to the worktree in one call, then `quill -c` alone. The shell keeps its directory.'
   assert_contains "$guide" '`quill -c <path>` works. Claude prompts because `Bash(quill -c)` is exact.'
-  assert_contains "$guide" '`quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`'
+  assert_contains "$guide" '`quill worktree start [--kind K --topic T --from B]`'
   assert_contains "$guide" '`-p`'
   assert_contains "$guide" '`quill -f`'
   assert_contains "$guide" '`git push`'
@@ -1406,6 +1414,108 @@ assert_hook_blocked() {
   [[ ! -e "$TMP_ROOT/pr-created" ]] || fail "blocked hook created PR"
 }
 
+test_pr_refused_lines_block_commits_and_draft_before_hook() {
+  local repo="$TMP_ROOT/repo" draft
+  make_hook_repo "$repo" --hook pre-pr "touch $TMP_ROOT/ran"
+  bun -e 'const p=process.argv[1];const s=await Bun.file(p).json();s["refused-lines"]=["^forbidden:"];await Bun.write(p,JSON.stringify(s))' "$repo/quill.json"
+  git -C "$repo" commit -qam "Add refused lines"
+  "$ROOT/quill" approve "$repo"
+  git -C "$repo" commit --allow-empty -qm "Bad commit" -m "FORBIDDEN: one"
+  assert_hook_blocked "$repo" "FORBIDDEN: one" --base main --no-preview
+  [[ ! -e "$TMP_ROOT/ran" ]] || fail "refused commit ran hook"
+  draft="$TMP_ROOT/draft"
+  print -r -- $'From: feature\nInto: test/repo:main\n\nTitle\n\nBody' > "$draft"
+  assert_hook_blocked "$repo" "FORBIDDEN: one" --create-from "$draft"
+  git -C "$repo" reset --hard HEAD^
+  print -r -- $'From: feature\nInto: test/repo:main\n\nTitle\n\nForbidden: draft' > "$draft"
+  assert_hook_blocked "$repo" "Forbidden: draft" --create-from "$draft"
+  [[ ! -e "$TMP_ROOT/ran" ]] || fail "refused draft ran hook"
+  hook_pr "$repo" --create-from "$draft" --no-hooks
+  [[ -e "$TMP_ROOT/pr-created" ]] || fail "no-hooks did not bypass refused lines"
+}
+
+test_pr_refused_generated_text_and_missing_draft_base() {
+  local repo="$TMP_ROOT/repo" draft="$TMP_ROOT/draft"
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"refused-lines":["^add terminal"]}' > "$repo/quill.json"
+  local code=0
+  hook_pr "$repo" --base main --prepare > "$TMP_ROOT/stdout" 2> "$TMP_ROOT/stderr" || code=$?
+  assert_equals "$code" 1
+  assert_contains "$(<"$TMP_ROOT/stderr")" "refuses these lines in the pull request text"
+  [[ -e "$TMP_ROOT/provider" && ! -e "$TMP_ROOT/pr-created" && ! -e "$repo/.git/QUILL_PR_EDITMSG" ]] || fail "refused generated title reached draft or PR"
+  rm "$TMP_ROOT/provider"
+  print -r -- $'From: feature\nInto: test/repo:missing\n\nTitle\n\nBody' > "$draft"
+  assert_hook_blocked "$repo" "Pull request blocked: missing has no local remote-tracking branch. Run git fetch first." --create-from "$draft"
+}
+
+test_pr_branch_names_block_before_fetch_and_allow_bypass() {
+  local repo="$TMP_ROOT/repo" draft
+  local -x GH_CALLS_CAPTURE="$TMP_ROOT/gh-calls" CODEX_CALLS="$TMP_ROOT/provider-calls"
+  make_hook_repo "$repo" --hook pre-pr "touch $TMP_ROOT/ran"
+  bun -e 'const p=process.argv[1];const s=await Bun.file(p).json();s["branch-names"]=["feature/.+"];await Bun.write(p,JSON.stringify(s))' "$repo/quill.json"
+  git -C "$repo" commit -qam "Add branch names"
+  "$ROOT/quill" approve "$repo"
+  assert_hook_blocked "$repo" "Branch name blocked: feature" --base main --no-preview
+  assert_not_contains "$(<"$TMP_ROOT/stdout")" "Fetching"
+  [[ ! -e "$TMP_ROOT/ran" ]] || fail "blocked name ran hook"
+  draft="$TMP_ROOT/draft"
+  print -r -- $'From: feature\nInto: test/repo:main\n\nTitle\n\nBody' > "$draft"
+  assert_hook_blocked "$repo" "Branch name blocked: feature" --create-from "$draft"
+  [[ ! -s "$GH_CALLS_CAPTURE" && ! -s "$CODEX_CALLS" ]] || fail "refused branch called provider or gh"
+  hook_pr "$repo" --create-from "$draft" --any-name
+  [[ -e "$TMP_ROOT/ran" && -e "$TMP_ROOT/pr-created" ]] || fail "bypass did not run hook and create PR"
+}
+
+test_pr_branch_names_block_prepare_before_provider_and_gh() {
+  local repo="$TMP_ROOT/repo"
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"branch-names":["issue/.+"]}' > "$repo/quill.json"
+  local -x GH_CALLS_CAPTURE="$TMP_ROOT/gh-calls" CODEX_CALLS="$TMP_ROOT/provider-calls"
+  assert_hook_blocked "$repo" "Branch name blocked: feature" --base main --prepare
+  [[ ! -s "$GH_CALLS_CAPTURE" && ! -s "$CODEX_CALLS" ]] || fail "refused name called provider or gh"
+  [[ ! -e "$repo/.git/QUILL_PR_EDITMSG" ]] || fail "refused name wrote a draft"
+}
+
+test_pr_no_hooks_skips_branch_names() {
+  local repo="$TMP_ROOT/repo"
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"branch-names":["issue/.+"]}' > "$repo/quill.json"
+  hook_pr "$repo" --base main --no-preview --no-hooks
+  [[ -s "$TMP_ROOT/pr-created" && -s "$TMP_ROOT/provider" ]] || fail "no-hooks did not bypass branch names"
+}
+
+test_pr_example_refused_patterns_reject_ai_trailers_case_insensitively() {
+  local repo="$TMP_ROOT/repo" trailer
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"refused-lines":["^co-authored-by:.*(claude|codex|gemini)","^\\W*generated with"]}' > "$repo/quill.json"
+  for trailer in 'Co-Authored-By: Claude <noreply@example.com>' 'cO-aUtHoReD-bY: cLaUdE <noreply@example.com>'; do
+    git -C "$repo" commit --allow-empty -qm "Bad trailer" -m "$trailer"
+    assert_hook_blocked "$repo" "$trailer" --base main --no-preview
+    git -C "$repo" reset --hard HEAD^ >/dev/null
+  done
+}
+
+test_pr_example_refused_patterns_accept_human_trailer() {
+  local repo="$TMP_ROOT/repo"
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"refused-lines":["^co-authored-by:.*(claude|codex|gemini)","^\\W*generated with"]}' > "$repo/quill.json"
+  git -C "$repo" commit --allow-empty -qm "Human collaboration" -m 'Co-Authored-By: Jane Smith <jane@example.com>'
+  hook_pr "$repo" --base main --no-preview
+  [[ -s "$TMP_ROOT/pr-created" ]] || fail "human trailer prevented PR creation"
+}
+
+test_init_preserves_branch_names() {
+  local repo="$TMP_ROOT/init"
+  git init -q "$repo"
+  print -r -- '{"branch-names":["issue/[a-z]+"],"refused-lines":["^forbidden:"]}' > "$repo/quill.json"
+  cp "$repo/quill.json" "$TMP_ROOT/original"
+  "$ROOT/quill" init "$repo"
+  cmp "$repo/quill.json" "$TMP_ROOT/original"
+  "$ROOT/quill" init --hook pre-pr first "$repo"
+  assert_equals "$(bun -e 'console.log((await Bun.file(process.argv[1]).json())["branch-names"][0])' "$repo/quill.json")" 'issue/[a-z]+'
+  assert_equals "$(bun -e 'console.log((await Bun.file(process.argv[1]).json())["refused-lines"][0])' "$repo/quill.json")" '^forbidden:'
+}
+
 test_pr_unapproved_hook_blocks_before_fetch() {
   local repo="$TMP_ROOT/repo" command="touch $TMP_ROOT/ran"
   make_hook_repo "$repo" --hook pre-pr "$command"
@@ -2138,12 +2248,13 @@ old_worktree_rules = [
     'Bash(quill worktree sweep)', 'Bash(quill worktree sweep *)',
 ]
 rules = ['Bash(quill -c)', 'Bash(quill -a -c)'] + old_worktree_rules + [
+    'Bash(quill worktree start)', 'Bash(quill worktree start *)',
     'Bash(quill issue tree)', 'Bash(quill issue tree *)',
 ]
 legacy_rules = ['Bash(quill worktree land)', 'Bash(quill worktree land *)']
 pull_disclosure = ('The existing sweep permission also allows quill worktree sweep --pull,'
                    ' which fast-forwards the main checkout before retiring branches and runs repository hooks.')
-prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree create, remove and sweep, and quill issue tree to ~/.claude/settings.json? '
+prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree start, create, remove and sweep, and quill issue tree to ~/.claude/settings.json? Start can name or rename an unpushed worktree branch. '
           + pull_disclosure + ' Remove and sweep may be given --discard-ignored. This deletes ignored files, including .env and nested Git repositories. A nested repository with a configured remote and unpushed or uncommitted work blocks removal. [y/N]')
 entry = (prefix + " run quill worktree remove or sweep with --discard-ignored. This deletes ignored files, including .env and nested Git repositories. A nested repository with a configured remote and unpushed or uncommitted work blocks removal. Quill refuses to remove a worktree with pending changes or to delete an unmerged branch. " + pull_disclosure)
 def run(*args, reply=None, extra=None, on_prompt=None):
@@ -2237,8 +2348,9 @@ assert '--land-rule' in help_text and '--no-land-rule' in help_text
 assert 'allowing land --verify to run any\ncommand without a prompt' in help_text
 assert (
     '--auto-mode-cleanup adds the auto mode entry and permission rules for\n'
-    'quill -c, quill -a -c, quill worktree create, remove and sweep, and\n'
+    'quill -c, quill -a -c, quill worktree start, create, remove and sweep, and\n'
     'quill issue tree.\n'
+    'Start can name or rename an unpushed worktree branch.\n'
     'The existing sweep permission also allows quill worktree sweep --pull,\n'
     'which fast-forwards the main checkout before retiring branches and runs\n'
     'repository hooks.\n'
@@ -2621,7 +2733,7 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
 - `--gemini` needs `agy`.
 - After `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
 - `quill init --hook pre-pr "<cmd>"`. Ask user before `quill approve`.
-- **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`. `list`, `remove`, `land` (local). `sweep --pull` fast-forwards main checkout first. Failed pull sweeps nothing. `--discard-ignored` deletes ignored files, repos, `.env`. Dirty/unpushed clones block. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
+- **Worktrees:** `quill worktree start [--kind K --topic T --from B]`. `--any-name` (user choice). `list`, `remove`, `land` (local). `sweep --pull` fast-forwards main checkout first. Failed pull sweeps nothing. `--discard-ignored` deletes ignored files, repos, `.env`. Dirty/unpushed clones block. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
 - **Issues:** `quill issue tree <n>` shows blockers. `--ready` omits claims. `status <n,...> <name>` sets Status. `start <n>` claims, moves parents. `close <n> --cascade` closes finished parents. `quill issue --help`.
 
 Bare `quill` needs TTY.
@@ -3055,6 +3167,14 @@ test_git_paths_and_change_types() {
 }
 
 CASES=(
+  test_pr_branch_names_block_prepare_before_provider_and_gh
+  test_pr_no_hooks_skips_branch_names
+  test_pr_example_refused_patterns_reject_ai_trailers_case_insensitively
+  test_pr_example_refused_patterns_accept_human_trailer
+  test_pr_refused_generated_text_and_missing_draft_base
+  test_pr_refused_lines_block_commits_and_draft_before_hook
+  test_pr_branch_names_block_before_fetch_and_allow_bypass
+  test_init_preserves_branch_names
   test_gemini_usage_timeout_does_not_switch
   test_agent_guide_keeps_commit_and_pr_basics_within_budget
   test_provider_failure_contracts

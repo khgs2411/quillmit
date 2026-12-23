@@ -102,6 +102,7 @@ TEXT
 wt_usage() {
   cat <<'TEXT'
 Usage:
+  quill worktree start [--kind K | --prefix P] [--topic TOPIC] [--branch name] [--from branch] [--remote name] [--repo path]
   quill worktree create [intent] [--kind K | --prefix P] [--topic TOPIC] [--branch name] [--from ref] [--remote name] [--no-preview] [--repo path]
   quill worktree list [--config file] [--repo path]
   quill worktree remove [name|path] [--delete-branch [--delete-remote]] [--discard-ignored] [--repo path]
@@ -121,6 +122,10 @@ Examples:
                                 Merge locally, verify, and retire the branch.
   quill worktree sweep --dry-run
                                 Preview retirement of merged branches.
+
+Start:
+  Find the caller’s recorded worktree, or create one from the base checkout.
+  Supply a branch name for creation. Start needs no AI or terminal.
 
 Create:
   --kind accepts feature, issue, change-request or release. Use --prefix for a
@@ -295,7 +300,7 @@ if [[ "${1:-}" == worktree ]]; then
   [[ $# -eq 0 ]] || shift
   source "$SCRIPT_DIR/scripts/worktree/main"
   case "$WT_ACTION" in
-    create|remove|land|sweep) WT_CONFIG_REFUSED=1 ;;
+    create|start|remove|land|sweep) WT_CONFIG_REFUSED=1 ;;
   esac
 fi
 
@@ -2118,7 +2123,7 @@ run_pr_hooks() {
 }
 
 if [[ "$WORKFLOW" == worktree ]]; then
-  if [[ "$WT_SCRIPTED" -eq 0 ]]; then
+  if [[ "$WT_ACTION" != start && "$WT_SCRIPTED" -eq 0 ]]; then
     if [[ "$NEEDS_PROVIDER" -eq 1 ]]; then
       prepare_generation_provider || exit 1
     else

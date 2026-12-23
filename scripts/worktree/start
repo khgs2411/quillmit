@@ -1,0 +1,50 @@
+wt_start_found() {
+  local target="$1" branch="$2" base
+  [[ -n "$branch" ]] || return 1
+  base="$(wt_base_of "$branch" wt_command_visible_git_read)" || {
+    [[ "$?" -eq 3 ]] || exit 1
+    return 1
+  }
+  print -rl -- "Found worktree: $target" "Branch: $branch" "Base: $base"
+  if [[ -n "$WT_BRANCH" && "$WT_BRANCH" != "$branch" ]]; then
+    print -r -- "Note: this worktree holds $branch, not $WT_BRANCH."
+  fi
+  return 0
+}
+
+wt_start_base() {
+  if [[ -n "$WT_FROM" ]]; then
+    git -C "$REPO" show-ref --verify --quiet "refs/heads/$WT_FROM" ||
+      wt_fail 'Start blocked: --from must name a local branch.'
+  fi
+  wt_base
+}
+
+wt_start() {
+  local target branch REPLY
+  if [[ "${REPO:A}" != "$WT_MAIN" ]]; then
+    target="$REPO"
+    branch="$(git -C "$target" symbolic-ref --quiet --short HEAD)" || branch=''
+  elif [[ -n "$WT_BRANCH" ]] && wt_registered_worktree "$WT_BRANCH" && [[ "${REPLY:A}" != "$WT_MAIN" ]]; then
+    target="$REPLY"
+    branch="$WT_BRANCH"
+  fi
+  if [[ -n "$target" ]]; then
+    [[ -d "$target" ]] ||
+      wt_fail "Start blocked: the worktree for $branch is missing from disk. Run git worktree prune first."
+    wt_start_found "$target" "$branch" && return 0
+    wt_fail 'Start blocked: this worktree has no recorded base.'
+  fi
+  wt_start_base
+  branch="${WT_BRANCHES[1]}"
+  if [[ "$branch" != "$WT_BASE_NAME" ]]; then
+    local location="$branch"
+    [[ -n "$location" ]] || location='a detached HEAD'
+    wt_fail "Start blocked: the main checkout is on $location, not $WT_BASE_NAME. Switch it back, or use quill worktree create."
+  fi
+  [[ -n "$WT_BRANCH" ]] ||
+    wt_fail 'Start blocked: a new branch needs a name. Pass --kind and --topic, or --branch.'
+  git -C "$REPO" show-ref --verify --quiet "refs/heads/$WT_BRANCH" &&
+    wt_fail "Start blocked: branch $WT_BRANCH already exists. Choose another topic."
+  wt_create
+}

@@ -2,6 +2,16 @@
 
 [README](../README.md) · [Usage](usage.md) · [Worktrees](worktrees.md) · [Issues](issues.md) · [Configuration](configuration.md) · [Install](install.md)
 
+## Start a worktree
+
+Run `quill worktree start --kind issue --topic retries --from main` from the main checkout on its base branch. It creates the worktree through the same path as `create`, or finds an existing recorded worktree with that name. From inside a recorded linked worktree, run `quill worktree start` without a name or network access. A legacy `drive-base` record also counts.
+
+Success exits 0 and prints `Created worktree: <path>` or `Found worktree: <path>`, `Branch: <branch>` and `Base: <base>`. Creation retains the .gitignore notice. Enter the returned path with `cd`. If you name a different branch inside a recorded linked worktree, it prints `Note: this worktree holds <branch>, not <named branch>.`
+
+Start never sweeps or calls AI. Creation requires a name and `--from` must name a local branch. A main checkout on another branch or detached HEAD, a taken branch name without a worktree, or a missing registered worktree blocks start with exit 1. Use `create` for a task description or creation from a different checkout.
+
+## Create a worktree
+
 Run `quill worktree --help` for command syntax and examples. Describe the
 task to create a linked worktree:
 
@@ -26,7 +36,7 @@ Use arrows or a mouse click to select an action, then Enter to approve it.
 Esc edits the task description. Regenerate requests another proposal. Ctrl-C or
 Cancel stops without changing `.gitignore` or creating a branch or worktree.
 Provider options such as `--claude` and `--provider` also apply. Of the worktree
-commands only `list` takes `--config`: `create`, `remove`, `land` and `sweep`
+commands only `list` takes `--config`: `start`, `create`, `remove`, `land` and `sweep`
 exit 1 with `Worktree command blocked: --config is available only with quill
 worktree list. Other worktree commands use your personal quill.config.` before
 reading the file, because a config file runs as shell code.

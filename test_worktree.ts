@@ -441,6 +441,28 @@ async function landAwaitResult<T>(
 }
 
 const unorderedCases: Record<string, () => void | Promise<void>> = {
+  "test_worktree.WorktreeContracts.test_start_creates_and_finds_without_fetch":
+    () => worktree((f) => {
+      const target = join(f.repo, ".worktrees", "issue/retries");
+      const created = f.run(["start", "--kind", "issue", "--topic", "retries", "--from", "main"]);
+      assert(created.includes(`Created worktree: ${target}\nBranch: issue/retries\n`));
+      assert(created.includes("Base: main\n"));
+      const found = `Found worktree: ${target}\nBranch: issue/retries\nBase: main\n`;
+      assert.equal(f.run(["start", "--branch", "issue/retries"]), found);
+      assert.equal(f.run(["start"], { cwd: target }), found);
+      assert.equal(f.run(["start", "--branch", "other"], { cwd: target }),
+        found + "Note: this worktree holds issue/retries, not other.\n");
+    }),
+  "test_worktree.WorktreeContracts.test_start_blocks_main_on_another_branch":
+    () => worktree((f) => {
+      f.git(["checkout", "-qb", "elsewhere"]);
+      const before = f.baseState();
+      const result = f.process(["start", "--branch", "new", "--from", "main"]);
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, "Start blocked: the main checkout is on elsewhere, not main. Switch it back, or use quill worktree create.\n");
+      assert.deepEqual(f.baseState(), before);
+    }),
+
   "test_worktree.WorktreeContracts.test_local_creation_links_to_main_and_preserves_ignore_and_index":
     () =>
       worktree((f) => {

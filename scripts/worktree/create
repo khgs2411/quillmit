@@ -183,7 +183,7 @@ wt_create() {
     wt_terminal
     preview=1
   fi
-  wt_base
+  [[ "$WT_ACTION" == start ]] || wt_base
   while true; do
     wt_proposal
     wt_destination

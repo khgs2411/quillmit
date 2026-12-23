@@ -459,6 +459,7 @@ guide_pipeline() {
     guide_link="Quillmit Agent Guide: read $guide_dir/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees."
   fi
   guide_found=0
+  guide_owned_found=0
   guide_tmp="$(mktemp "${TMPDIR:-/tmp}/quill-agent-guide.XXXXXX")"
   # Match owned links literally; paths may contain spaces or regex characters.
   # Preserve surrounding content, line endings and a missing final newline.
@@ -469,20 +470,23 @@ guide_pipeline() {
       [[ "$guide_newline" == 1 || -n "$guide_line" ]] || break
       guide_text="${guide_line%"${guide_line##*[![:space:]]}"}"
       if [[ "$guide_text" == '@QUILLMIT.md' || ( "$provider" == codex && ( "$guide_text" == "@$guide_dir/QUILLMIT.md" || "$guide_line" == 'Quillmit Agent Guide: read '* ) ) ]]; then
-        [[ "$guide_found" == 1 && "$provider" == codex ]] && continue
+        [[ "$guide_owned_found" == 1 && "$provider" == codex ]] && continue
         guide_found=1
+        guide_owned_found=1
         [[ "$AGENT_GUIDE" == --no-agent-guide ]] && continue
         if [[ "$provider" == codex ]]; then
           guide_line="$guide_link${guide_line##*[^$'\r']}"
         else
           guide_line="$guide_link${guide_line#"$guide_text"}"
         fi
+      elif [[ "$guide_line" == *QUILLMIT.md* ]]; then
+        guide_found=1
       fi
       printf '%s' "$guide_line"
       [[ "$guide_newline" == 0 ]] || printf '\n'
     done
   } < "$instructions" > "$guide_tmp"
-  if [[ "$guide_found" == 1 ]]; then
+  if [[ "$guide_owned_found" == 1 ]]; then
     cat "$guide_tmp" > "$instructions"
   fi
   rm "$guide_tmp"

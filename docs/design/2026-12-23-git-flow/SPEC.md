@@ -1,6 +1,6 @@
 # Spec: Worktree start, branch names and refused lines — V1
 
-Status: waiting for Liad's approval
+Status: approved by Liad, 2026-12-23
 
 The rest of the `git-flow` module of Tenet's "rules become checks" effort. Its
 first part, [repository hooks](../2026-12-23-repository-hooks/SPEC.md), shipped
@@ -222,10 +222,11 @@ Two existing seams, both driving the real `quill` executable:
 ## Boundaries
 
 - **Always:** update the page that owns each changed contract in the same ticket.
-- **Ask first:** approving this spec approves adding `Bash(quill worktree start)`
+- **Approved with this spec:** adding `Bash(quill worktree start)`
   and `Bash(quill worktree start *)` to the installer's permission rules, under
   the consent that covers `create`. `start` can do what `create` does, plus name
   a branch that was never pushed.
+- **Ask first:** any other permission rule.
 - **Never:** ship a default pattern or name an AI vendor in quill's code; rewrite
   a commit; delete anything from `start`; weaken a removal check.
 
@@ -256,7 +257,10 @@ Two existing seams, both driving the real `quill` executable:
 
 ## Out of scope (deferred)
 
-- **Sweeping from `start`**: see the question below.
+- **Sweeping from `start`.** Liad settled this on approval: sweeping deletes
+  branches, remote branches and ignored files, and `start` is safe to repeat only
+  because it deletes nothing. `sweep --pull` stays a separate command, best run
+  once a pull request merges.
 - **Checking messages in `quill -c`**, until a trailer gets in that way.
 - **Worktrees for a branch that exists without one.** `start` blocks, as `create`
   does.
@@ -264,18 +268,9 @@ Two existing seams, both driving the real `quill` executable:
   stops, and `--branch` settles it.
 - **Plain `git push` and `gh pr create`**, which never reach quill.
 
-## Recorded once approved
+## Decisions
 
-- ADRs: names and lines are repository data checked where work spreads; an
-  adopted branch's start is measured against both copies of its base.
-- Glossary: **Adopt** (record a base and start for a worktree quill didn't make),
-  **Refused line**, and a wider **Setup file**.
-- For Tenet: `GIT.md`'s adoption recipe has the fault described above until
-  `start` replaces it.
-
-## Open question
-
-**Should `start` also sweep merged branches before it creates?** Recommendation:
-no. Sweeping deletes branches, remote branches and ignored files, and `start` is
-safe to repeat only because it deletes nothing. The cost is that `sweep --pull`
-stays a separate command, best run once a pull request merges.
+- [ADR 0021](../../adr/0021-an-adopted-branch-starts-where-it-left-either-copy-of-its-base.md):
+  how an adopted branch's start is found, and why `start` doesn't sweep.
+- [ADR 0022](../../adr/0022-a-repository-lists-the-names-and-lines-quill-refuses.md):
+  names and lines are repository data, checked where work spreads.

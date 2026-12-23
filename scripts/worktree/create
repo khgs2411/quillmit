@@ -215,13 +215,13 @@ wt_create() {
   fi
   mkdir -p "${WT_TARGET:h}"
   git -C "$WT_MAIN" worktree add --no-track -b "$WT_BRANCH" -- "$WT_TARGET" "$WT_BASE_COMMIT" || wt_fail 'Git could not create the worktree. The .gitignore update remains for review.'
-  zsystem flock -u "$lock_fd" || exit 1
   local base_line="No base recorded: $WT_BASE_LABEL is not a branch."
   if [[ -n "$WT_BASE_NAME" ]]; then
     wt_record_base 2>/dev/null ||
       wt_fail "Creation blocked: could not write the base record. Kept worktree $WT_TARGET on branch $WT_BRANCH. Check the repository Git config."
     base_line="Base: $WT_BASE_NAME"
   fi
+  zsystem flock -u "$lock_fd" || exit 1
   print -rl -- "Created worktree: $WT_TARGET" "Branch: $WT_BRANCH"
   (( ignore_changed )) && print -r -- 'The root .gitignore update is not staged or committed.'
   print -r -- "$base_line"

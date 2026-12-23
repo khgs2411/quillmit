@@ -17,8 +17,9 @@ Install the current Quillmit version as a copied, versioned package.
 Link the Agent Guide into existing global instructions by default.
 --no-agent-guide removes it and remembers the opt-out; --agent-guide opts back in.
 --auto-mode-cleanup adds the auto mode entry and permission rules for
-quill -c, quill -a -c, quill worktree create, remove and sweep, and
+quill -c, quill -a -c, quill worktree start, create, remove and sweep, and
 quill issue tree.
+Start can name or rename an unpushed worktree branch.
 The existing sweep permission also allows quill worktree sweep --pull,
 which fast-forwards the main checkout before retiring branches and runs
 repository hooks.
@@ -103,7 +104,7 @@ prefix = 'Quillmit worktree cleanup is allowed:'
 # These grants are narrower than the legacy land rules, which can run arbitrary verification commands.
 rules = ['Bash(quill -c)', 'Bash(quill -a -c)'] + [
     f'Bash(quill {command}{suffix})'
-    for command in ('worktree create', 'worktree remove', 'worktree sweep', 'issue tree')
+    for command in ('worktree create', 'worktree remove', 'worktree sweep', 'worktree start', 'issue tree')
     for suffix in ('', ' *')]
 legacy_rules = ['Bash(quill worktree land)', 'Bash(quill worktree land *)']
 pull_disclosure = ('The existing sweep permission also allows quill worktree sweep --pull,'
@@ -200,7 +201,7 @@ try:
         if allowance_installed:
             choice = '--auto-mode-cleanup'
         elif interactive:
-            prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree create, remove and sweep, and quill issue tree to ~/.claude/settings.json? '
+            prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree start, create, remove and sweep, and quill issue tree to ~/.claude/settings.json? Start can name or rename an unpushed worktree branch. '
                       + pull_disclosure + ' Remove and sweep may be given --discard-ignored. ' + discard_disclosure + ' [y/N] ')
             print(prompt, end='', flush=True)
             reply = sys.stdin.readline()

@@ -239,6 +239,18 @@ or hooks, invalid command lists, and control or invisible formatting
 characters with an error on stderr and exit 1, leaving the file unchanged.
 Successful runs exit 0.
 
+The optional `branch-names` list contains JavaScript regular expressions.
+For example, `"branch-names": ["(feature|issue)/[a-z0-9]+(-[a-z0-9]+)*"]`
+accepts whole branch names case-sensitively. Omit the key or use an empty list
+to accept every branch. Invalid lists, empty strings, invalid expressions and
+patterns containing control or invisible formatting characters exit 1 and
+identify the key and offending pattern. Edit the list directly. It needs no
+approval, and `init` validates it while preserving it when adding hooks.
+The optional `refused-lines` list has the same format. Its expressions match
+individual lines case-insensitively, for example `"refused-lines": ["^generated with"]`.
+A missing key or empty list refuses nothing. Neither list needs approval.
+Quill 1.6.0 refuses setup files with either key. Upgrade before adding them.
+
 `quill approve [repo]` prints and records the setup file's current commands in
 the clone's local Git config, one value per command under `quill.approved-pre-pr`.
 Earlier approvals stay, duplicates are not recorded, and linked worktrees share

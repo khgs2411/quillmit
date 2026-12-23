@@ -34,6 +34,10 @@ _Avoid_: name, slug
 The branch a worktree branch was cut from and merges back into.
 _Avoid_: parent, target, drive-base
 
+**Adopt**:
+To record the **Base** and starting commit of a worktree quill didn't create, so quill can **Land**, **Sweep** or remove its branch like one it did.
+_Avoid_: claim, import, register
+
 **Merged**:
 Said of a branch quill can prove its work has reached its base. A branch with **no commits**, whose tip is still where it was cut, is never merged.
 _Avoid_: done, integrated
@@ -76,10 +80,10 @@ _Avoid_: stale parent, done epic
 Closing a parent issue because its last open sub-issue just closed, repeated up the **Issue tree** until a parent still has an open sub-issue.
 _Avoid_: auto-close, roll-up
 
-### Repository hooks
+### Repository rules
 
 **Setup file**:
-The file a repository carries to say which commands quill runs at each **Hook**. It belongs to the repository, apart from anyone's personal settings.
+The file a repository carries to say which commands quill runs at each **Hook**, which branch names it accepts and which are its **Refused lines**. It belongs to the repository, apart from anyone's personal settings.
 _Avoid_: repo config, project config
 
 **Hook**:
@@ -89,6 +93,10 @@ _Avoid_: check, trigger, git hook
 **Approve**:
 To allow a **Hook** command's exact text to run in one clone of a repository. It says nothing about what a script that command calls contains.
 _Avoid_: trust, allow, whitelist
+
+**Refused line**:
+A line a repository won't have in a commit message or pull request, given as a pattern in its **Setup file**. Quill blocks the work that carries one and never removes it.
+_Avoid_: banned trailer, forbidden text
 
 ### Token cost
 

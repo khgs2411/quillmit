@@ -155,6 +155,28 @@ it yourself on GitHub later. Uncommitted changes are
 not included. Provider and configuration flags remain available, for example
 `quill pr --claude` or `quill pr --config /path/to/quill.config`.
 
+## Branch names
+
+Every form of `quill pr` checks the current branch against the repository's [branch-names](configuration.md#repository-setup-file) before fetching. A mismatch exits 1 with the branch and accepted patterns. Pass `--any-name` to accept a user-chosen name. It applies only to this invocation and pre-pr hooks still run. `--no-hooks` skips the entire setup file, including branch names.
+
+## Refused lines
+
+The repository can list [refused-lines](configuration.md#repository-setup-file)
+in its setup file. With `quill pr`, all commits the selected base lacks are
+checked before pre-pr commands or AI generation, and again if the base changes.
+The generated title and body are checked before preview, preparation or creation.
+When a commit contains a matched line, Quill exits 1 and prints
+`Pull request blocked: quill.json refuses these lines. Reword the commits, then retry:`
+followed by commit hashes, subjects and matched lines. A match in the title or body
+prints `Pull request blocked: quill.json refuses these lines in the pull request text:`
+followed by the lines, with exit 1.
+
+`--create-from` checks the draft and commits absent from all local remote-tracking
+copies of its base before running pre-pr. If refused-lines is configured and no copy
+exists it exits 1 with `Pull request blocked: <base> has no local remote-tracking branch. Run git fetch first.`
+Quill never edits commits or removes matched lines. `--no-hooks` skips these
+checks along with the rest of the setup file. Commit commands never check them.
+
 ## Pull request hooks
 
 When `quill.json` declares a non-empty `pre-pr` hook, every `quill pr` invocation
@@ -223,7 +245,7 @@ Markdown body
 provider call, preview, remote selection, or fetch. It refuses a different current
 branch (including detached HEAD), malformed target, missing title, or empty body.
 It runs the pre-PR hook again before creation, since commits may have changed
-since preparation. It accepts `--no-assignment`, `--no-hooks` and a repository path; target, generation, provider,
+since preparation. It accepts `--no-assignment`, `--no-hooks`, `--any-name` and a repository path; target, generation, provider,
 and preview flags cannot be combined with it. It does not push the branch itself;
 GitHub CLI handles an unpushed head as in the existing creation flow.
 
@@ -279,18 +301,17 @@ quill pr --create-from /absolute/path/to/QUILL_PR_EDITMSG
 Use `--no-preview` to create the generated PR immediately. Use the prepare and
 `--create-from` loop above when review is needed.
 
-Worktree creation from a task description needs a terminal for its preview. Agents should first
-list existing worktrees and reuse a suitable one. When a new worktree is needed,
-supply the topic or full branch name:
+Worktree creation from a task description needs a terminal for its preview.
+Agents can use start to find, adopt or create a worktree without AI or a terminal.
+Supply the topic or full branch name when creation is needed:
 
 ```sh
-quill worktree list
-quill worktree create --kind issue --topic retries
+quill worktree start --kind issue --topic retries
 # For a local starting point without fetching:
-quill worktree create --kind issue --topic local-retries --from HEAD
+quill worktree start --kind issue --topic local-retries --from main
 ```
 
-Review the listed worktrees, branch name, and starting point before creation.
+Enter the path printed by start.
 The default starting point is the remote's default branch.
 
 Commit flags `-c` (also `--commit` and `--yes`), `-f`, `--prepare`, `--copy`, and

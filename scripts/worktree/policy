@@ -19,6 +19,10 @@ wt_select_removal_policy() {
   WT_REMOTE_OBJECT=wt_remove_remote_object
   WT_UNREGISTERED_HEAD=wt_noop
   case "$WT_ACTION" in
+    start)
+      WT_GIT_READ=wt_guarded_git_read
+      WT_VISIBLE_GIT_READ=wt_strict_visible_git_read
+      WT_COMMAND_PREFIX=Start ;;
     land)
       WT_GIT_READ=wt_guarded_git_read
       WT_VISIBLE_GIT_READ=wt_strict_visible_git_read

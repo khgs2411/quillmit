@@ -1,0 +1,125 @@
+wt_start_found() {
+  local target="$1" branch="$2" base
+  [[ -n "$branch" ]] || return 1
+  base="$(wt_base_of "$branch" wt_command_visible_git_read)" || {
+    [[ "$?" -eq 3 ]] || exit 1
+    return 1
+  }
+  print -rl -- "Found worktree: $target" "Branch: $branch" "Base: $base"
+  if [[ -n "$WT_BRANCH" && "$WT_BRANCH" != "$branch" ]]; then
+    print -r -- "Note: this worktree holds $branch, not $WT_BRANCH."
+  fi
+  return 0
+}
+
+wt_start_base() {
+  if [[ -n "$WT_FROM" ]]; then
+    git -C "$REPO" show-ref --verify --quiet "refs/heads/$WT_FROM" ||
+      wt_fail 'Start blocked: --from must name a local branch.'
+    WT_FROM="refs/heads/$WT_FROM"
+  fi
+  wt_base
+}
+
+wt_start_check_operation() {
+  local target="$1" bisect
+  bisect="$(git -C "$target" rev-parse --path-format=absolute --git-path BISECT_START)" || exit 1
+  if [[ -e "$bisect" ]] || wt_operation_in_progress wt_command_visible_git_read "$target"; then
+    wt_fail "Start blocked: a Git operation is in progress. Finish or abort it first."
+  fi
+}
+
+wt_start_adopt() {
+  local target="$1" branch="$2" remote ref upstream head remote_names
+  local -a bases candidates remotes
+  [[ -n "$branch$WT_BRANCH" ]] ||
+    wt_fail "Start blocked: a new branch needs a name. Pass --kind and --topic, or --branch."
+  wt_start_base
+  [[ "$branch" != "$WT_BASE_NAME" ]] ||
+    wt_fail "Start blocked: this worktree holds the base branch $WT_BASE_NAME. Detach it, or start from the main checkout."
+  check_branch_name "$target" "${WT_BRANCH:-$branch}" || exit 1
+  remote_names="$(git -C "$target" remote)" || exit 1
+  remotes=("${(@f)remote_names}")
+  if [[ -n "$WT_BRANCH" && "$WT_BRANCH" != "$branch" ]]; then
+    if [[ -n "$branch" ]]; then
+      for remote in "${remotes[@]}"; do
+        if git -C "$target" show-ref --verify --quiet "refs/remotes/$remote/$branch"; then
+          wt_fail "Start blocked: $branch has a remote branch, so it can't be renamed. Run start without a name to keep it."
+        fi
+      done
+    fi
+    git -C "$target" show-ref --verify --quiet "refs/heads/$WT_BRANCH" &&
+      wt_fail "Start blocked: branch $WT_BRANCH already exists. Choose another topic."
+  fi
+  bases=("$WT_BASE_COMMIT")
+  candidates=("refs/heads/$WT_BASE_NAME")
+  if git -C "$target" show-ref --verify --quiet "refs/heads/$WT_BASE_NAME"; then
+    upstream="$(git -C "$target" for-each-ref --format='%(upstream)' "refs/heads/$WT_BASE_NAME")" || exit 1
+    [[ -z "$upstream" ]] || candidates+=("$upstream")
+  fi
+  for remote in "${remotes[@]}"; do
+    candidates+=("refs/remotes/$remote/$WT_BASE_NAME")
+  done
+  for ref in "${candidates[@]}"; do
+    if git -C "$target" show-ref --verify --quiet "$ref"; then
+      bases+=("$ref")
+    fi
+  done
+  WT_BASE_COMMIT="$(git -C "$target" merge-base HEAD "${bases[@]}")" ||
+    wt_fail "Start blocked: ${branch:-${WT_BRANCH}} shares no history with $WT_BASE_NAME. Pass --from <branch>."
+  if [[ -z "$WT_BRANCH" ]]; then WT_BRANCH="$branch"; fi
+  if [[ "$WT_BRANCH" != "$branch" ]]; then
+    if [[ -n "$branch" ]]; then
+      git -C "$target" branch -m -- "$WT_BRANCH" || wt_fail "Start blocked: Git could not rename $branch."
+    else
+      head="$(git -C "$target" rev-parse --verify HEAD)" || exit 1
+      # Git can return a failing post-checkout hook's status after switching.
+      git -C "$target" switch -c "$WT_BRANCH" --quiet || {
+        [[ "$(git -C "$target" symbolic-ref --quiet HEAD)" == "refs/heads/$WT_BRANCH" &&
+           "$(git -C "$target" rev-parse --verify HEAD)" == "$head" ]] ||
+          wt_fail "Start blocked: Git could not name the detached HEAD."
+      }
+    fi
+  fi
+  wt_record_base 2>/dev/null ||
+    wt_fail "Start blocked: could not write the base record. Kept worktree $target on branch $WT_BRANCH. Run start again to finish adoption."
+  print -rl -- "Adopted worktree: $target" "Branch: $WT_BRANCH" "Base: $WT_BASE_NAME"
+}
+
+wt_start() {
+  local target branch REPLY target_root target_common
+  if [[ "${REPO:A}" != "$WT_MAIN" ]]; then
+    target="$REPO"
+  elif [[ -n "$WT_BRANCH" ]] && wt_registered_worktree "$WT_BRANCH" && [[ "${REPLY:A}" != "$WT_MAIN" ]]; then
+    target="$REPLY"
+    branch="$WT_BRANCH"
+  fi
+  if [[ -n "$target" ]]; then
+    [[ -d "$target" ]] ||
+      wt_fail "Start blocked: the worktree for $branch is missing from disk. Run git worktree prune first."
+    local lock_fd
+    wt_lock Start
+    target_root="$(git -C "$target" rev-parse --show-toplevel 2>/dev/null)" &&
+      target_common="$(git -C "$target" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" &&
+      [[ "${target_root:A}" == "${target:A}" && "${target_common:A}" == "${common_dir:A}" ]] ||
+      wt_fail "Start blocked: the worktree for $branch is missing from disk. Run git worktree prune first."
+    branch="$(git -C "$target" symbolic-ref --quiet HEAD)" || branch=""
+    branch="${branch#refs/heads/}"
+    wt_start_check_operation "$target"
+    wt_start_found "$target" "$branch" && return 0
+    wt_start_adopt "$target" "$branch"
+    return
+  fi
+  wt_start_base
+  branch="${WT_BRANCHES[1]}"
+  if [[ "$branch" != "$WT_BASE_NAME" ]]; then
+    local location="$branch"
+    [[ -n "$location" ]] || location='a detached HEAD'
+    wt_fail "Start blocked: the main checkout is on $location, not $WT_BASE_NAME. Switch it back, or use quill worktree create."
+  fi
+  [[ -n "$WT_BRANCH" ]] ||
+    wt_fail 'Start blocked: a new branch needs a name. Pass --kind and --topic, or --branch.'
+  git -C "$REPO" show-ref --verify --quiet "refs/heads/$WT_BRANCH" &&
+    wt_fail "Start blocked: branch $WT_BRANCH already exists. Choose another topic."
+  wt_create
+}

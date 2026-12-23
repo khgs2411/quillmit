@@ -7,13 +7,18 @@ const INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Poin
 
 type SetupFile = { hooks?: { [HOOK]?: string[] }; "branch-names"?: string[]; "refused-lines"?: string[] };
 
+function escapeInvisible(text: string): string {
+  return text.replace(new RegExp(INVISIBLE.source, "gu"),
+    character => `\\u{${character.codePointAt(0)!.toString(16)}}`);
+}
+
 function validatePatterns(value: unknown, key: string): void {
   if (!Array.isArray(value)) throw new Error(`${key} must be a list of patterns.`);
   for (const pattern of value) {
     if (typeof pattern !== "string" || !pattern.length)
-      throw new Error(`${key} requires a non-empty string for each pattern: ${JSON.stringify(pattern)}.`);
+      throw new Error(`${key} requires a non-empty string for each pattern: ${escapeInvisible(JSON.stringify(pattern))}.`);
     if (INVISIBLE.test(pattern))
-      throw new Error(`${key} pattern contains control or invisible formatting characters: ${JSON.stringify(pattern).replace(new RegExp(INVISIBLE.source, "gu"), character => `\\u{${character.codePointAt(0)!.toString(16)}}`)}.`);
+      throw new Error(`${key} pattern contains control or invisible formatting characters: ${escapeInvisible(JSON.stringify(pattern))}.`);
     try {
       new RegExp(pattern);
     } catch {
@@ -53,8 +58,7 @@ function rejectRepeatedKeys(source: string): void {
       const key: string = JSON.parse(token.slice(0, -1));
       const keys = objects.at(-1)!;
       if (keys.has(key)) {
-        const name = JSON.stringify(key).replace(new RegExp(INVISIBLE.source, "gu"),
-          character => `\\u{${character.codePointAt(0)!.toString(16)}}`);
+        const name = escapeInvisible(JSON.stringify(key));
         throw new Error(`Repeated key in quill.json: ${name}.`);
       }
       keys.add(key);
@@ -160,7 +164,7 @@ function checkBranchName(repo: string, branch: string, bypass: string) {
   const patterns = readSetup(join(repo, "quill.json"))?.["branch-names"] ?? [];
   if (bypass === "1" || !patterns.length ||
       patterns.some(pattern => new RegExp(`^(?:${pattern})$`).test(branch))) return;
-  throw new Error(`Branch name blocked: ${branch} matches none of quill.json's branch-names:\n` +
+  throw new Error(`Branch name blocked: ${escapeInvisible(branch)} matches none of quill.json's branch-names:\n` +
     patterns.join("\n") + "\nRename it, or pass --any-name if the user chose this name.");
 }
 
@@ -200,7 +204,7 @@ function checkCommitLines(repo: string, heading: string, head: string, base: str
   for (let index = 0; index + 2 < fields.length; index += 3) {
     const [hash, subject, body] = fields.slice(index, index + 3);
     const lines = getRefusedLines(body, patterns);
-    if (lines.length) refused.push(`  ${hash} ${subject}`, ...lines.map(line => `    ${line}`));
+    if (lines.length) refused.push(`  ${hash} ${escapeInvisible(subject)}`, ...lines.map(line => `    ${escapeInvisible(line)}`));
   }
   if (refused.length)
     throw new Error(`${heading} blocked: quill.json refuses these lines. Reword the commits, then retry:\n` + refused.join("\n"));
@@ -212,7 +216,7 @@ function checkPullRequestLines(repo: string, title: string, bodyPath: string) {
   const lines = getRefusedLines(title + "\n" + readFileSync(bodyPath, "utf8"), patterns);
   if (lines.length)
     throw new Error("Pull request blocked: quill.json refuses these lines in the pull request text:\n" +
-      lines.map(line => `    ${line}`).join("\n"));
+      lines.map(line => `    ${escapeInvisible(line)}`).join("\n"));
 }
 
 function main(action: string, args: string[]) {

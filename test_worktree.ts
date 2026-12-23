@@ -500,6 +500,70 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
       assert.equal(f.git(["config", "branch.issue/host.quill-base"]), "main");
       assert.equal(f.git(["config", "branch.issue/host.quill-start"]), before[0]);
     }),
+  "test_worktree.WorktreeContracts.test_start_renames_host_branch_and_land_uses_recorded_base":
+    () => worktree((f) => {
+      const target = join(f.root, "host");
+      f.git(["worktree", "add", "-b", "host", target, "main"]);
+      const tip = f.commitWorktreeChange(target);
+      const state = f.baseState(target);
+      assert.equal(f.run(["start", "--branch", "issue/host", "--from", "main"], { cwd: target }),
+        `Adopted worktree: ${target}\nBranch: issue/host\nBase: main\n`);
+      assert.deepEqual(f.baseState(target), state);
+      assert.equal(f.git(["branch", "--show-current"], target), "issue/host");
+      assert.equal(f.git(["config", "branch.issue/host.quill-base"]), "main");
+      f.fakeMergedPrs([], "main", "issue/host");
+      f.runLand(["issue/host", "--keep"]);
+      assert.equal(f.git(["rev-parse", "HEAD^2"]), tip);
+    }),
+  "test_worktree.WorktreeContracts.test_start_blocks_missing_name_invalid_base_and_taken_branch":
+    () => worktree((f) => {
+      f.git(["branch", "taken"]);
+      const before = f.git(["for-each-ref", "--format=%(refname) %(objectname)"]);
+      const config = f.git(["config", "--local", "--list"]);
+      const worktrees = f.git(["worktree", "list", "--porcelain"]);
+      for (const [args, message] of [
+        [["start", "--from", "main"], "Start blocked: a new branch needs a name. Pass --kind and --topic, or --branch."],
+        [["start", "--branch", "new", "--from", "HEAD"], "Start blocked: --from must name a local branch."],
+        [["start", "--branch", "taken", "--from", "main"], "Start blocked: branch taken already exists. Choose another topic."],
+      ] as const) {
+        const result = f.process([...args]);
+        assert.equal(result.status, 1);
+        assert.equal(result.stderr, message + "\n");
+        assert.equal(result.stdout, "");
+        assert.equal(f.git(["for-each-ref", "--format=%(refname) %(objectname)"]), before);
+        assert.equal(f.git(["config", "--local", "--list"]), config);
+        assert.equal(f.git(["worktree", "list", "--porcelain"]), worktrees);
+      }
+    }),
+  "test_worktree.WorktreeContracts.test_start_blocks_renaming_base_and_missing_worktree":
+    () => worktree((f) => {
+      const target = join(f.root, "host");
+      f.git(["worktree", "add", "-b", "base", target, "main"]);
+      let result = f.process(["start", "--branch", "new", "--from", "base"], { cwd: target });
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, "Start blocked: this worktree holds the base branch base. Detach it, or start from the main checkout.\n");
+      assert.equal(f.git(["branch", "--show-current"], target), "base");
+      renameSync(target, join(f.root, "moved"));
+      result = f.process(["start", "--branch", "base", "--from", "main"]);
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, "Start blocked: the worktree for base is missing from disk. Run git worktree prune first.\n");
+      f.git(["init", "-q", target]);
+      result = f.process(["start", "--branch", "base", "--from", "main"]);
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, "Start blocked: the worktree for base is missing from disk. Run git worktree prune first.\n");
+    }),
+  "test_worktree.WorktreeContracts.test_start_blocks_unrelated_history":
+    () => worktree((f) => {
+      const target = join(f.root, "host");
+      f.git(["worktree", "add", "--detach", target, "main"]);
+      f.git(["switch", "--orphan", "unrelated"], target);
+      f.git(["commit", "--allow-empty", "-qm", "Orphan"], target);
+      const before = f.git(["for-each-ref", "--format=%(refname) %(objectname)"]);
+      const result = f.process(["start", "--branch", "new", "--from", "main"], { cwd: target });
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, "Start blocked: unrelated shares no history with main. Pass --from <branch>.\n");
+      assert.equal(f.git(["for-each-ref", "--format=%(refname) %(objectname)"]), before);
+    }),
   "test_worktree.WorktreeContracts.test_start_adopts_at_either_base_tip":
     () => worktree((f) => {
       const remote = f.remote();
@@ -552,6 +616,21 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
       assert.equal(f.run(["start", "--branch", "other"], { cwd: target }),
         found + "Note: this worktree holds issue/retries, not other.\n");
     }),
+  "test_worktree.WorktreeContracts.test_start_adopts_named_worktree_from_main_and_finds_legacy_record":
+    () => worktree((f) => {
+      const target = join(f.root, "host");
+      f.git(["worktree", "add", "-b", "host", target, "main"]);
+      assert.equal(f.run(["start", "--branch", "host", "--from", "main"]),
+        `Adopted worktree: ${target}\nBranch: host\nBase: main\n`);
+      f.git(["config", "--unset", "branch.host.quill-base"]);
+      f.git(["config", "branch.host.drive-base", "main"]);
+      assert.equal(f.run(["start"], { cwd: target }),
+        `Found worktree: ${target}\nBranch: host\nBase: main\n`);
+      f.git(["switch", "--detach"], target);
+      const result = f.process(["start", "--from", "main"], { cwd: target });
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, "Start blocked: a new branch needs a name. Pass --kind and --topic, or --branch.\n");
+    }),
   "test_worktree.WorktreeContracts.test_start_blocks_main_on_another_branch":
     () => worktree((f) => {
       f.git(["checkout", "-qb", "elsewhere"]);
@@ -560,6 +639,39 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
       assert.equal(result.status, 1);
       assert.equal(result.stderr, "Start blocked: the main checkout is on elsewhere, not main. Switch it back, or use quill worktree create.\n");
       assert.deepEqual(f.baseState(), before);
+    }),
+  "test_worktree.WorktreeContracts.test_start_default_base_fetch_preserves_refs_when_blocked":
+    () => worktree((f) => {
+      const remote = f.remote();
+      const clone = join(f.root, "clone");
+      f.git(["clone", remote, clone]);
+      f.git(["config", "user.name", "Test"], clone);
+      f.git(["config", "user.email", "test@example.com"], clone);
+      f.git(["commit", "--allow-empty", "-qm", "Remote ahead"], clone);
+      f.git(["push"], clone);
+      f.git(["checkout", "-qb", "elsewhere"]);
+      const before = f.git(["for-each-ref", "--format=%(refname) %(objectname)"]);
+      const result = f.process(["start", "--branch", "new"]);
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, "Start blocked: the main checkout is on elsewhere, not main. Switch it back, or use quill worktree create.\n");
+      assert.equal(f.git(["for-each-ref", "--format=%(refname) %(objectname)"]), before);
+      f.git(["checkout", "main"]);
+      f.run(["start", "--branch", "new"]);
+      assert.equal(f.git(["rev-parse", "new"]), f.git(["rev-parse", "HEAD"], clone));
+    }),
+  "test_worktree.WorktreeContracts.test_start_retries_atomic_base_record":
+    () => worktree((f) => {
+      const target = join(f.root, "host");
+      f.git(["worktree", "add", "-b", "host", target, "main"]);
+      const lock = join(f.repo, ".git/config.lock");
+      writeFileSync(lock, "");
+      const result = f.process(["start", "--from", "main"], { cwd: target });
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, `Start blocked: could not write the base record. Kept worktree ${target} on branch host. Run start again to finish adoption.\n`);
+      assert(!f.git(["config", "--local", "--list"]).includes("branch.host.quill-"));
+      unlinkSync(lock);
+      assert.equal(f.run(["start", "--from", "main"], { cwd: target }),
+        `Adopted worktree: ${target}\nBranch: host\nBase: main\n`);
     }),
 
   "test_worktree.WorktreeContracts.test_local_creation_links_to_main_and_preserves_ignore_and_index":

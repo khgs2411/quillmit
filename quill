@@ -970,7 +970,8 @@ check_pr_hooks() {
 OUTPUT_NAME="commit message"
 if [[ "$WORKFLOW" == "pr" ]]; then
   if [[ "$PR_NO_HOOKS" -eq 0 ]]; then
-    current_branch="$(git -C "$REPO" symbolic-ref --quiet --short HEAD)" || current_branch=''
+    current_branch="$(git -C "$REPO" symbolic-ref --quiet HEAD)" || current_branch=''
+    current_branch="${current_branch#refs/heads/}"
     [[ -z "$current_branch" ]] || check_branch_name "$REPO" "$current_branch" || exit 1
   fi
   check_pr_hooks || exit 1

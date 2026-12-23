@@ -29,10 +29,18 @@ wt_base() {
     refs="$(git -C "$REPO" ls-remote --symref "$WT_REMOTE" HEAD)" || wt_fail "Cannot read the default branch from $WT_REMOTE."
     default_branch="$(print -r -- "$refs" | awk '$1 == "ref:" && $3 == "HEAD" {sub(/^refs\/heads\//,"",$2); print $2}')"
     [[ -n "$default_branch" ]] || wt_fail 'The remote has no default branch. Use --from with a local ref.'
-    git -C "$REPO" fetch --no-tags "$WT_REMOTE" "+refs/heads/${default_branch}:refs/remotes/$WT_REMOTE/$default_branch" || wt_fail 'Cannot fetch the remote default branch.'
     WT_BASE_LABEL="$WT_REMOTE/$default_branch"
     WT_BASE_NAME="$default_branch"
-    start_ref="refs/remotes/$WT_REMOTE/$default_branch"
+    if [[ "$WT_ACTION" == start ]]; then
+      # A blocked start must leave tracking refs and FETCH_HEAD untouched.
+      start_ref="$(print -r -- "$refs" | awk '$2 == "HEAD" && $1 != "ref:" {print $1}')"
+      [[ -n "$start_ref" ]] &&
+        git -C "$REPO" fetch --quiet --no-tags --no-write-fetch-head --refmap= "$WT_REMOTE" "$start_ref" ||
+        wt_fail 'Cannot fetch the remote default branch.'
+    else
+      git -C "$REPO" fetch --no-tags "$WT_REMOTE" "+refs/heads/${default_branch}:refs/remotes/$WT_REMOTE/$default_branch" || wt_fail 'Cannot fetch the remote default branch.'
+      start_ref="refs/remotes/$WT_REMOTE/$default_branch"
+    fi
   fi
   WT_BASE_COMMIT="$(git -C "$REPO" rev-parse --verify --end-of-options "${start_ref}^{commit}" 2>/dev/null)" || wt_fail "Not a commit: $WT_BASE_LABEL. A repository needs an initial commit before creating a worktree."
 }

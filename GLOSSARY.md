@@ -76,6 +76,20 @@ _Avoid_: stale parent, done epic
 Closing a parent issue because its last open sub-issue just closed, repeated up the **Issue tree** until a parent still has an open sub-issue.
 _Avoid_: auto-close, roll-up
 
+### Repository hooks
+
+**Setup file**:
+The file a repository carries to say which commands quill runs at each **Hook**. It belongs to the repository, apart from anyone's personal settings.
+_Avoid_: repo config, project config
+
+**Hook**:
+A named moment in one of quill's own commands at which it runs the commands a repository's **Setup file** lists. Plain `git` and `gh` never reach it, and it is not one of Git's own hooks.
+_Avoid_: check, trigger, git hook
+
+**Approve**:
+To allow a **Hook** command's exact text to run in one clone of a repository. It says nothing about what a script that command calls contains.
+_Avoid_: trust, allow, whitelist
+
 ### Token cost
 
 **Token cost**:

@@ -14,6 +14,14 @@ Start never sweeps or calls AI. Creation requires a name and `--from` must name 
 
 ## Create a worktree
 
+Creation and adoption check the repository's [branch-names](configuration.md#repository-setup-file)
+patterns, including AI-proposed names. A mismatch exits 1 and prints
+`Branch name blocked: <branch> matches none of quill.json's branch-names:`,
+each pattern on its own line, and
+`Rename it, or pass --any-name if the user chose this name.` Use
+`--any-name` on start or create when the user chose the name. Found,
+landed, swept and removed branches are exempt.
+
 Run `quill worktree --help` for command syntax and examples. Describe the
 task to create a linked worktree:
 

@@ -186,6 +186,7 @@ wt_create() {
   [[ "$WT_ACTION" == start ]] || wt_base
   while true; do
     wt_proposal
+    check_branch_name "$REPO" "$WT_BRANCH" || exit 1
     wt_destination
     WT_CHOICE='Create worktree'
     [[ "$preview" -eq 0 ]] || wt_preview

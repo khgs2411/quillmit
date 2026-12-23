@@ -33,6 +33,7 @@ wt_start_adopt() {
   local -a bases remotes
   [[ -n "$branch$WT_BRANCH" ]] ||
     wt_fail "Start blocked: a new branch needs a name. Pass --kind and --topic, or --branch."
+  check_branch_name "$target" "${WT_BRANCH:-$branch}" || exit 1
   wt_start_base
   if [[ -n "$WT_BRANCH" && "$WT_BRANCH" != "$branch" ]]; then
     [[ "$branch" != "$WT_BASE_NAME" ]] ||

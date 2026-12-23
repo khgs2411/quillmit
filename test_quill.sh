@@ -1406,6 +1406,33 @@ assert_hook_blocked() {
   [[ ! -e "$TMP_ROOT/pr-created" ]] || fail "blocked hook created PR"
 }
 
+test_pr_branch_names_block_before_fetch_and_allow_bypass() {
+  local repo="$TMP_ROOT/repo" draft
+  make_hook_repo "$repo" --hook pre-pr "touch $TMP_ROOT/ran"
+  bun -e 'const p=process.argv[1];const s=await Bun.file(p).json();s["branch-names"]=["feature/.+"];await Bun.write(p,JSON.stringify(s))' "$repo/quill.json"
+  git -C "$repo" commit -qam "Add branch names"
+  "$ROOT/quill" approve "$repo"
+  assert_hook_blocked "$repo" "Branch name blocked: feature" --base main --no-preview
+  assert_not_contains "$(<"$TMP_ROOT/stdout")" "Fetching"
+  [[ ! -e "$TMP_ROOT/ran" ]] || fail "blocked name ran hook"
+  draft="$TMP_ROOT/draft"
+  print -r -- $'From: feature\nInto: test/repo:main\n\nTitle\n\nBody' > "$draft"
+  assert_hook_blocked "$repo" "Branch name blocked: feature" --create-from "$draft"
+  hook_pr "$repo" --create-from "$draft" --any-name
+  [[ -e "$TMP_ROOT/ran" && -e "$TMP_ROOT/pr-created" ]] || fail "bypass did not run hook and create PR"
+}
+
+test_init_preserves_branch_names() {
+  local repo="$TMP_ROOT/init"
+  git init -q "$repo"
+  print -r -- '{"branch-names":["issue/[a-z]+"]}' > "$repo/quill.json"
+  cp "$repo/quill.json" "$TMP_ROOT/original"
+  "$ROOT/quill" init "$repo"
+  cmp "$repo/quill.json" "$TMP_ROOT/original"
+  "$ROOT/quill" init --hook pre-pr first "$repo"
+  assert_equals "$(bun -e 'console.log((await Bun.file(process.argv[1]).json())["branch-names"][0])' "$repo/quill.json")" 'issue/[a-z]+'
+}
+
 test_pr_unapproved_hook_blocks_before_fetch() {
   local repo="$TMP_ROOT/repo" command="touch $TMP_ROOT/ran"
   make_hook_repo "$repo" --hook pre-pr "$command"
@@ -3055,6 +3082,8 @@ test_git_paths_and_change_types() {
 }
 
 CASES=(
+  test_pr_branch_names_block_before_fetch_and_allow_bypass
+  test_init_preserves_branch_names
   test_gemini_usage_timeout_does_not_switch
   test_agent_guide_keeps_commit_and_pr_basics_within_budget
   test_provider_failure_contracts

@@ -441,6 +441,23 @@ async function landAwaitResult<T>(
 }
 
 const unorderedCases: Record<string, () => void | Promise<void>> = {
+  "test_worktree.WorktreeContracts.test_branch_names_checked_before_create_or_adopt":
+    () => worktree((f) => {
+      writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"branch-names": ["issue/[a-z]+"]}));
+      const result = f.process(["create", "--branch", "prefix/issue/test", "--from", "main"]);
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, "Branch name blocked: prefix/issue/test matches none of quill.json's branch-names:\nissue/[a-z]+\nRename it, or pass --any-name if the user chose this name.\n");
+      assert(!existsSync(join(f.repo, ".worktrees")));
+      const target = join(f.root, "host");
+      f.git(["worktree", "add", "-b", "host", target, "main"]);
+      writeFileSync(join(target, "quill.json"), JSON.stringify({"branch-names": ["issue/[a-z]+"]}));
+      assert.equal(f.process(["start", "--from", "main"], { cwd: target }).status, 1);
+      assert.equal(f.git(["branch", "--show-current"], target), "host");
+      f.run(["start", "--from", "main", "--any-name"], { cwd: target });
+      assert(f.run(["start"], { cwd: target }).startsWith("Found worktree:"));
+      f.run(["start", "--branch", "other", "--from", "main", "--any-name"]);
+    }),
+
   "test_worktree.WorktreeContracts.test_start_adopts_detached_with_changes":
     () => worktree((f) => {
       const target = join(f.root, "host");

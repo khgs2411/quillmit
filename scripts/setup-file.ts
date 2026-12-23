@@ -5,7 +5,22 @@ const HOOK = "pre-pr";
 const APPROVAL_KEY = "quill.approved-pre-pr";
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
-type SetupFile = { hooks?: { [HOOK]?: string[] } };
+type SetupFile = { hooks?: { [HOOK]?: string[] }; "branch-names"?: string[] };
+
+function validatePatterns(value: unknown, key: string): void {
+  if (!Array.isArray(value)) throw new Error(`${key} must be a list of patterns.`);
+  for (const pattern of value) {
+    if (typeof pattern !== "string" || !pattern.length)
+      throw new Error(`${key} requires a non-empty string for each pattern: ${JSON.stringify(pattern)}.`);
+    if (INVISIBLE.test(pattern))
+      throw new Error(`${key} pattern contains control or invisible formatting characters: ${JSON.stringify(pattern).replace(new RegExp(INVISIBLE.source, "gu"), character => `\\u{${character.codePointAt(0)!.toString(16)}}`)}.`);
+    try {
+      new RegExp(pattern);
+    } catch {
+      throw new Error(`Invalid expression in ${key}: ${JSON.stringify(pattern)}.`);
+    }
+  }
+}
 
 function validateCommand(value: unknown): asserts value is string {
   if (typeof value !== "string" || !value.trim())
@@ -14,11 +29,11 @@ function validateCommand(value: unknown): asserts value is string {
     throw new Error("pre-pr command contains control or invisible formatting characters.");
 }
 
-function validateObject(value: unknown, name: string, allowedKey: string): asserts value is Record<string, unknown> {
+function validateObject(value: unknown, name: string, ...allowedKeys: string[]): asserts value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error(`${name} must be an object.`);
   for (const key of Object.keys(value)) {
-    if (key !== allowedKey) {
+    if (!allowedKeys.includes(key)) {
       if (INVISIBLE.test(key)) throw new Error(`Unknown key in ${name} contains control or invisible formatting characters.`);
       throw new Error(`Unknown ${name === "hooks" ? "hook" : "key"} in ${name}: ${JSON.stringify(key)}.`);
     }
@@ -64,7 +79,8 @@ function readSetup(path: string): SetupFile | undefined {
     throw new Error("Invalid JSON in quill.json.");
   }
   rejectRepeatedKeys(source);
-  validateObject(setup, "quill.json", "hooks");
+  validateObject(setup, "quill.json", "hooks", "branch-names");
+  if (Object.hasOwn(setup, "branch-names")) validatePatterns(setup["branch-names"], "branch-names");
   if (Object.hasOwn(setup, "hooks")) {
     validateObject(setup.hooks, "hooks", HOOK);
     if (Object.hasOwn(setup.hooks, HOOK)) {
@@ -139,7 +155,19 @@ function checkApprovals(repo: string) {
   console.log(commands.join("\n"));
 }
 
+function checkBranchName(repo: string, branch: string, bypass: string) {
+  const patterns = readSetup(join(repo, "quill.json"))?.["branch-names"] ?? [];
+  if (bypass === "1" || !patterns.length ||
+      patterns.some(pattern => new RegExp(`^(?:${pattern})$`).test(branch))) return;
+  throw new Error(`Branch name blocked: ${branch} matches none of quill.json's branch-names:\n` +
+    patterns.join("\n") + "\nRename it, or pass --any-name if the user chose this name.");
+}
+
 function main(action: string, args: string[]) {
+  if (action === "branch-name") {
+    checkBranchName(resolveRepo(args[0]), args[1], args[2]);
+    return;
+  }
   const commands: string[] = [];
   let repo: string | undefined;
   for (let index = 0; index < args.length; index++) {

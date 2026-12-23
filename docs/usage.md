@@ -155,6 +155,10 @@ it yourself on GitHub later. Uncommitted changes are
 not included. Provider and configuration flags remain available, for example
 `quill pr --claude` or `quill pr --config /path/to/quill.config`.
 
+## Branch names
+
+Every form of `quill pr` checks the current branch against the repository's [branch-names](configuration.md#repository-setup-file) before fetching. A mismatch exits 1 with the branch and accepted patterns. Pass `--any-name` to accept a user-chosen name. It applies only to this invocation and pre-pr hooks still run. `--no-hooks` skips the entire setup file, including branch names.
+
 ## Pull request hooks
 
 When `quill.json` declares a non-empty `pre-pr` hook, every `quill pr` invocation
@@ -223,7 +227,7 @@ Markdown body
 provider call, preview, remote selection, or fetch. It refuses a different current
 branch (including detached HEAD), malformed target, missing title, or empty body.
 It runs the pre-PR hook again before creation, since commits may have changed
-since preparation. It accepts `--no-assignment`, `--no-hooks` and a repository path; target, generation, provider,
+since preparation. It accepts `--no-assignment`, `--no-hooks`, `--any-name` and a repository path; target, generation, provider,
 and preview flags cannot be combined with it. It does not push the branch itself;
 GitHub CLI handles an unpushed head as in the existing creation flow.
 

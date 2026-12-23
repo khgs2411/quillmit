@@ -441,6 +441,34 @@ async function landAwaitResult<T>(
 }
 
 const unorderedCases: Record<string, () => void | Promise<void>> = {
+  "test_worktree.WorktreeContracts.test_land_refused_lines_use_base_setup_and_leave_base_unmoved":
+    () => worktree((f) => {
+      writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"refused-lines": ["^forbidden:"]}));
+      f.git(["add", "quill.json"]);
+      f.git(["commit", "-qm", "Configure refused lines"]);
+      const target = f.createLandWorktree();
+      f.git(["rm", "quill.json"], target);
+      f.git(["commit", "-qm", "Remove rules"], target);
+      f.git(["commit", "--allow-empty", "-qm", "Bad commit", "-m", "FORBIDDEN: one"], target);
+      const before = f.baseState();
+      const result = f.runLand(["feature"], 1);
+      assert(result.stderr.includes("Land blocked: quill.json refuses these lines. Reword the commits, then retry:"));
+      assert(result.stderr.includes("Bad commit\n    FORBIDDEN: one"));
+      assert.deepEqual(f.baseState(), before);
+      assert(existsSync(target));
+    }),
+  "test_worktree.WorktreeContracts.test_land_ignores_refused_lines_already_on_base":
+    () => worktree((f) => {
+      writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"refused-lines": ["^forbidden:"]}));
+      f.git(["add", "quill.json"]);
+      f.git(["commit", "-qm", "Configure refused lines"]);
+      const target = f.createLandWorktree();
+      f.git(["commit", "--allow-empty", "-qm", "Base commit", "-m", "Forbidden: on base"]);
+      f.commitWorktreeChange(target);
+      f.git(["merge", "--no-edit", "main"], target);
+      f.runLand(["feature", "--keep"]);
+      assert.equal(f.git(["rev-parse", "HEAD^2"]), f.git(["rev-parse", "HEAD"], target));
+    }),
   "test_worktree.WorktreeContracts.test_branch_names_checked_before_create_or_adopt":
     () => worktree((f) => {
       writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"branch-names": ["issue/[a-z]+"]}));

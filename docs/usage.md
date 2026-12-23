@@ -159,6 +159,24 @@ not included. Provider and configuration flags remain available, for example
 
 Every form of `quill pr` checks the current branch against the repository's [branch-names](configuration.md#repository-setup-file) before fetching. A mismatch exits 1 with the branch and accepted patterns. Pass `--any-name` to accept a user-chosen name. It applies only to this invocation and pre-pr hooks still run. `--no-hooks` skips the entire setup file, including branch names.
 
+## Refused lines
+
+The repository can list [refused-lines](configuration.md#repository-setup-file)
+in its setup file. With `quill pr`, all commits the selected base lacks are
+checked before pre-pr commands or AI generation, and again if the base changes.
+The generated title and body are checked before preview, preparation or creation.
+When a commit contains a matched line, Quill exits 1 and prints
+`Pull request blocked: quill.json refuses these lines. Reword the commits, then retry:`
+followed by commit hashes, subjects and matched lines. A match in the title or body
+prints `Pull request blocked: quill.json refuses these lines in the pull request text:`
+followed by the lines, with exit 1.
+
+`--create-from` checks the draft and commits absent from all local remote-tracking
+copies of its base before running pre-pr. If refused-lines is configured and no copy
+exists it exits 1 with `Pull request blocked: <base> has no local remote-tracking branch. Run git fetch first.`
+Quill never edits commits or removes matched lines. `--no-hooks` skips these
+checks along with the rest of the setup file. Commit commands never check them.
+
 ## Pull request hooks
 
 When `quill.json` declares a non-empty `pre-pr` hook, every `quill pr` invocation

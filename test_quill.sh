@@ -330,6 +330,11 @@ test_init_refuses_invalid_setup_without_writing() {
     '{"hooks":{"pre-pr":["echo\u001b"]}}' "control or invisible"
     '{"hooks":{"pre-pr":["echo\u202e"]}}' "control or invisible"
     '{"hooks":{"pre-pr":["echo\u200b"]}}' "control or invisible"
+    '{"branch-names":["["]}' 'Invalid expression in branch-names'
+    '{"refused-lines":["["]}' 'Invalid expression in refused-lines'
+    '{"branch-names":true}' 'branch-names must be a list'
+    '{"refused-lines":[""]}' 'refused-lines requires a non-empty string'
+    '{"refused-lines":["\u202e"]}' 'refused-lines pattern contains control or invisible'
   )
   for data problem in "${invalid[@]}"; do
     print -r -- "$data" > "$repo/quill.json"
@@ -1406,6 +1411,40 @@ assert_hook_blocked() {
   [[ ! -e "$TMP_ROOT/pr-created" ]] || fail "blocked hook created PR"
 }
 
+test_pr_refused_lines_block_commits_and_draft_before_hook() {
+  local repo="$TMP_ROOT/repo" draft
+  make_hook_repo "$repo" --hook pre-pr "touch $TMP_ROOT/ran"
+  bun -e 'const p=process.argv[1];const s=await Bun.file(p).json();s["refused-lines"]=["^forbidden:"];await Bun.write(p,JSON.stringify(s))' "$repo/quill.json"
+  git -C "$repo" commit -qam "Add refused lines"
+  "$ROOT/quill" approve "$repo"
+  git -C "$repo" commit --allow-empty -qm "Bad commit" -m "FORBIDDEN: one"
+  assert_hook_blocked "$repo" "FORBIDDEN: one" --base main --no-preview
+  [[ ! -e "$TMP_ROOT/ran" ]] || fail "refused commit ran hook"
+  draft="$TMP_ROOT/draft"
+  print -r -- $'From: feature\nInto: test/repo:main\n\nTitle\n\nBody' > "$draft"
+  assert_hook_blocked "$repo" "FORBIDDEN: one" --create-from "$draft"
+  git -C "$repo" reset --hard HEAD^
+  print -r -- $'From: feature\nInto: test/repo:main\n\nTitle\n\nForbidden: draft' > "$draft"
+  assert_hook_blocked "$repo" "Forbidden: draft" --create-from "$draft"
+  [[ ! -e "$TMP_ROOT/ran" ]] || fail "refused draft ran hook"
+  hook_pr "$repo" --create-from "$draft" --no-hooks
+  [[ -e "$TMP_ROOT/pr-created" ]] || fail "no-hooks did not bypass refused lines"
+}
+
+test_pr_refused_generated_text_and_missing_draft_base() {
+  local repo="$TMP_ROOT/repo" draft="$TMP_ROOT/draft"
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"refused-lines":["^add terminal"]}' > "$repo/quill.json"
+  local code=0
+  hook_pr "$repo" --base main --prepare > "$TMP_ROOT/stdout" 2> "$TMP_ROOT/stderr" || code=$?
+  assert_equals "$code" 1
+  assert_contains "$(<"$TMP_ROOT/stderr")" "refuses these lines in the pull request text"
+  [[ -e "$TMP_ROOT/provider" && ! -e "$TMP_ROOT/pr-created" && ! -e "$repo/.git/QUILL_PR_EDITMSG" ]] || fail "refused generated title reached draft or PR"
+  rm "$TMP_ROOT/provider"
+  print -r -- $'From: feature\nInto: test/repo:missing\n\nTitle\n\nBody' > "$draft"
+  assert_hook_blocked "$repo" "Pull request blocked: missing has no local remote-tracking branch. Run git fetch first." --create-from "$draft"
+}
+
 test_pr_branch_names_block_before_fetch_and_allow_bypass() {
   local repo="$TMP_ROOT/repo" draft
   make_hook_repo "$repo" --hook pre-pr "touch $TMP_ROOT/ran"
@@ -1425,12 +1464,13 @@ test_pr_branch_names_block_before_fetch_and_allow_bypass() {
 test_init_preserves_branch_names() {
   local repo="$TMP_ROOT/init"
   git init -q "$repo"
-  print -r -- '{"branch-names":["issue/[a-z]+"]}' > "$repo/quill.json"
+  print -r -- '{"branch-names":["issue/[a-z]+"],"refused-lines":["^forbidden:"]}' > "$repo/quill.json"
   cp "$repo/quill.json" "$TMP_ROOT/original"
   "$ROOT/quill" init "$repo"
   cmp "$repo/quill.json" "$TMP_ROOT/original"
   "$ROOT/quill" init --hook pre-pr first "$repo"
   assert_equals "$(bun -e 'console.log((await Bun.file(process.argv[1]).json())["branch-names"][0])' "$repo/quill.json")" 'issue/[a-z]+'
+  assert_equals "$(bun -e 'console.log((await Bun.file(process.argv[1]).json())["refused-lines"][0])' "$repo/quill.json")" '^forbidden:'
 }
 
 test_pr_unapproved_hook_blocks_before_fetch() {
@@ -3082,6 +3122,8 @@ test_git_paths_and_change_types() {
 }
 
 CASES=(
+  test_pr_refused_generated_text_and_missing_draft_base
+  test_pr_refused_lines_block_commits_and_draft_before_hook
   test_pr_branch_names_block_before_fetch_and_allow_bypass
   test_init_preserves_branch_names
   test_gemini_usage_timeout_does_not_switch

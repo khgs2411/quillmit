@@ -907,6 +907,9 @@ setup_pr_context() {
 
   CONTEXT_MODE="committed pull request changes"
   OUTPUT_NAME="pull request title and description"
+  if [[ "$PR_NO_HOOKS" -eq 0 ]]; then
+    check_commit_lines "$REPO" "Pull request" HEAD "$PR_BASE_REF" || return 1
+  fi
 }
 
 if [[ -z "$REPO_INPUT" ]]; then
@@ -927,6 +930,18 @@ check_branch_name() {
   local repo="$1" branch="$2"
   [[ -e "$repo/quill.json" || -L "$repo/quill.json" ]] || return 0
   bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/setup-file.ts" branch-name "$repo" "$branch" "$ANY_NAME"
+}
+
+check_commit_lines() {
+  local repo="$1"
+  shift
+  [[ -e "$repo/quill.json" || -L "$repo/quill.json" ]] || return 0
+  bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/setup-file.ts" commit-lines "$repo" "$@"
+}
+
+check_pr_lines() {
+  [[ "$PR_NO_HOOKS" -eq 0 && ( -e "$REPO/quill.json" || -L "$REPO/quill.json" ) ]] || return 0
+  bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/setup-file.ts" pr-lines "$REPO" "$PR_TITLE" "$PR_BODY_FILE"
 }
 
 check_pr_hook_tree() {
@@ -2163,6 +2178,10 @@ if [[ "$WORKFLOW" == "pr" ]]; then
     PR_BASE_URL="$PR_BASE_REPO"
     PR_BASE_BRANCH="$(<"$TMP_DIR/pr-base")"
     PR_BODY_FILE="$TMP_DIR/pr-body.md"
+    if [[ "$PR_NO_HOOKS" -eq 0 ]]; then
+      check_commit_lines "$REPO" "Pull request" HEAD "$PR_BASE_BRANCH" draft || exit 1
+      check_pr_lines || exit 1
+    fi
     run_pr_hooks || exit 1
     create_pull_request
     exit 0
@@ -2171,6 +2190,7 @@ if [[ "$WORKFLOW" == "pr" ]]; then
   while true; do
     generate_message
     prepare_pull_request
+    check_pr_lines || exit 1
     if [[ "$PR_PREPARE" -eq 1 ]]; then
       draft_path="$(git -C "$REPO" rev-parse --path-format=absolute --git-path QUILL_PR_EDITMSG)"
       cp "$PR_PREVIEW_FILE" "$draft_path"

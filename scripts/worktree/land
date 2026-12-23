@@ -282,6 +282,7 @@ wt_land() {
   }
   [[ "$tip" != "$start" && "$branch" != "$base" ]] ||
     wt_fail "Land blocked: $branch has no commits."
+  check_commit_lines "$base_path" Land "$tip" "$base_head" || exit 1
   if wt_land_already_merged "$branch" "$base" "$tip" "$base_head" "$start"; then
     proof="$REPLY"
     print -r -- "Already merged: $branch"

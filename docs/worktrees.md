@@ -286,6 +286,13 @@ Removal blocked: Git could not delete <remote>/<branch>. Check the remote branch
 
 ## Land a reviewed worktree
 
+If the base's worktree contains a setup file with
+[refused-lines](configuration.md#repository-setup-file), land checks every
+commit the base lacks before merging. It exits 1 with
+`Land blocked: quill.json refuses these lines. Reword the commits, then retry:`
+followed by the commit hashes, subjects and offending lines. The base and
+worktree are preserved. There is no bypass.
+
 ```sh
 quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote] [--repo path]
 ```

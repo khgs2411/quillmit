@@ -5,7 +5,7 @@ const HOOK = "pre-pr";
 const APPROVAL_KEY = "quill.approved-pre-pr";
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
-type SetupFile = { hooks?: { [HOOK]?: string[] }; "branch-names"?: string[] };
+type SetupFile = { hooks?: { [HOOK]?: string[] }; "branch-names"?: string[]; "refused-lines"?: string[] };
 
 function validatePatterns(value: unknown, key: string): void {
   if (!Array.isArray(value)) throw new Error(`${key} must be a list of patterns.`);
@@ -79,8 +79,9 @@ function readSetup(path: string): SetupFile | undefined {
     throw new Error("Invalid JSON in quill.json.");
   }
   rejectRepeatedKeys(source);
-  validateObject(setup, "quill.json", "hooks", "branch-names");
+  validateObject(setup, "quill.json", "hooks", "branch-names", "refused-lines");
   if (Object.hasOwn(setup, "branch-names")) validatePatterns(setup["branch-names"], "branch-names");
+  if (Object.hasOwn(setup, "refused-lines")) validatePatterns(setup["refused-lines"], "refused-lines");
   if (Object.hasOwn(setup, "hooks")) {
     validateObject(setup.hooks, "hooks", HOOK);
     if (Object.hasOwn(setup.hooks, HOOK)) {
@@ -163,9 +164,68 @@ function checkBranchName(repo: string, branch: string, bypass: string) {
     patterns.join("\n") + "\nRename it, or pass --any-name if the user chose this name.");
 }
 
+function getRefusedPatterns(repo: string): RegExp[] {
+  return (readSetup(join(repo, "quill.json"))?.["refused-lines"] ?? [])
+    .map(pattern => new RegExp(pattern, "i"));
+}
+
+function getRefusedLines(text: string, patterns: RegExp[]): string[] {
+  const lines = text.split(/\r\n|[\r\n\u2028\u2029]/);
+  if (lines.at(-1) === "") lines.pop();
+  return lines.filter(line => patterns.some(pattern => pattern.test(line)));
+}
+
+function readGit(repo: string, args: string[]): string {
+  const result = Bun.spawnSync(["git", "-C", repo, ...args], { stderr: "inherit" });
+  if (result.exitCode !== 0) throw new Error("Could not read Git history for refused-lines.");
+  return result.stdout.toString();
+}
+
+function getRemoteBases(repo: string, base: string): string[] {
+  const remotes = readGit(repo, ["remote"]).trim().split("\n").filter(Boolean);
+  const refs = new Set(readGit(repo, ["for-each-ref", "--format=%(refname)", "refs/remotes/"]).trim().split("\n"));
+  const bases = remotes.map(remote => `refs/remotes/${remote}/${base}`).filter(ref => refs.has(ref));
+  if (!bases.length)
+    throw new Error(`Pull request blocked: ${base} has no local remote-tracking branch. Run git fetch first.`);
+  return bases;
+}
+
+function checkCommitLines(repo: string, heading: string, head: string, base: string, draft: boolean) {
+  const patterns = getRefusedPatterns(repo);
+  if (!patterns.length) return;
+  const bases = draft ? getRemoteBases(repo, base) : [base];
+  const log = readGit(repo, ["log", "--no-show-signature", "--no-notes", "-z", "--format=%h%x00%s%x00%B", head, "--not", ...bases, "--"]);
+  const fields = log.split("\0");
+  const refused: string[] = [];
+  for (let index = 0; index + 2 < fields.length; index += 3) {
+    const [hash, subject, body] = fields.slice(index, index + 3);
+    const lines = getRefusedLines(body, patterns);
+    if (lines.length) refused.push(`  ${hash} ${subject}`, ...lines.map(line => `    ${line}`));
+  }
+  if (refused.length)
+    throw new Error(`${heading} blocked: quill.json refuses these lines. Reword the commits, then retry:\n` + refused.join("\n"));
+}
+
+function checkPullRequestLines(repo: string, title: string, bodyPath: string) {
+  const patterns = getRefusedPatterns(repo);
+  if (!patterns.length) return;
+  const lines = getRefusedLines(title + "\n" + readFileSync(bodyPath, "utf8"), patterns);
+  if (lines.length)
+    throw new Error("Pull request blocked: quill.json refuses these lines in the pull request text:\n" +
+      lines.map(line => `    ${line}`).join("\n"));
+}
+
 function main(action: string, args: string[]) {
   if (action === "branch-name") {
     checkBranchName(resolveRepo(args[0]), args[1], args[2]);
+    return;
+  }
+  if (action === "commit-lines") {
+    checkCommitLines(resolveRepo(args[0]), args[1], args[2], args[3], args[4] === "draft");
+    return;
+  }
+  if (action === "pr-lines") {
+    checkPullRequestLines(resolveRepo(args[0]), args[1], args[2]);
     return;
   }
   const commands: string[] = [];

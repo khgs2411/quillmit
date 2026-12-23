@@ -246,7 +246,10 @@ to accept every branch. Invalid lists, empty strings, invalid expressions and
 patterns containing control or invisible formatting characters exit 1 and
 identify the key and offending pattern. Edit the list directly. It needs no
 approval, and `init` validates it while preserving it when adding hooks.
-Quill 1.6.0 refuses setup files with this key. Upgrade before adding it.
+The optional `refused-lines` list has the same format. Its expressions match
+individual lines case-insensitively, for example `"refused-lines": ["^generated with"]`.
+A missing key or empty list refuses nothing. Neither list needs approval.
+Quill 1.6.0 refuses setup files with either key. Upgrade before adding them.
 
 `quill approve [repo]` prints and records the setup file's current commands in
 the clone's local Git config, one value per command under `quill.approved-pre-pr`.

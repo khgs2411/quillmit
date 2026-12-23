@@ -1,6 +1,6 @@
 # Spec: Repository hooks — V1
 
-Status: approved
+Status: implemented
 
 Implements [#145](https://github.com/khgs2411/quillmit/issues/145).
 

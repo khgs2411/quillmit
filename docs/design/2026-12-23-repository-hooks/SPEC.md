@@ -1,6 +1,6 @@
 # Spec: Repository hooks — V1
 
-Status: proposed
+Status: approved
 
 Implements [#145](https://github.com/khgs2411/quillmit/issues/145).
 
@@ -67,8 +67,9 @@ with one of those names is still reachable as `quill ./init`.
   of each. Otherwise none runs: `quill pr` prints the unapproved ones, says to run `quill approve`, and
   exits 1. This is the same with and without a terminal. There is no prompt.
 - **H2.2** `quill approve` prints each command it approves and records them
-  in the clone's local git config as `quill.approved-pre-pr`, one value each,
-  replacing the earlier ones. Only the local
+  in the clone's local git config as `quill.approved-pre-pr`, one value each.
+  Earlier approvals stay and none is recorded twice, so worktrees whose
+  branches hold different commands don't block each other. Only the local
   scope is read. A clone never brings that config with it, and linked worktrees
   share it, so one approval covers every worktree.
 - **H2.3** An added or changed command requires a new approval, including for
@@ -165,19 +166,13 @@ quill while a hook waits.
 9. With two commands, a failing first one means the second never runs.
 10. Without a terminal, `quill init --hook` run twice leaves one copy of its
     command and every command the repository added itself.
+11. Two worktrees of one clone whose `quill.json` files hold different approved
+    commands both pass, whichever was approved last.
 
 ## Out of scope (deferred)
 
-- **`pre-commit` and `pre-push` hooks.** Each is a new row in the same file.
+- **`pre-commit` and `pre-push` hooks.** Each is a new key in the same file.
   They need their own answer on uncommitted work, since a commit always has
   some, and git's own hooks already run when quill commits and pushes.
 - **Remembering a pass for a commit**, so `--create-from` needn't repeat it.
 - **Passing the base branch to the command**, until a command needs it.
-
-## Open questions
-
-1. Is `pre-pr` alone right for V1, or should `pre-commit` and `pre-push` ship
-   with it? Recommended: `pre-pr` alone. It has the clear need, and git already
-   runs a repository's own commit and push hooks under quill.
-2. Should untracked files block (H3.3)? Recommended: yes. A file someone forgot
-   to add is the likeliest way for a check to pass here and fail elsewhere.

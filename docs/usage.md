@@ -301,18 +301,17 @@ quill pr --create-from /absolute/path/to/QUILL_PR_EDITMSG
 Use `--no-preview` to create the generated PR immediately. Use the prepare and
 `--create-from` loop above when review is needed.
 
-Worktree creation from a task description needs a terminal for its preview. Agents should first
-list existing worktrees and reuse a suitable one. When a new worktree is needed,
-supply the topic or full branch name:
+Worktree creation from a task description needs a terminal for its preview.
+Agents can use start to find, adopt or create a worktree without AI or a terminal.
+Supply the topic or full branch name when creation is needed:
 
 ```sh
-quill worktree list
-quill worktree create --kind issue --topic retries
+quill worktree start --kind issue --topic retries
 # For a local starting point without fetching:
-quill worktree create --kind issue --topic local-retries --from HEAD
+quill worktree start --kind issue --topic local-retries --from main
 ```
 
-Review the listed worktrees, branch name, and starting point before creation.
+Enter the path printed by start.
 The default starting point is the remote's default branch.
 
 Commit flags `-c` (also `--commit` and `--yes`), `-f`, `--prepare`, `--copy`, and

@@ -487,7 +487,7 @@ test_agent_guide_keeps_commit_and_pr_basics_within_budget() {
   assert_contains "$guide" '`quill -a -c`'
   assert_contains "$guide" '`cd` to the worktree in one call, then `quill -c` alone. The shell keeps its directory.'
   assert_contains "$guide" '`quill -c <path>` works. Claude prompts because `Bash(quill -c)` is exact.'
-  assert_contains "$guide" '`quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`'
+  assert_contains "$guide" '`quill worktree start [--kind K --topic T --from B]`'
   assert_contains "$guide" '`-p`'
   assert_contains "$guide" '`quill -f`'
   assert_contains "$guide" '`git push`'
@@ -2205,12 +2205,13 @@ old_worktree_rules = [
     'Bash(quill worktree sweep)', 'Bash(quill worktree sweep *)',
 ]
 rules = ['Bash(quill -c)', 'Bash(quill -a -c)'] + old_worktree_rules + [
+    'Bash(quill worktree start)', 'Bash(quill worktree start *)',
     'Bash(quill issue tree)', 'Bash(quill issue tree *)',
 ]
 legacy_rules = ['Bash(quill worktree land)', 'Bash(quill worktree land *)']
 pull_disclosure = ('The existing sweep permission also allows quill worktree sweep --pull,'
                    ' which fast-forwards the main checkout before retiring branches and runs repository hooks.')
-prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree create, remove and sweep, and quill issue tree to ~/.claude/settings.json? '
+prompt = ('Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree start, create, remove and sweep, and quill issue tree to ~/.claude/settings.json? Start can name or rename an unpushed worktree branch. '
           + pull_disclosure + ' Remove and sweep may be given --discard-ignored. This deletes ignored files, including .env and nested Git repositories. A nested repository with a configured remote and unpushed or uncommitted work blocks removal. [y/N]')
 entry = (prefix + " run quill worktree remove or sweep with --discard-ignored. This deletes ignored files, including .env and nested Git repositories. A nested repository with a configured remote and unpushed or uncommitted work blocks removal. Quill refuses to remove a worktree with pending changes or to delete an unmerged branch. " + pull_disclosure)
 def run(*args, reply=None, extra=None, on_prompt=None):
@@ -2304,8 +2305,9 @@ assert '--land-rule' in help_text and '--no-land-rule' in help_text
 assert 'allowing land --verify to run any\ncommand without a prompt' in help_text
 assert (
     '--auto-mode-cleanup adds the auto mode entry and permission rules for\n'
-    'quill -c, quill -a -c, quill worktree create, remove and sweep, and\n'
+    'quill -c, quill -a -c, quill worktree start, create, remove and sweep, and\n'
     'quill issue tree.\n'
+    'Start can name or rename an unpushed worktree branch.\n'
     'The existing sweep permission also allows quill worktree sweep --pull,\n'
     'which fast-forwards the main checkout before retiring branches and runs\n'
     'repository hooks.\n'
@@ -2688,7 +2690,7 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
 - `--gemini` needs `agy`.
 - After `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
 - `quill init --hook pre-pr "<cmd>"`. Ask user before `quill approve`.
-- **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`. `list`, `remove`, `land` (local). `sweep --pull` fast-forwards main checkout first. Failed pull sweeps nothing. `--discard-ignored` deletes ignored files, repos, `.env`. Dirty/unpushed clones block. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
+- **Worktrees:** `quill worktree start [--kind K --topic T --from B]`. `--any-name` (user choice). `list`, `remove`, `land` (local). `sweep --pull` fast-forwards main checkout first. Failed pull sweeps nothing. `--discard-ignored` deletes ignored files, repos, `.env`. Dirty/unpushed clones block. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
 - **Issues:** `quill issue tree <n>` shows blockers. `--ready` omits claims. `status <n,...> <name>` sets Status. `start <n>` claims, moves parents. `close <n> --cascade` closes finished parents. `quill issue --help`.
 
 Bare `quill` needs TTY.

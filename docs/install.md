@@ -128,9 +128,9 @@ Claude Code's auto mode can block quill commands, such as
 `quill worktree sweep --delete-remote` or a plain `quill -c`. The allowance has two
 parts, both written to `~/.claude/settings.json`:
 
-- **Permission rules.** Ten exact strings in `permissions.allow`:
+- **Permission rules.** Twelve exact strings in `permissions.allow`:
   `Bash(quill -c)`, `Bash(quill -a -c)`, and a bare and a ` *` form for each of
-  `quill worktree create`, `remove` and `sweep`, and `quill issue tree`. Claude Code resolves a matching rule
+  `quill worktree start`, `create`, `remove` and `sweep`, and `quill issue tree`. Claude Code resolves a matching rule
   before the auto mode classifier runs, so these commands are approved without a
   prompt, in auto mode and in every other mode. The rules match the command as typed:
   a prefix, a wrapper or a full path to `quill` does not match, and a chain is
@@ -156,7 +156,7 @@ alone, so install never writes project or local settings.
 Install asks first, and approves nothing without consent:
 
 ```text
-Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree create, remove and sweep, and quill issue tree to ~/.claude/settings.json? The existing sweep permission also allows quill worktree sweep --pull, which fast-forwards the main checkout before retiring branches and runs repository hooks. Remove and sweep may be given --discard-ignored. This deletes ignored files, including .env and nested Git repositories. A nested repository with a configured remote and unpushed or uncommitted work blocks removal. [y/N]
+Add the auto mode entry and permission rules for quill -c, quill -a -c, quill worktree start, create, remove and sweep, and quill issue tree to ~/.claude/settings.json? Start can name or rename an unpushed worktree branch. The existing sweep permission also allows quill worktree sweep --pull, which fast-forwards the main checkout before retiring branches and runs repository hooks. Remove and sweep may be given --discard-ignored. This deletes ignored files, including .env and nested Git repositories. A nested repository with a configured remote and unpushed or uncommitted work blocks removal. [y/N]
 ```
 
 - The prompt appears only when both stdin and stdout are terminals and no flag
@@ -175,7 +175,7 @@ Add the auto mode entry and permission rules for quill -c, quill -a -c, quill wo
 - Once the entry exists, every plain install refreshes it to the current wording
   without asking, with or without a terminal. The permission rules are different: a plain install never adds
   them. Run `./install --auto-mode-cleanup` to add them if you accepted an earlier
-  version that wrote only the entry. Rules already present are left in place.
+  version that wrote only the entry, or one without the start rules. Start can create worktrees or name an unpushed branch in place. Rules already present are left in place.
 - The entry is recognized by the prefix `Quillmit worktree cleanup is allowed:`; an edit to the entry's own text is
   overwritten, and entries of yours without that prefix are never touched.
 - When `autoMode.allow` is absent or empty, install writes `"$defaults"` first so

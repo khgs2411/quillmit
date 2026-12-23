@@ -239,3 +239,17 @@ or hooks, invalid command lists, and control or invisible formatting
 characters with an error on stderr and exit 1, leaving the file unchanged.
 Successful runs exit 0.
 
+`quill approve [repo]` prints and records the setup file's current commands in
+the clone's local Git config, one value per command under `quill.approved-pre-pr`.
+Earlier approvals stay, duplicates are not recorded, and linked worktrees share
+the approval. Approvals do not travel to a new clone. Global and system Git
+configuration cannot approve a hook. Adding or changing even one character of
+a command requires a new approval. `init --hook` adds commands without approving
+them. Approval checks the exact command text, including its whitespace, and
+allows it to run with your local permissions. Review the commands and any
+scripts they call before approving. Approval does not sandbox a command or
+track the contents of scripts it invokes.
+
+See [Pull request hooks](usage.md#pull-request-hooks) for when the checks run
+and how to skip them.
+

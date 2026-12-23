@@ -12,9 +12,10 @@ usage() {
 Usage:
   quill [-a] [-c] [-p] [-f] [--prepare|--copy|--quit] [opts] [repo]
   quill pr [--remote name] [--base branch] [--no-preview] [--prepare]
-           [--no-assignment] [--closes n[,n...]] [--prompt text] [opts] [repo]
-  quill pr --create-from file [--no-assignment] [repo]
+           [--no-assignment] [--no-hooks] [--closes n[,n...]] [--prompt text] [opts] [repo]
+  quill pr --create-from file [--no-assignment] [--no-hooks] [repo]
   quill init [--hook pre-pr "<command>"]... [repo]
+  quill approve [repo]
   quill [--model name|default] [--reasoning effort] [--fast true|false] [opts]
   quill --which [opts]
   quill --help | --version
@@ -43,6 +44,8 @@ Repository hooks:
   quill init [repo]            Create quill.json at the worktree root.
   quill init --hook pre-pr "<command>" [repo]
                                 Append a command. Repeat --hook to add more.
+  quill approve [repo]         Approve the current hook commands in this clone.
+  quill pr --no-hooks          Skip the repository setup file and pre-pr checks.
 
 Providers:
   --codex   Codex (default) needs codex. Default model: gpt-6-luna.
@@ -194,7 +197,7 @@ Rerun start to repair a failed parent walk; the claim stays.
 TEXT
 }
 
-if [[ "${1:-}" == init ]]; then
+if [[ "${1:-}" == init || "${1:-}" == approve ]]; then
   if [[ "${2:-}" == --help || "${2:-}" == -h ]]; then
     usage
     exit 0
@@ -237,6 +240,8 @@ PR_REMOTE_INPUT=""
 PR_BASE_INPUT=""
 PR_NO_PREVIEW=0
 PR_NO_ASSIGNMENT=0
+PR_NO_HOOKS=0
+typeset -a PR_HOOK_COMMANDS=()
 PR_PREPARE=0
 PR_CREATE_FROM=""
 PR_PROMPT=""
@@ -302,7 +307,7 @@ fi
 while [[ $# -gt 0 ]]; do
   if [[ "$WORKFLOW" == pr ]]; then
     case "$1" in
-      --create-from|--no-assignment|--prepare) ;;
+      --create-from|--no-assignment|--no-hooks|--prepare) ;;
       -*) PR_GENERATION_FLAGS="${PR_GENERATION_FLAGS:+$PR_GENERATION_FLAGS }$1" ;;
     esac
   fi
@@ -399,6 +404,11 @@ while [[ $# -gt 0 ]]; do
     --no-assignment)
       [[ "$WORKFLOW" == "pr" ]] || { print -u2 -- "--no-assignment is only available with quill pr."; exit 1; }
       PR_NO_ASSIGNMENT=1
+      shift
+      ;;
+    --no-hooks)
+      [[ "$WORKFLOW" == pr ]] || { print -u2 -- "--no-hooks is only available with quill pr."; exit 1; }
+      PR_NO_HOOKS=1
       shift
       ;;
     --no-preview)
@@ -899,8 +909,32 @@ REPO="$(git -C "$REPO_INPUT" rev-parse --show-toplevel 2>/dev/null)" || {
   exit 1
 }
 
+check_pr_hook_tree() {
+  local message="$1" paths
+  paths="$(git -C "$REPO" status --porcelain --untracked-files=all --ignore-submodules=none)" || return 1
+  if [[ -n "$paths" ]]; then
+    print -u2 -r -- "$message"
+    print -u2 -r -- "$paths"
+    return 1
+  fi
+}
+
+check_pr_hooks() {
+  [[ -e "$REPO/quill.json" || -L "$REPO/quill.json" ]] || return 0
+  if [[ "$PR_NO_HOOKS" -eq 1 ]]; then
+    print -- "Skipping hooks: quill.json was not read."
+    return 0
+  fi
+  local commands
+  commands="$(bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/setup-file.ts" check "$REPO")" || return 1
+  [[ -n "$commands" ]] || return 0
+  PR_HOOK_COMMANDS=("${(@f)commands}")
+  check_pr_hook_tree "Pull request blocked: pre-pr needs a clean working tree. Commit or remove:"
+}
+
 OUTPUT_NAME="commit message"
 if [[ "$WORKFLOW" == "pr" ]]; then
+  check_pr_hooks || exit 1
   if [[ -z "$PR_CREATE_FROM" ]]; then setup_pr_context; fi
 elif [[ "$WORKFLOW" == worktree ]]; then
   OUTPUT_NAME="worktree proposal"
@@ -2060,6 +2094,29 @@ create_pull_request() {
     --body-file "$PR_BODY_FILE")
 }
 
+run_pr_hooks() {
+  (( ${#PR_HOOK_COMMANDS[@]} )) || return 0
+  check_pr_hook_tree "Pull request blocked: pre-pr needs a clean working tree. Commit or remove:" || return 1
+  setopt localoptions nobgnice
+  pushd -q -- "$REPO" || return 1
+  local command result
+  for command in "${PR_HOOK_COMMANDS[@]}"; do
+    result=0
+    run_supervised_command zsh -c -- "$command" || result=$?
+    if (( result != 0 )); then
+      popd -q || return 1
+      if (( result == 127 )); then
+        print -u2 -r -- "Pull request blocked: pre-pr command not found (exit 127): $command"
+      else
+        print -u2 -r -- "Pull request blocked: pre-pr failed (exit $result): $command"
+      fi
+      return 1
+    fi
+  done
+  popd -q || return 1
+  check_pr_hook_tree "Pull request blocked: pre-pr changed the working tree. Commit or discard:"
+}
+
 if [[ "$WORKFLOW" == worktree ]]; then
   if [[ "$WT_SCRIPTED" -eq 0 ]]; then
     if [[ "$NEEDS_PROVIDER" -eq 1 ]]; then
@@ -2082,9 +2139,11 @@ if [[ "$WORKFLOW" == "pr" ]]; then
     PR_BASE_URL="$PR_BASE_REPO"
     PR_BASE_BRANCH="$(<"$TMP_DIR/pr-base")"
     PR_BODY_FILE="$TMP_DIR/pr-body.md"
+    run_pr_hooks || exit 1
     create_pull_request
     exit 0
   fi
+  run_pr_hooks || exit 1
   while true; do
     generate_message
     prepare_pull_request

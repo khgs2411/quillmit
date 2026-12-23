@@ -51,6 +51,8 @@ installer fetches its own pinned, checksum-verified fzf. See
 | Write the message to `COMMIT_EDITMSG` and exit | `quill --prepare` |
 | Create a pull request | `quill pr` |
 | Create the repository setup file | `quill init` (repeat `--hook pre-pr "<command>"` to add commands) |
+| Approve the repository's hooks in this clone | `quill approve` |
+| Create a PR without repository hooks | `quill pr --no-hooks` |
 | Draft a PR for review, then publish it as edited | `quill pr --prepare --base main`, then `quill pr --create-from <file>` |
 | Use another provider for one run | `quill --claude`, `quill --gemini` |
 | Show the active provider and model | `quill --which` |
@@ -82,6 +84,7 @@ Push failures leave the local commit in place. Retry with `git push`.
 or `--quit`: plain `quill` needs a terminal.
 
 Full behaviour, PR drafting and non-interactive use: [Commits and pull requests](docs/usage.md).
+For repository-owned pre-PR checks, see [Repository setup file](docs/configuration.md#repository-setup-file).
 
 ## Providers
 

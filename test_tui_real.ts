@@ -1,6 +1,6 @@
 /** Real terminal smoke tests. Run scripts/setup-deps before this suite. */
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Fixture } from "./test_tui_fixtures";
 
@@ -9,12 +9,13 @@ class TerminalSession {
   fixture: Fixture;
   process: ReturnType<typeof Bun.spawn>;
   output = Buffer.alloc(0);
-  constructor(kind: "pr" | "worktree") {
+  constructor(kind: "pr" | "worktree", configure?: (fixture: Fixture) => void) {
     this.fixture = new Fixture(kind);
     try {
       const dependency = join(import.meta.dir, ".deps/fzf/fzf");
       assert(existsSync(dependency), "Run ./scripts/setup-deps first");
       copyFileSync(dependency, join(this.fixture.package, ".deps/fzf/fzf"));
+      configure?.(this.fixture);
       const args = kind === "pr" ? ["pr", this.fixture.repo] :
         ["worktree", "create", "fix retry behavior", "--from", "HEAD", "--repo", this.fixture.repo];
       this.process = Bun.spawn([join(this.fixture.package, "quill"), ...args], {
@@ -55,12 +56,52 @@ class TerminalSession {
     this.fixture.cleanup();
   }
 }
-async function session(kind: "pr" | "worktree", run: (s: TerminalSession) => Promise<void>) {
-  const s = new TerminalSession(kind);
+async function session(kind: "pr" | "worktree", run: (s: TerminalSession) => Promise<void>, configure?: (fixture: Fixture) => void) {
+  const s = new TerminalSession(kind, configure);
   try { await s.waitText(kind === "pr" ? "base branch" : "Review worktree"); await run(s); }
   finally { await s.stop(); }
 }
+function configureHook(fixture: Fixture, command: string) {
+  writeFileSync(join(fixture.repo, "quill.json"), JSON.stringify({ hooks: { "pre-pr": [command] } }));
+  fixture.git("add", "quill.json");
+  fixture.git("commit", "-qm", "Set pre-pr hook");
+  const result = Bun.spawnSync([join(fixture.package, "quill"), "approve", fixture.repo], { env: fixture.env });
+  assert.equal(result.exitCode, 0, result.stderr.toString());
+}
+
 export const cases: Record<string, () => Promise<void>> = {
+  "test_tui_real.RealTerminal.test_pre_pr_runs_once_when_base_changes": () => session("pr", async (s) => {
+    s.send("master"); await s.waitText("1/2"); s.send("\r"); await s.waitText("Review pull request");
+    s.send("\x1b"); await s.waitText("base branch");
+    s.send("stable"); await s.waitText("1/2"); s.send("\r"); await s.waitText("Review pull request");
+    s.send("\r"); await s.waitFile(join(s.fixture.root, "created"));
+    assert.equal(readFileSync(join(s.fixture.root, "hook-runs"), "utf8"), "hook\n");
+    assert.equal(readFileSync(join(s.fixture.root, "generated"), "utf8"), "origin/master\norigin/stable\n");
+  }, (fixture) => configureHook(fixture, `echo hook >> "${fixture.root}/hook-runs"`)),
+  "test_tui_real.RealTerminal.test_interrupt_terminates_hook_processes": () => session("pr", async (s) => {
+    s.send("master\r"); await s.waitText("hook-ready");
+    const pids = readFileSync(join(s.fixture.root, "hook-pids"), "utf8").trim().split(" ").map(Number);
+    const isRunning = (pid: number) => {
+      const result = Bun.spawnSync(["ps", "-p", String(pid), "-o", "stat="]);
+      return result.exitCode === 0 && !result.stdout.toString().trim().startsWith("Z");
+    };
+    try {
+      assert(pids.every(isRunning));
+      s.send("\x03");
+      const deadline = performance.now() + 5000;
+      while (s.process.exitCode === null || pids.some(isRunning)) {
+        assert(performance.now() < deadline, "Hook processes survived interruption");
+        await sleep(50);
+      }
+      assert.equal(await s.process.exited, 130);
+      assert(!existsSync(join(s.fixture.root, "generated")));
+      assert(!existsSync(join(s.fixture.root, "created")));
+    } finally {
+      for (const pid of pids) {
+        if (isRunning(pid)) process.kill(pid, "SIGKILL");
+      }
+    }
+  }, (fixture) => configureHook(fixture, `sleep 60 & print -r -- "$$ $!" > "${fixture.root}/hook-pids"; print hook-ready; wait`)),
   "test_tui_real.RealTerminal.test_escape_returns_to_selection_then_cancels": () => session("pr", async (s) => {
     s.send("master\r"); await s.waitText("Review pull request");
     s.send("\x1b"); await s.waitText("base branch");

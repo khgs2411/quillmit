@@ -2,6 +2,7 @@ import { lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 
 const HOOK = "pre-pr";
+const APPROVAL_KEY = "quill.approved-pre-pr";
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
 type SetupFile = { hooks?: { [HOOK]?: string[] } };
@@ -17,8 +18,10 @@ function validateObject(value: unknown, name: string, allowedKey: string): asser
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error(`${name} must be an object.`);
   for (const key of Object.keys(value)) {
-    if (key !== allowedKey)
+    if (key !== allowedKey) {
+      if (INVISIBLE.test(key)) throw new Error(`Unknown key in ${name} contains control or invisible formatting characters.`);
       throw new Error(`Unknown ${name === "hooks" ? "hook" : "key"} in ${name}: ${JSON.stringify(key)}.`);
+    }
   }
 }
 
@@ -101,12 +104,47 @@ function resolveRepo(repo: string): string {
   return result.stdout.toString().replace(/\n$/, "");
 }
 
-function main(args: string[]) {
+function getCommands(repo: string): string[] {
+  return readSetup(join(repo, "quill.json"))?.hooks?.[HOOK] ?? [];
+}
+
+function getApprovals(repo: string): Set<string> {
+  const result = Bun.spawnSync(["git", "-C", repo, "config", "--local", "--no-includes", "--null", "--get-all", APPROVAL_KEY]);
+  if (result.exitCode === 1 && !result.stderr.length) return new Set();
+  if (result.exitCode !== 0) throw new Error("Could not read local pre-pr approvals.");
+  const values = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.stdout);
+  return new Set(values.split("\0").slice(0, -1));
+}
+
+function approve(repo: string) {
+  const commands = getCommands(repo);
+  for (const command of new Set(commands)) {
+    // An exact match updates an existing approval or adds it under Git's config lock.
+    const result = Bun.spawnSync(["git", "-C", repo, "config", "--local", "--fixed-value",
+      "--replace-all", "--", APPROVAL_KEY, command, command], { stderr: "inherit" });
+    if (result.exitCode !== 0) throw new Error("Could not record local pre-pr approval.");
+    console.log(command);
+  }
+}
+
+function checkApprovals(repo: string) {
+  const commands = getCommands(repo);
+  if (!commands.length) return;
+  const approved = getApprovals(repo);
+  const unapproved = commands.filter(command => !approved.has(command));
+  if (unapproved.length) {
+    throw new Error("Pull request blocked: pre-pr is not approved in this clone. Review these commands, then run quill approve:\n" + unapproved.join("\n"));
+  }
+  // Only these validated, approved command strings reach the shell runner.
+  console.log(commands.join("\n"));
+}
+
+function main(action: string, args: string[]) {
   const commands: string[] = [];
   let repo: string | undefined;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    if (arg === "--hook") {
+    if (arg === "--hook" && action === "init") {
       const hook = args[++index];
       const command = args[++index];
       if (hook !== HOOK) throw new Error("Unknown hook. Use --hook pre-pr \"<command>\".");
@@ -118,11 +156,17 @@ function main(args: string[]) {
       repo = arg;
     }
   }
-  init(resolveRepo(repo ?? process.cwd()), commands);
+  const root = resolveRepo(repo ?? process.cwd());
+  switch (action) {
+    case "init": init(root, commands); break;
+    case "approve": approve(root); break;
+    case "check": checkApprovals(root); break;
+    default: throw new Error(`Unknown setup file action: ${action}`);
+  }
 }
 
 try {
-  main(process.argv.slice(3));
+  main(process.argv[2], process.argv.slice(3));
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exit(1);

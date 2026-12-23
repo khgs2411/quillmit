@@ -7,8 +7,8 @@ Implements [#145](https://github.com/khgs2411/quillmit/issues/145).
 ## Objective
 
 A repository carries its own **setup file**, `quill.json`. `quill init` creates
-it, and a person fills in the commands to run at named moments (**hooks**) of
-quill's own commands. V1 has one hook, `pre-pr`: `quill pr` runs its command
+it, and a person or an agent fills in the commands to run at named moments (**hooks**) of
+quill's own commands. V1 has one hook, `pre-pr`: `quill pr` runs its commands
 first, and a failure means no AI call and no pull request.
 
 The file belongs to the repository. Nothing about it goes in the personal
@@ -25,6 +25,7 @@ settled for issue trees.
 | Command | Does |
 | --- | --- |
 | `quill init [repo]` | Creates `quill.json` at the repository root |
+| `quill init --hook pre-pr "<command>" [repo]` | Also adds a command to a hook |
 | `quill approve [repo]` | Allows the setup file's current commands to run in this clone |
 | `quill pr --no-hooks` | Opens the pull request without running `pre-pr` |
 
@@ -38,34 +39,41 @@ with one of those names is still reachable as `quill ./init`.
 ```json
 {
   "hooks": {
-    "pre-pr": "./scripts/check"
+    "pre-pr": ["./scripts/check"]
   }
 }
 ```
 
-- **H1.1** `quill init` writes this file with an empty `pre-pr` and prints its
-  path. If `quill.json` exists, it changes nothing and exits 1.
+- **H1.1** `quill init` writes this file with an empty `pre-pr` list and
+  prints its path. `--hook` appends a command to the named hook and can be
+  repeated. Neither needs a terminal.
+- **H1.1a** `init` is safe to run again. An existing file keeps its commands and
+  their order, a command already in the hook isn't added twice, and a run with
+  nothing to add leaves the file untouched and exits 0. An invalid file is
+  refused, never rewritten.
 - **H1.2** Quill reads the file at the root of the worktree it runs in. It is
   parsed as JSON by Bun and never sourced, so reading it can't run anything.
-- **H1.3** A hook's value is one line of zsh. An empty string, or a missing
-  hook, means nothing to run. Several steps are joined with `&&` or put in a
-  script.
+- **H1.3** A hook's value is a list of commands, each one line of zsh. They
+  run in order and stop at the first failure. An empty list, or a missing hook,
+  means nothing to run.
 - **H1.4** Invalid JSON, a key or hook quill doesn't know, a value that isn't a
-  string, or a value with control or invisible formatting characters stops the
+  list of non-empty strings, or a command with control or invisible formatting characters stops the
   command with exit 1 and names the problem. An ignored typo would silently
   skip the check, and hidden characters could disguise what is being approved.
 
 ### H2. Approval
 
-- **H2.1** A hook command runs only if this clone has approved that exact text.
-  Otherwise `quill pr` prints the command, says to run `quill approve`, and
+- **H2.1** A hook's commands run only if this clone has approved the exact text
+  of each. Otherwise none runs: `quill pr` prints the unapproved ones, says to run `quill approve`, and
   exits 1. This is the same with and without a terminal. There is no prompt.
-- **H2.2** `quill approve` prints each command it approves and records its text
-  in the clone's local git config as `quill.approved-pre-pr`. Only the local
+- **H2.2** `quill approve` prints each command it approves and records them
+  in the clone's local git config as `quill.approved-pre-pr`, one value each,
+  replacing the earlier ones. Only the local
   scope is read. A clone never brings that config with it, and linked worktrees
   share it, so one approval covers every worktree.
-- **H2.3** Changing the command's text requires a new approval, including for
-  the person who changed it.
+- **H2.3** An added or changed command requires a new approval, including for
+  the person who changed it. `init --hook` doesn't approve what it adds, so
+  approval has one path.
 - **H2.4** Approval covers the text in `quill.json`, not the contents of a
   script it calls. It stops a repository running a command its user hasn't
   seen. It isn't a sandbox, and doesn't stop an agent that can run
@@ -81,7 +89,7 @@ with one of those names is still reachable as `quill ./init`.
 - **H3.3** With a command to run, a working tree with anything uncommitted,
   untracked files included, stops `quill pr` with exit 1 and lists the paths.
   The command would test files the pull request doesn't contain. Ignored files
-  don't count. The same check follows a passing command, which catches one that
+  don't count. The same check follows the last command, which catches one that
   rewrites files.
 - **H3.4** `--prepare` runs it before generating, and `--create-from` runs it
   again before creating, since commits may have been added between the two.
@@ -98,7 +106,7 @@ with one of those names is still reachable as `quill ./init`.
 
 | Case | Message |
 | --- | --- |
-| Not approved | `Pull request blocked: pre-pr is not approved in this clone: <command>. Review it, then run quill approve.` |
+| Not approved | `Pull request blocked: pre-pr is not approved in this clone. Review these commands, then run quill approve:` then the commands |
 | Uncommitted work | `Pull request blocked: pre-pr needs a clean working tree. Commit or remove:` then the paths |
 | Exit 127 | `Pull request blocked: pre-pr command not found (exit 127): <command>` |
 | Other non-zero | `Pull request blocked: pre-pr failed (exit <n>): <command>` |
@@ -154,6 +162,9 @@ quill while a hook waits.
 6. An untracked file blocks before the command runs.
 7. `--create-from` with a failing `pre-pr` creates nothing.
 8. A missing command and a failing one print different messages.
+9. With two commands, a failing first one means the second never runs.
+10. Without a terminal, `quill init --hook` run twice leaves one copy of its
+    command and every command the repository added itself.
 
 ## Out of scope (deferred)
 
@@ -166,6 +177,7 @@ quill while a hook waits.
 ## Open questions
 
 1. Is `pre-pr` alone right for V1, or should `pre-commit` and `pre-push` ship
-   with it? Recommended: `pre-pr` alone, as #145 says.
+   with it? Recommended: `pre-pr` alone. It has the clear need, and git already
+   runs a repository's own commit and push hooks under quill.
 2. Should untracked files block (H3.3)? Recommended: yes. A file someone forgot
    to add is the likeliest way for a check to pass here and fail elsewhere.

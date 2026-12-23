@@ -269,6 +269,87 @@ commit_editmsg_path() {
   git -C "$repo" rev-parse --path-format=absolute --git-path COMMIT_EDITMSG
 }
 
+test_init_creates_setup_at_worktree_root() {
+  local repo="$TMP_ROOT/init" output
+  git init -q "$repo"
+  mkdir "$repo/subdir"
+  output=$("$ROOT/quill" init "$repo/subdir" </dev/null)
+  assert_equals "$output" "$(git -C "$repo" rev-parse --show-toplevel)/quill.json"
+  assert_equals "$(<"$repo/quill.json")" $'{\n  "hooks": {\n    "pre-pr": []\n  }\n}'
+}
+
+test_init_preserves_commands_and_is_idempotent() {
+  local repo="$TMP_ROOT/init"
+  git init -q "$repo"
+  print -r -- '{"hooks":{"pre-pr":["first","second"]}}' > "$repo/quill.json"
+  cp "$repo/quill.json" "$TMP_ROOT/original"
+  "$ROOT/quill" init --hook pre-pr first "$repo" </dev/null
+  cmp "$repo/quill.json" "$TMP_ROOT/original" || fail "idempotent init rewrote the setup file"
+  "$ROOT/quill" init --hook pre-pr third "$repo" </dev/null
+  assert_equals "$(bun -e 'console.log(JSON.parse(await Bun.file(process.argv[1]).text()).hooks["pre-pr"].join(","))' "$repo/quill.json")" "first,second,third"
+  cp "$repo/quill.json" "$TMP_ROOT/original"
+  "$ROOT/quill" init --hook pre-pr third "$repo" </dev/null
+  cmp "$repo/quill.json" "$TMP_ROOT/original"
+}
+
+test_init_adds_repeated_hooks_in_order() {
+  local repo="$TMP_ROOT/init"
+  git init -q "$repo"
+  "$ROOT/quill" init --hook pre-pr "echo one" --hook pre-pr "echo two" "$repo" </dev/null
+  assert_equals "$(bun -e 'console.log(JSON.parse(await Bun.file(process.argv[1]).text()).hooks["pre-pr"].join(","))' "$repo/quill.json")" "echo one,echo two"
+}
+
+test_init_refuses_unknown_hook_without_creating_setup() {
+  local repo="$TMP_ROOT/init" output code=0
+  git init -q "$repo"
+  output=$("$ROOT/quill" init --hook pre-push x "$repo" </dev/null 2>&1) || code=$?
+  assert_equals "$code" 1
+  assert_contains "$output" "Unknown hook"
+  [[ ! -e "$repo/quill.json" ]] || fail "unknown hook created setup"
+}
+
+test_init_refuses_invalid_setup_without_writing() {
+  local repo="$TMP_ROOT/init" data problem output code
+  git init -q "$repo"
+  local -a invalid=(
+    '{' "Invalid JSON"
+    '[]' "object"
+    '{"typo":{}}' "Unknown key"
+    '{"hooks":[]}' "object"
+    '{"hooks":{},"hooks":{"pre-pr":["b"]}}' 'Repeated key in quill.json: "hooks"'
+    '{"hooks":{},"h\u006foks":{"pre-pr":["b"]}}' 'Repeated key in quill.json: "hooks"'
+    '{"hooks":{"pre-pr":["a"],"pre-pr":["b"]}}' 'Repeated key in quill.json: "pre-pr"'
+    '{"hooks":{"pre-pr":["a"],"pre-\u0070r":["b"]}}' 'Repeated key in quill.json: "pre-pr"'
+    '{"hooks":{"pre-push":[]}}' "Unknown hook"
+    '{"hooks":{"pre-pr":"echo"}}' "list"
+    '{"hooks":{"pre-pr":[2]}}' "non-empty string"
+    '{"hooks":{"pre-pr":[""]}}' "non-empty string"
+    '{"hooks":{"pre-pr":["   "]}}' "non-empty string"
+    '{"hooks":{"pre-pr":["line\nnext"]}}' "control or invisible"
+    '{"hooks":{"pre-pr":["echo\u001b"]}}' "control or invisible"
+    '{"hooks":{"pre-pr":["echo\u202e"]}}' "control or invisible"
+    '{"hooks":{"pre-pr":["echo\u200b"]}}' "control or invisible"
+  )
+  for data problem in "${invalid[@]}"; do
+    print -r -- "$data" > "$repo/quill.json"
+    cp "$repo/quill.json" "$TMP_ROOT/original"
+    code=0
+    output=$("$ROOT/quill" init --hook pre-pr valid "$repo" </dev/null 2>&1) || code=$?
+    assert_equals "$code" 1
+    assert_contains "$output" "$problem"
+    cmp "$repo/quill.json" "$TMP_ROOT/original" || fail "invalid setup was rewritten"
+  done
+}
+
+test_init_reads_shell_syntax_as_data() {
+  local repo="$TMP_ROOT/init"
+  git init -q "$repo"
+  local command="touch $TMP_ROOT/executed; echo '{\"pre-pr\":[\"a\"],\"pre-pr\":[\"b\"]}'"
+  "$ROOT/quill" init --hook pre-pr "$command" "$repo" </dev/null
+  "$ROOT/quill" init "$repo" </dev/null
+  [[ ! -e "$TMP_ROOT/executed" ]] || fail "setup command ran during init"
+}
+
 test_clean_repo_reports_no_changes() {
   local repo="$TMP_ROOT/clean"
   git init -q "$repo"
@@ -1748,7 +1829,7 @@ make_install_source() {
   mkdir -p "$source/scripts" "$source/third-party" "$source/fake-bin" "$source/archive"
   cp "$ROOT/quill" "$ROOT/quill.config" "$ROOT/QUILLMIT.md" "$ROOT/VERSION" "$ROOT/install" "$source/"
   cp -R "$ROOT/scripts/worktree" "$source/scripts/"
-  cp "$ROOT/scripts/setup-deps" "$ROOT"/scripts/{filter-diff,run-provider,provider-reset,parse-pr-draft,issue}.ts "$source/scripts/"
+  cp "$ROOT/scripts/setup-deps" "$ROOT"/scripts/{filter-diff,run-provider,provider-reset,parse-pr-draft,issue,setup-file}.ts "$source/scripts/"
   cp "$ROOT/third-party/fzf.LICENSE" "$source/third-party/"
   print -rl -- '#!/bin/sh' 'echo fixture-fzf' > "$source/archive/fzf"
   chmod +x "$source/archive/fzf"
@@ -2506,6 +2587,7 @@ test_install_copies_versioned_quill_package() {
   cmp -s "$ROOT/quill.config" "$version_dir/quill.config" || fail "installed config differs from release source"
   cmp -s "$ROOT/VERSION" "$version_dir/VERSION" || fail "installed version differs from release source"
   cmp -s "$ROOT/scripts/parse-pr-draft.ts" "$version_dir/scripts/parse-pr-draft.ts" || fail "installed draft parser differs from release source"
+  cmp -s "$ROOT/scripts/setup-file.ts" "$version_dir/scripts/setup-file.ts" || fail "installed setup-file parser differs from release source"
   cmp -s "$ROOT/scripts/issue.ts" "$version_dir/scripts/issue.ts" || fail "installed issue helper differs from release source"
   [[ -d "$version_dir/scripts/worktree" ]] || fail "installed worktree modules are missing"
   diff -rq "$ROOT/scripts/worktree" "$version_dir/scripts/worktree" || fail "installed worktree modules differ from release source"
@@ -2730,6 +2812,12 @@ CASES=(
   test_provider_failure_contracts
   test_dependency_failures_preserve_installation
   test_git_paths_and_change_types
+  test_init_creates_setup_at_worktree_root
+  test_init_preserves_commands_and_is_idempotent
+  test_init_adds_repeated_hooks_in_order
+  test_init_refuses_unknown_hook_without_creating_setup
+  test_init_refuses_invalid_setup_without_writing
+  test_init_reads_shell_syntax_as_data
   test_clean_repo_reports_no_changes
   test_codex_is_default_and_receives_git_context
   test_interactive_commit_refuses_without_terminal_before_side_effects

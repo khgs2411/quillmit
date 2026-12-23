@@ -14,6 +14,7 @@ Usage:
   quill pr [--remote name] [--base branch] [--no-preview] [--prepare]
            [--no-assignment] [--closes n[,n...]] [--prompt text] [opts] [repo]
   quill pr --create-from file [--no-assignment] [repo]
+  quill init [--hook pre-pr "<command>"]... [repo]
   quill [--model name|default] [--reasoning effort] [--fast true|false] [opts]
   quill --which [opts]
   quill --help | --version
@@ -37,6 +38,11 @@ Pull requests:
   quill pr --prepare --base main --closes 3,4 --prompt "Explain the rollout"
                                 Write QUILL_PR_EDITMSG for review.
   quill pr --create-from file   Create the PR exactly as reviewed.
+
+Repository hooks:
+  quill init [repo]            Create quill.json at the worktree root.
+  quill init --hook pre-pr "<command>" [repo]
+                                Append a command. Repeat --hook to add more.
 
 Providers:
   --codex   Codex (default) needs codex. Default model: gpt-6-luna.
@@ -187,6 +193,14 @@ stops at a closed or cross-repository parent. Each moved parent prints a transit
 Rerun start to repair a failed parent walk; the claim stays.
 TEXT
 }
+
+if [[ "${1:-}" == init ]]; then
+  if [[ "${2:-}" == --help || "${2:-}" == -h ]]; then
+    usage
+    exit 0
+  fi
+  exec bun --no-env-file --config=/dev/null "$SCRIPT_DIR/scripts/setup-file.ts" "$@"
+fi
 
 if [[ "${1:-}" == issue ]]; then
   shift

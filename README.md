@@ -50,6 +50,7 @@ installer fetches its own pinned, checksum-verified fzf. See
 | Stage all, commit and push | `quill -f` |
 | Write the message to `COMMIT_EDITMSG` and exit | `quill --prepare` |
 | Create a pull request | `quill pr` |
+| Create the repository setup file | `quill init` (repeat `--hook pre-pr "<command>"` to add commands) |
 | Draft a PR for review, then publish it as edited | `quill pr --prepare --base main`, then `quill pr --create-from <file>` |
 | Use another provider for one run | `quill --claude`, `quill --gemini` |
 | Show the active provider and model | `quill --which` |

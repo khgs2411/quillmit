@@ -209,3 +209,33 @@ ${TMPDIR:-/tmp}/quill/last.log
 See [Troubleshooting](troubleshooting.md) for recovery steps. Before sharing
 logs, follow the [security guidance](../SECURITY.md).
 
+## Repository setup file
+
+`quill init [repo]` creates `quill.json` at the root of the selected worktree
+and prints its absolute path. With no repository argument it uses the current
+directory's repository. It works without a terminal.
+
+```sh
+quill init
+quill init --hook pre-pr "./scripts/check" --hook pre-pr "git diff --check"
+```
+
+The setup file belongs to the repository and contains JSON:
+
+```json
+{
+  "hooks": {
+    "pre-pr": ["./scripts/check", "git diff --check"]
+  }
+}
+```
+
+The only supported hook is `pre-pr`. Each command is one non-empty line of
+zsh. Quill parses the file as data. A missing hook or an empty list is valid.
+`init` preserves existing command order, appends only new commands, and
+leaves the file untouched when there is nothing to add. It rejects invalid
+JSON, repeated keys (including equivalent escaped spellings), unknown keys
+or hooks, invalid command lists, and control or invisible formatting
+characters with an error on stderr and exit 1, leaving the file unchanged.
+Successful runs exit 0.
+

@@ -155,6 +155,39 @@ it yourself on GitHub later. Uncommitted changes are
 not included. Provider and configuration flags remain available, for example
 `quill pr --claude` or `quill pr --config /path/to/quill.config`.
 
+## Pull request hooks
+
+When `quill.json` declares a non-empty `pre-pr` hook, every `quill pr` invocation
+validates the setup file, checks clone-local approval of all commands, and
+requires a clean working tree before fetching or selecting a base. Untracked
+files count and ignored files do not. The commands run once at the worktree
+root, in order, after base selection and before AI generation. Their stdout
+and stderr stream to the terminal or caller. Ctrl-C stops the supervised
+processes. The first failure stops the sequence, and after the last successful
+command the working tree must still be clean. Choosing another base in the
+preview regenerates the PR without rerunning the hook.
+
+These failures write to stderr and exit 1 before creating a pull request:
+
+| Case | Message |
+| --- | --- |
+| Unapproved command | `Pull request blocked: pre-pr is not approved in this clone. Review these commands, then run quill approve:` followed by the unapproved commands |
+| Uncommitted changes | `Pull request blocked: pre-pr needs a clean working tree. Commit or remove:` followed by the paths |
+| Command not found (exit 127) | `Pull request blocked: pre-pr command not found (exit 127): <command>` |
+| Other non-zero exit | `Pull request blocked: pre-pr failed (exit <n>): <command>` |
+| Tree changed by hook | `Pull request blocked: pre-pr changed the working tree. Commit or discard:` followed by the paths |
+
+Invalid setup files also fail with an error describing the problem before
+fetching. Approval is non-interactive. See [Repository setup file](configuration.md#repository-setup-file)
+for creating and approving hooks. `quill pr --no-hooks` skips reading the setup
+file, approval and clean-tree checks in every PR mode. If the file exists it
+prints `Skipping hooks: quill.json was not read.`
+
+The hook runs on each PR attempt, including attempts where GitHub CLI later
+refuses an existing PR. Plain Git and GitHub CLI commands, including pushes to
+an open PR, never trigger these hooks. Repositories without a setup file retain
+the existing PR workflow.
+
 ## Agent PR review
 
 Prepare a draft, read and optionally edit it with ordinary file tools, then approve
@@ -169,6 +202,8 @@ quill pr --create-from /path/to/.git/QUILL_PR_EDITMSG
 `--prepare` writes the same content as the preview to `QUILL_PR_EDITMSG` in Git's
 metadata directory, prints its absolute path, and exits without creating a PR.
 Each run overwrites the previous draft; linked worktrees get their own draft.
+The pre-PR hook runs before generation, and the draft path remains the last
+stdout line.
 Provide `--base` and, with multiple remotes, `--remote` to run without a terminal
 or fzf. `--prepare --no-preview` is also accepted. To decline, simply stop.
 Commit-side `quill --prepare` continues to prepare `COMMIT_EDITMSG`.
@@ -187,7 +222,8 @@ Markdown body
 `--create-from <file>` uses the title and body exactly as written, without a
 provider call, preview, remote selection, or fetch. It refuses a different current
 branch (including detached HEAD), malformed target, missing title, or empty body.
-It accepts `--no-assignment` and a repository path; target, generation, provider,
+It runs the pre-PR hook again before creation, since commits may have changed
+since preparation. It accepts `--no-assignment`, `--no-hooks` and a repository path; target, generation, provider,
 and preview flags cannot be combined with it. It does not push the branch itself;
 GitHub CLI handles an unpushed head as in the existing creation flow.
 

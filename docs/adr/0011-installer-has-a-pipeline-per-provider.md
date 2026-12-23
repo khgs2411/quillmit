@@ -2,7 +2,7 @@
 
 Status: supersedes [ADR 0001](0001-installer-links-agent-guide-by-default.md) in part (the Codex link), [ADR 0007](0007-installer-asks-before-allowing-auto-mode-cleanup.md) in part (the entry's wording about secrets, and what a plain install without a terminal changes) and [ADR 0009](0009-commits-are-pre-approved-and-land-is-not.md) in part (no rule for `land`).
 
-Claude Code and Codex load instructions and approve commands differently, so `install` handles each in its own pipeline. Claude Code gets the `@QUILLMIT.md` import and, with consent, the `settings.json` entry and rules. Codex does not expand `@` lines, so it gets a sentence naming the absolute path and when to read it.
+Claude Code and Codex load instructions and approve commands differently, so `install` handles each in its own pipeline. Claude Code gets the `@QUILLMIT.md` import and, with consent, the `settings.json` entry and rules. Codex does not expand `@` lines, so it gets a sentence naming the absolute path and when to read it. In both pipelines, a line the user wrote that names `QUILLMIT.md` counts as the link and is left as it is ([#140](https://github.com/khgs2411/quillmit/issues/140)).
 
 - **`land` has its own consent.** Its `--verify` runs any command, which is why ADR 0009 gave it no rule. Without one, cleanup through `land` could be blocked. A separate prompt and flag let the user accept that, and the cleanup consent never carries it.
 - **The entry says `.env` is deleted.** Agents pass `--discard-ignored` by default, so wording that says never to discard secrets contradicted what the rules already approve.

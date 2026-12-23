@@ -56,7 +56,7 @@ with one of those names is still reachable as `quill ./init`.
 - **H1.3** A hook's value is a list of commands, each one line of zsh. They
   run in order and stop at the first failure. An empty list, or a missing hook,
   means nothing to run.
-- **H1.4** Invalid JSON, a key or hook quill doesn't know, a value that isn't a
+- **H1.4** Invalid JSON, a repeated key, a key or hook quill doesn't know, a value that isn't a
   list of non-empty strings, or a command with control or invisible formatting characters stops the
   command with exit 1 and names the problem. An ignored typo would silently
   skip the check, and hidden characters could disguise what is being approved.

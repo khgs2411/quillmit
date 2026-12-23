@@ -6,9 +6,9 @@
 
 Run `quill worktree start --kind issue --topic retries --from main` from the main checkout on its base branch. It creates the worktree through the same path as `create`, or finds or adopts an existing linked worktree with that name. From inside a recorded linked worktree, `quill worktree start` needs neither a name nor network access. A legacy `drive-base` record also counts.
 
-Success exits 0 and prints `Created worktree: <path>` or `Found worktree: <path>`, `Branch: <branch>` and `Base: <base>`. Creation retains the .gitignore notice. Enter the returned path with `cd`. If you name a different branch inside a recorded linked worktree, it prints `Note: this worktree holds <branch>, not <named branch>.`
+Success exits 0 and prints `Created worktree: <path>` or `Found worktree: <path>`, `Branch: <branch>` and `Base: <base>`. Creation retains Git's output and the .gitignore notice, including the existing create failure behavior. Enter the returned path with `cd`. If you name a different branch inside a recorded linked worktree, it prints `Note: this worktree holds <branch>, not <named branch>.`
 
-An unrecorded linked worktree is adopted in place. Supply a name to name a detached HEAD or rename its branch, or omit the name to keep its branch. A detached HEAD requires a name. Start preserves files, index and commits. It refuses to rename the base or a branch with a remote-tracking copy, and blocks an in-progress Git operation (including bisect). The start commit is the best common ancestor with the local base and its remote copy, whichever exist. Without shared history, use `--from <branch>`. Both Git config keys are recorded together. If writing fails, start reports the kept branch and path. Repeat start to finish adoption. Adoption prints `Adopted worktree: <path>`, `Branch: <branch>`, `Base: <base>`. Without `--from`, start fetches the remote default branch's commit while preserving local remote-tracking refs.
+An unrecorded linked worktree is adopted in place. Supply a name to name a detached HEAD or rename its branch, or omit the name to keep its branch. A detached HEAD requires a name. Start preserves files, index and commits. It refuses to adopt the base branch itself or rename a branch with a remote-tracking copy, and blocks an in-progress Git operation (including bisect). The start commit is the best common ancestor with the local base and its remote copies, including its configured upstream under any name and its own name on every remote. Without shared history, use `--from <branch>`. Both Git config keys are recorded together. If writing fails, start reports the kept branch and path. Repeat start to finish adoption. Adoption prints `Adopted worktree: <path>`, `Branch: <branch>`, `Base: <base>`. If a post-checkout hook fails after Git has attached HEAD to the requested branch at the original commit, adoption completes. Without `--from`, start fetches the remote default branch's commit while preserving local remote-tracking refs.
 
 Start never sweeps or calls AI. Creation requires a name and `--from` must name a local branch. A main checkout on another branch or detached HEAD, a taken branch name without a worktree, or a missing registered worktree blocks start with exit 1. Use `create` for a task description or creation from a different checkout.
 
@@ -309,7 +309,9 @@ If the base's worktree contains a setup file with
 commit the base lacks before merging. It exits 1 with
 `Land blocked: quill.json refuses these lines. Reword the commits, then retry:`
 followed by the commit hashes, subjects and offending lines. The base and
-worktree are preserved. There is no bypass.
+worktree are preserved. There is no bypass. If the branch is already proven
+merged, including by a squash merge, land finishes retirement without checking
+its commit messages. An invalid setup file still blocks land.
 
 ```sh
 quill worktree land <branch> [--into BASE] [--verify CMD] [--keep] [--discard-ignored] [--delete-remote] [--repo path]

@@ -441,6 +441,112 @@ async function landAwaitResult<T>(
 }
 
 const unorderedCases: Record<string, () => void | Promise<void>> = {
+  "test_worktree.WorktreeContracts.test_land_retires_squash_merged_branch_with_refused_line":
+    () => worktree((f) => {
+      writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"refused-lines": ["^forbidden:"]}));
+      f.git(["add", "quill.json"]);
+      f.git(["commit", "-qm", "Configure refused lines"]);
+      const target = f.createLandWorktree();
+      f.commitWorktreeChange(target);
+      f.git(["commit", "--allow-empty", "-qm", "Bad commit", "-m", "Forbidden: trailer"], target);
+      const tip = f.git(["rev-parse", "HEAD"], target);
+      f.git(["merge", "--squash", "feature"]);
+      f.git(["commit", "-qm", "Squashed branch"]);
+      f.fakeMergedPrs([tip]);
+      const before = f.baseState();
+      assert(f.runLand(["feature"]).stdout.includes("Already merged: feature"));
+      assert.deepEqual(f.baseState(), before);
+      f.assertBranchRemoved(target);
+    }),
+  "test_worktree.WorktreeContracts.test_start_records_remote_base_without_default_remote":
+    () => worktree((f) => {
+      f.remote();
+      f.git(["remote", "rename", "origin", "up"]);
+      f.git(["branch", "--unset-upstream", "main"]);
+      f.git(["remote", "add", "fork", join(f.root, "remote.git")]);
+      f.git(["fetch", "fork"]);
+      const clone = join(f.root, "clone");
+      f.git(["clone", join(f.root, "remote.git"), clone]);
+      f.git(["config", "user.name", "Test"], clone);
+      f.git(["config", "user.email", "test@example.com"], clone);
+      f.git(["commit", "--allow-empty", "-qm", "Remote ahead"], clone);
+      f.git(["push"], clone);
+      f.git(["fetch", "up"]);
+      const target = join(f.root, "host");
+      f.git(["worktree", "add", "--detach", target, "up/main"]);
+      f.run(["start", "--branch", "issue/new", "--from", "main"], { cwd: target });
+      assert.equal(f.git(["config", "branch.issue/new.quill-start"]), f.git(["rev-parse", "up/main"]));
+      f.git(["merge", "--ff-only", "up/main"]);
+      assert(f.runSweep(["--dry-run"]).stdout.includes("kept issue/new: no commits yet"));
+    }),
+  "test_worktree.WorktreeContracts.test_start_records_differently_named_upstream":
+    () => worktree((f) => {
+      const remote = f.remote();
+      f.git(["branch", "-m", "main", "trunk"]);
+      const clone = join(f.root, "clone");
+      f.git(["clone", remote, clone]);
+      f.git(["config", "user.name", "Test"], clone);
+      f.git(["config", "user.email", "test@example.com"], clone);
+      f.git(["commit", "--allow-empty", "-qm", "Remote ahead"], clone);
+      f.git(["push"], clone);
+      f.git(["fetch", "origin"]);
+      const target = join(f.root, "host");
+      f.git(["worktree", "add", "--detach", target, "origin/main"]);
+      f.run(["start", "--branch", "issue/new", "--from", "trunk"], { cwd: target });
+      assert.equal(f.git(["config", "branch.issue/new.quill-start"]), f.git(["rev-parse", "origin/main"]));
+      f.git(["merge", "--ff-only", "origin/main"]);
+      assert(f.runSweep(["--dry-run"]).stdout.includes("kept issue/new: no commits yet"));
+    }),
+  "test_worktree.WorktreeContracts.test_start_blocks_adopting_base_without_name":
+    () => worktree((f) => {
+      const target = join(f.root, "host");
+      f.git(["worktree", "add", "-b", "base", target, "main"]);
+      const config = f.git(["config", "--local", "--list"]);
+      const result = f.process(["start", "--from", "base"], { cwd: target });
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, "Start blocked: this worktree holds the base branch base. Detach it, or start from the main checkout.\n");
+      assert.equal(f.git(["config", "--local", "--list"]), config);
+    }),
+  "test_worktree.WorktreeContracts.test_start_completes_adoption_when_post_checkout_hook_fails":
+    () => worktree((f) => {
+      const target = join(f.root, "host");
+      f.git(["worktree", "add", "--detach", target, "main"]);
+      const ran = join(f.root, "hook-ran");
+      shellScript(join(f.repo, ".git/hooks/post-checkout"), `touch ${shellQuote(ran)}\nexit 7\n`);
+      writeFileSync(join(target, "file"), "staged");
+      f.git(["add", "file"], target);
+      writeFileSync(join(target, "file"), "unstaged");
+      const before = f.baseState(target);
+      assert.equal(f.run(["start", "--branch", "issue/new", "--from", "main"], { cwd: target }),
+        `Adopted worktree: ${target}\nBranch: issue/new\nBase: main\n`);
+      assert.equal(f.git(["branch", "--show-current"], target), "issue/new");
+      assert.equal(f.git(["config", "branch.issue/new.quill-start"]), before[0]);
+      assert.deepEqual(f.baseState(target), before);
+      assert(existsSync(ran));
+    }),
+  "test_worktree.WorktreeContracts.test_create_refuses_invalid_setup":
+    () => worktree((f) => {
+      writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"branch-names": ["["]}));
+      const result = f.process(["create", "--branch", "issue/new", "--from", "main"]);
+      assert.equal(result.status, 1);
+      assert(result.stderr.includes('Invalid expression in branch-names: "["'));
+      assert(!existsSync(join(f.repo, ".worktrees")));
+      assert(!existsSync(join(f.repo, ".gitignore")));
+    }),
+  "test_worktree.WorktreeContracts.test_land_refuses_invalid_setup_even_when_merged":
+    () => worktree((f) => {
+      const target = f.createLandWorktree();
+      f.commitWorktreeChange(target);
+      f.git(["merge", "--no-ff", "feature"]);
+      writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"refused-lines": ["["]}));
+      f.git(["add", "quill.json"]);
+      f.git(["commit", "-qm", "Invalid setup"]);
+      const before = f.baseState();
+      const result = f.runLand(["feature"], 1);
+      assert(result.stderr.includes('Invalid expression in refused-lines: "["'));
+      assert.deepEqual(f.baseState(), before);
+      assert(existsSync(target));
+    }),
   "test_worktree.WorktreeContracts.test_land_refused_lines_use_base_setup_and_leave_base_unmoved":
     () => worktree((f) => {
       writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"refused-lines": ["^forbidden:"]}));
@@ -484,6 +590,28 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
       f.run(["start", "--from", "main", "--any-name"], { cwd: target });
       assert(f.run(["start"], { cwd: target }).startsWith("Found worktree:"));
       f.run(["start", "--branch", "other", "--from", "main", "--any-name"]);
+    }),
+  "test_worktree.WorktreeContracts.test_branch_names_refuse_ai_proposal":
+    () => worktree((f) => {
+      writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"branch-names": ["feature/.+"]}));
+      const before = f.git(["for-each-ref", "--format=%(refname) %(objectname)"]);
+      const result = f.process(["create", "retry failures", "--from", "main", "--no-preview"]);
+      assert.equal(result.status, 1);
+      assert(result.stderr.includes("Branch name blocked: issue/retries"));
+      assert.equal(f.git(["for-each-ref", "--format=%(refname) %(objectname)"]), before);
+      assert(!existsSync(join(f.repo, ".worktrees")));
+      assert(!existsSync(join(f.repo, ".gitignore")));
+    }),
+  "test_worktree.WorktreeContracts.test_branch_names_anchor_both_alternatives":
+    () => worktree((f) => {
+      writeFileSync(join(f.repo, "quill.json"), JSON.stringify({"branch-names": ["feature/[a-z]+|issue/[a-z]+"]}));
+      for (const name of ["feature/test/extra", "prefix/issue/test"]) {
+        const result = f.process(["create", "--branch", name, "--from", "main"]);
+        assert.equal(result.status, 1);
+        assert(result.stderr.includes(`Branch name blocked: ${name}`));
+      }
+      assert(!existsSync(join(f.repo, ".worktrees")));
+      for (const name of ["feature/test", "issue/test"]) f.run(["create", "--branch", name, "--from", "main"]);
     }),
 
   "test_worktree.WorktreeContracts.test_start_adopts_detached_with_changes":

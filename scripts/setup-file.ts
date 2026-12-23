@@ -253,6 +253,7 @@ function main(action: string, args: string[]) {
     case "init": init(root, commands); break;
     case "approve": approve(root); break;
     case "check": checkApprovals(root); break;
+    case "validate": readSetup(join(root, "quill.json")); break;
     default: throw new Error(`Unknown setup file action: ${action}`);
   }
 }

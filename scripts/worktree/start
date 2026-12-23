@@ -30,17 +30,18 @@ wt_start_check_operation() {
 }
 
 wt_start_adopt() {
-  local target="$1" branch="$2" remote ref
+  local target="$1" branch="$2" remote ref upstream head remote_names
   local -a bases candidates remotes
   [[ -n "$branch$WT_BRANCH" ]] ||
     wt_fail "Start blocked: a new branch needs a name. Pass --kind and --topic, or --branch."
-  check_branch_name "$target" "${WT_BRANCH:-$branch}" || exit 1
   wt_start_base
+  [[ "$branch" != "$WT_BASE_NAME" ]] ||
+    wt_fail "Start blocked: this worktree holds the base branch $WT_BASE_NAME. Detach it, or start from the main checkout."
+  check_branch_name "$target" "${WT_BRANCH:-$branch}" || exit 1
+  remote_names="$(git -C "$target" remote)" || exit 1
+  remotes=("${(@f)remote_names}")
   if [[ -n "$WT_BRANCH" && "$WT_BRANCH" != "$branch" ]]; then
-    [[ "$branch" != "$WT_BASE_NAME" ]] ||
-      wt_fail "Start blocked: this worktree holds the base branch $WT_BASE_NAME. Detach it, or start from the main checkout."
     if [[ -n "$branch" ]]; then
-      remotes=("${(@f)$(git -C "$target" remote)}")
       for remote in "${remotes[@]}"; do
         if git -C "$target" show-ref --verify --quiet "refs/remotes/$remote/$branch"; then
           wt_fail "Start blocked: $branch has a remote branch, so it can't be renamed. Run start without a name to keep it."
@@ -51,13 +52,14 @@ wt_start_adopt() {
       wt_fail "Start blocked: branch $WT_BRANCH already exists. Choose another topic."
   fi
   bases=("$WT_BASE_COMMIT")
-  if [[ -z "$WT_REMOTE" ]]; then
-    WT_REMOTE="$(wt_branch_remote "$WT_BASE_NAME")" || WT_REMOTE=""
-  fi
   candidates=("refs/heads/$WT_BASE_NAME")
-  if [[ -n "$WT_FROM" ]]; then
-    candidates+=("refs/remotes/$WT_REMOTE/$WT_BASE_NAME")
+  if git -C "$target" show-ref --verify --quiet "refs/heads/$WT_BASE_NAME"; then
+    upstream="$(git -C "$target" for-each-ref --format='%(upstream)' "refs/heads/$WT_BASE_NAME")" || exit 1
+    [[ -z "$upstream" ]] || candidates+=("$upstream")
   fi
+  for remote in "${remotes[@]}"; do
+    candidates+=("refs/remotes/$remote/$WT_BASE_NAME")
+  done
   for ref in "${candidates[@]}"; do
     if git -C "$target" show-ref --verify --quiet "$ref"; then
       bases+=("$ref")
@@ -70,7 +72,13 @@ wt_start_adopt() {
     if [[ -n "$branch" ]]; then
       git -C "$target" branch -m -- "$WT_BRANCH" || wt_fail "Start blocked: Git could not rename $branch."
     else
-      git -C "$target" switch -c "$WT_BRANCH" --quiet || wt_fail "Start blocked: Git could not name the detached HEAD."
+      head="$(git -C "$target" rev-parse --verify HEAD)" || exit 1
+      # Git can return a failing post-checkout hook's status after switching.
+      git -C "$target" switch -c "$WT_BRANCH" --quiet || {
+        [[ "$(git -C "$target" symbolic-ref --quiet HEAD)" == "refs/heads/$WT_BRANCH" &&
+           "$(git -C "$target" rev-parse --verify HEAD)" == "$head" ]] ||
+          wt_fail "Start blocked: Git could not name the detached HEAD."
+      }
     fi
   fi
   wt_record_base 2>/dev/null ||

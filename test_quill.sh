@@ -170,6 +170,9 @@ SCRIPT
 #!/bin/zsh
 set -euo pipefail
 
+if [[ -n "${GH_CALLS_CAPTURE:-}" ]]; then
+  print -r -- "$*" >> "$GH_CALLS_CAPTURE"
+fi
 if [[ "${1:-}" == "repo" && "${2:-}" == "view" ]]; then
   print -- "${GH_REPO_NAME:-test/repo}"
   exit 0
@@ -1447,6 +1450,7 @@ test_pr_refused_generated_text_and_missing_draft_base() {
 
 test_pr_branch_names_block_before_fetch_and_allow_bypass() {
   local repo="$TMP_ROOT/repo" draft
+  local -x GH_CALLS_CAPTURE="$TMP_ROOT/gh-calls" CODEX_CALLS="$TMP_ROOT/provider-calls"
   make_hook_repo "$repo" --hook pre-pr "touch $TMP_ROOT/ran"
   bun -e 'const p=process.argv[1];const s=await Bun.file(p).json();s["branch-names"]=["feature/.+"];await Bun.write(p,JSON.stringify(s))' "$repo/quill.json"
   git -C "$repo" commit -qam "Add branch names"
@@ -1457,8 +1461,47 @@ test_pr_branch_names_block_before_fetch_and_allow_bypass() {
   draft="$TMP_ROOT/draft"
   print -r -- $'From: feature\nInto: test/repo:main\n\nTitle\n\nBody' > "$draft"
   assert_hook_blocked "$repo" "Branch name blocked: feature" --create-from "$draft"
+  [[ ! -s "$GH_CALLS_CAPTURE" && ! -s "$CODEX_CALLS" ]] || fail "refused branch called provider or gh"
   hook_pr "$repo" --create-from "$draft" --any-name
   [[ -e "$TMP_ROOT/ran" && -e "$TMP_ROOT/pr-created" ]] || fail "bypass did not run hook and create PR"
+}
+
+test_pr_branch_names_block_prepare_before_provider_and_gh() {
+  local repo="$TMP_ROOT/repo"
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"branch-names":["issue/.+"]}' > "$repo/quill.json"
+  local -x GH_CALLS_CAPTURE="$TMP_ROOT/gh-calls" CODEX_CALLS="$TMP_ROOT/provider-calls"
+  assert_hook_blocked "$repo" "Branch name blocked: feature" --base main --prepare
+  [[ ! -s "$GH_CALLS_CAPTURE" && ! -s "$CODEX_CALLS" ]] || fail "refused name called provider or gh"
+  [[ ! -e "$repo/.git/QUILL_PR_EDITMSG" ]] || fail "refused name wrote a draft"
+}
+
+test_pr_no_hooks_skips_branch_names() {
+  local repo="$TMP_ROOT/repo"
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"branch-names":["issue/.+"]}' > "$repo/quill.json"
+  hook_pr "$repo" --base main --no-preview --no-hooks
+  [[ -s "$TMP_ROOT/pr-created" && -s "$TMP_ROOT/provider" ]] || fail "no-hooks did not bypass branch names"
+}
+
+test_pr_example_refused_patterns_reject_ai_trailers_case_insensitively() {
+  local repo="$TMP_ROOT/repo" trailer
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"refused-lines":["^co-authored-by:.*(claude|codex|gemini)","^\\W*generated with"]}' > "$repo/quill.json"
+  for trailer in 'Co-Authored-By: Claude <noreply@example.com>' 'cO-aUtHoReD-bY: cLaUdE <noreply@example.com>'; do
+    git -C "$repo" commit --allow-empty -qm "Bad trailer" -m "$trailer"
+    assert_hook_blocked "$repo" "$trailer" --base main --no-preview
+    git -C "$repo" reset --hard HEAD^ >/dev/null
+  done
+}
+
+test_pr_example_refused_patterns_accept_human_trailer() {
+  local repo="$TMP_ROOT/repo"
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"refused-lines":["^co-authored-by:.*(claude|codex|gemini)","^\\W*generated with"]}' > "$repo/quill.json"
+  git -C "$repo" commit --allow-empty -qm "Human collaboration" -m 'Co-Authored-By: Jane Smith <jane@example.com>'
+  hook_pr "$repo" --base main --no-preview
+  [[ -s "$TMP_ROOT/pr-created" ]] || fail "human trailer prevented PR creation"
 }
 
 test_init_preserves_branch_names() {
@@ -3124,6 +3167,10 @@ test_git_paths_and_change_types() {
 }
 
 CASES=(
+  test_pr_branch_names_block_prepare_before_provider_and_gh
+  test_pr_no_hooks_skips_branch_names
+  test_pr_example_refused_patterns_reject_ai_trailers_case_insensitively
+  test_pr_example_refused_patterns_accept_human_trailer
   test_pr_refused_generated_text_and_missing_draft_base
   test_pr_refused_lines_block_commits_and_draft_before_hook
   test_pr_branch_names_block_before_fetch_and_allow_bypass

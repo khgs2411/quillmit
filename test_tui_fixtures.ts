@@ -29,7 +29,7 @@ export class Fixture {
       mkdirSync(join(this.package, "scripts"));
       cpSync(join(SOURCE, "quill"), join(this.package, "quill"));
       cpSync(join(SOURCE, "scripts/worktree"), join(this.package, "scripts/worktree"), { recursive: true });
-      for (const name of ["filter-diff.ts", "run-provider.ts", "provider-reset.ts", ...(kind === "pr" ? ["parse-pr-draft.ts"] : [])])
+      for (const name of ["filter-diff.ts", "run-provider.ts", "provider-reset.ts", ...(kind === "pr" ? ["parse-pr-draft.ts", "setup-file.ts"] : [])])
         cpSync(join(SOURCE, "scripts", name), join(this.package, "scripts", name));
       writeFileSync(join(this.package, "quill.config"), "CODEX_FALLBACK_MODEL=\n");
       this.git("init", "-q", "-b", kind === "pr" ? "master" : "main", this.repo, { cwd: this.root });

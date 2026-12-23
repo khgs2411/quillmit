@@ -269,6 +269,88 @@ commit_editmsg_path() {
   git -C "$repo" rev-parse --path-format=absolute --git-path COMMIT_EDITMSG
 }
 
+test_init_creates_setup_at_worktree_root() {
+  local repo="$TMP_ROOT/init" output
+  git init -q "$repo"
+  mkdir "$repo/subdir"
+  output=$("$ROOT/quill" init "$repo/subdir" </dev/null)
+  assert_equals "$output" "$(git -C "$repo" rev-parse --show-toplevel)/quill.json"
+  assert_equals "$(<"$repo/quill.json")" $'{\n  "hooks": {\n    "pre-pr": []\n  }\n}'
+}
+
+test_init_preserves_commands_and_is_idempotent() {
+  local repo="$TMP_ROOT/init"
+  git init -q "$repo"
+  print -r -- '{"hooks":{"pre-pr":["first","second"]}}' > "$repo/quill.json"
+  cp "$repo/quill.json" "$TMP_ROOT/original"
+  "$ROOT/quill" init --hook pre-pr first "$repo" </dev/null
+  cmp "$repo/quill.json" "$TMP_ROOT/original" || fail "idempotent init rewrote the setup file"
+  "$ROOT/quill" init --hook pre-pr third "$repo" </dev/null
+  assert_equals "$(bun -e 'console.log(JSON.parse(await Bun.file(process.argv[1]).text()).hooks["pre-pr"].join(","))' "$repo/quill.json")" "first,second,third"
+  cp "$repo/quill.json" "$TMP_ROOT/original"
+  "$ROOT/quill" init --hook pre-pr third "$repo" </dev/null
+  cmp "$repo/quill.json" "$TMP_ROOT/original"
+}
+
+test_init_adds_repeated_hooks_in_order() {
+  local repo="$TMP_ROOT/init"
+  git init -q "$repo"
+  "$ROOT/quill" init --hook pre-pr "echo one" --hook pre-pr "echo two" "$repo" </dev/null
+  assert_equals "$(bun -e 'console.log(JSON.parse(await Bun.file(process.argv[1]).text()).hooks["pre-pr"].join(","))' "$repo/quill.json")" "echo one,echo two"
+}
+
+test_init_refuses_unknown_hook_without_creating_setup() {
+  local repo="$TMP_ROOT/init" output code=0
+  git init -q "$repo"
+  output=$("$ROOT/quill" init --hook pre-push x "$repo" </dev/null 2>&1) || code=$?
+  assert_equals "$code" 1
+  assert_contains "$output" "Unknown hook"
+  [[ ! -e "$repo/quill.json" ]] || fail "unknown hook created setup"
+}
+
+test_init_refuses_invalid_setup_without_writing() {
+  local repo="$TMP_ROOT/init" data problem output code
+  git init -q "$repo"
+  local -a invalid=(
+    '{' "Invalid JSON"
+    '[]' "object"
+    '{"typo":{}}' "Unknown key"
+    '{"typo\u009b":{}}' "control or invisible"
+    '{"hooks":[]}' "object"
+    '{"hooks":{},"hooks":{"pre-pr":["b"]}}' 'Repeated key in quill.json: "hooks"'
+    '{"hooks":{},"h\u006foks":{"pre-pr":["b"]}}' 'Repeated key in quill.json: "hooks"'
+    '{"hooks":{"pre-pr":["a"],"pre-pr":["b"]}}' 'Repeated key in quill.json: "pre-pr"'
+    '{"hooks":{"pre-pr":["a"],"pre-\u0070r":["b"]}}' 'Repeated key in quill.json: "pre-pr"'
+    '{"hooks":{"pre-push":[]}}' "Unknown hook"
+    '{"hooks":{"pre-pr":"echo"}}' "list"
+    '{"hooks":{"pre-pr":[2]}}' "non-empty string"
+    '{"hooks":{"pre-pr":[""]}}' "non-empty string"
+    '{"hooks":{"pre-pr":["   "]}}' "non-empty string"
+    '{"hooks":{"pre-pr":["line\nnext"]}}' "control or invisible"
+    '{"hooks":{"pre-pr":["echo\u001b"]}}' "control or invisible"
+    '{"hooks":{"pre-pr":["echo\u202e"]}}' "control or invisible"
+    '{"hooks":{"pre-pr":["echo\u200b"]}}' "control or invisible"
+  )
+  for data problem in "${invalid[@]}"; do
+    print -r -- "$data" > "$repo/quill.json"
+    cp "$repo/quill.json" "$TMP_ROOT/original"
+    code=0
+    output=$("$ROOT/quill" init --hook pre-pr valid "$repo" </dev/null 2>&1) || code=$?
+    assert_equals "$code" 1
+    assert_contains "$output" "$problem"
+    cmp "$repo/quill.json" "$TMP_ROOT/original" || fail "invalid setup was rewritten"
+  done
+}
+
+test_init_reads_shell_syntax_as_data() {
+  local repo="$TMP_ROOT/init"
+  git init -q "$repo"
+  local command="touch $TMP_ROOT/executed; echo '{\"pre-pr\":[\"a\"],\"pre-pr\":[\"b\"]}'"
+  "$ROOT/quill" init --hook pre-pr "$command" "$repo" </dev/null
+  "$ROOT/quill" init "$repo" </dev/null
+  [[ ! -e "$TMP_ROOT/executed" ]] || fail "setup command ran during init"
+}
+
 test_clean_repo_reports_no_changes() {
   local repo="$TMP_ROOT/clean"
   git init -q "$repo"
@@ -1298,6 +1380,252 @@ test_short_flags_match_long_workflows() {
   assert_equals "$(git --git-dir "$full_remote" log -1 --pretty=%s)" "Add terminal commit message helper"
 }
 
+make_hook_repo() {
+  local repo="$1"
+  shift
+  make_pr_repo "$repo" "$repo.git"
+  "$ROOT/quill" init "$@" "$repo" >/dev/null
+  git -C "$repo" add quill.json
+  git -C "$repo" commit -qm "Add setup file"
+}
+
+hook_pr() {
+  local repo="$1"
+  shift
+  QUILL_STDIN_CAPTURE="$TMP_ROOT/provider" GH_ARGS_CAPTURE="$TMP_ROOT/pr-created" \
+    PATH="$(make_fake_bin)" "$ROOT/quill" pr "$@" "$repo"
+}
+
+assert_hook_blocked() {
+  local repo="$1" message="$2" code=0
+  shift 2
+  hook_pr "$repo" "$@" > "$TMP_ROOT/stdout" 2> "$TMP_ROOT/stderr" || code=$?
+  assert_equals "$code" 1
+  assert_contains "$(<"$TMP_ROOT/stderr")" "$message"
+  [[ ! -e "$TMP_ROOT/provider" ]] || fail "blocked hook called provider"
+  [[ ! -e "$TMP_ROOT/pr-created" ]] || fail "blocked hook created PR"
+}
+
+test_pr_unapproved_hook_blocks_before_fetch() {
+  local repo="$TMP_ROOT/repo" command="touch $TMP_ROOT/ran"
+  make_hook_repo "$repo" --hook pre-pr "$command"
+  assert_hook_blocked "$repo" "Pull request blocked: pre-pr is not approved in this clone. Review these commands, then run quill approve:" --base main --no-preview
+  assert_contains "$(<"$TMP_ROOT/stderr")" "$command"
+  assert_not_contains "$(<"$TMP_ROOT/stdout")" "Fetching"
+  [[ ! -e "$TMP_ROOT/ran" ]] || fail "unapproved command ran"
+}
+
+test_pr_changed_hook_needs_new_approval() {
+  local repo="$TMP_ROOT/repo" command="touch $TMP_ROOT/ran"
+  make_hook_repo "$repo" --hook pre-pr "$command"
+  "$ROOT/quill" approve "$repo" </dev/null
+  print -r -- "{\"hooks\":{\"pre-pr\":[\"$command \"]}}" > "$repo/quill.json"
+  git -C "$repo" commit -qam "Change hook text"
+  assert_hook_blocked "$repo" "pre-pr is not approved" --base main --no-preview
+  [[ ! -e "$TMP_ROOT/ran" ]] || fail "changed command ran"
+}
+
+test_pr_added_hook_blocks_all_commands() {
+  local repo="$TMP_ROOT/repo" first="touch $TMP_ROOT/first" second="touch $TMP_ROOT/second"
+  make_hook_repo "$repo" --hook pre-pr "$first"
+  "$ROOT/quill" approve "$repo" </dev/null
+  "$ROOT/quill" init --hook pre-pr "$second" "$repo" >/dev/null
+  git -C "$repo" commit -qam "Add second command"
+  assert_hook_blocked "$repo" "pre-pr is not approved" --base main --no-preview
+  assert_contains "$(<"$TMP_ROOT/stderr")" "$second"
+  assert_not_contains "$(<"$TMP_ROOT/stderr")" "$first"
+  [[ ! -e "$TMP_ROOT/first" && ! -e "$TMP_ROOT/second" ]] || fail "a command ran before all approvals"
+}
+
+test_pr_ignores_nonlocal_approval() {
+  local repo="$TMP_ROOT/repo" command="touch $TMP_ROOT/ran"
+  make_hook_repo "$repo" --hook pre-pr "$command"
+  git config --global --add quill.approved-pre-pr "$command"
+  assert_hook_blocked "$repo" "pre-pr is not approved" --base main --no-preview
+  [[ ! -e "$TMP_ROOT/ran" ]] || fail "global config authorized hook"
+}
+
+test_approve_refuses_invalid_setup_before_recording_any_commands() {
+  local repo="$TMP_ROOT/repo" code=0 output
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"hooks":{"pre-pr":["echo safe","echo\u202e"]}}' > "$repo/quill.json"
+  output=$("$ROOT/quill" approve "$repo" </dev/null 2>&1) || code=$?
+  assert_equals "$code" 1
+  assert_contains "$output" "control or invisible"
+  if git -C "$repo" config --local --get-all quill.approved-pre-pr; then
+    fail "approval was written for an invalid setup file"
+  fi
+}
+
+test_pr_approved_hook_runs_in_order_at_root() {
+  local repo="$TMP_ROOT/repo" first="  pwd > $TMP_ROOT/ran  " second="! false && echo second >> $TMP_ROOT/ran"
+  make_hook_repo "$repo" --hook pre-pr "$first" --hook pre-pr "$second"
+  local output
+  output=$("$ROOT/quill" approve "$repo" </dev/null)
+  assert_contains "$output" "$first"
+  assert_contains "$output" "$second"
+  "$ROOT/quill" approve "$repo" </dev/null
+  assert_equals "$(git -C "$repo" config --local --get-all quill.approved-pre-pr)" "$first"$'\n'"$second"
+  hook_pr "$repo" --base main --no-preview
+  assert_equals "$(<"$TMP_ROOT/ran")" "$(git -C "$repo" rev-parse --show-toplevel)"$'\nsecond'
+  [[ -e "$TMP_ROOT/provider" && -e "$TMP_ROOT/pr-created" ]] || fail "passing hook did not create PR"
+}
+
+test_pr_hook_failure_shows_output_without_ai_or_pr() {
+  local repo="$TMP_ROOT/repo" command="print hook-stdout; print -u2 hook-stderr; exit 42"
+  make_hook_repo "$repo" --hook pre-pr "$command"
+  "$ROOT/quill" approve "$repo" </dev/null
+  assert_hook_blocked "$repo" "Pull request blocked: pre-pr failed (exit 42): $command" --base main --no-preview
+  assert_contains "$(<"$TMP_ROOT/stdout")" "hook-stdout"
+  assert_contains "$(<"$TMP_ROOT/stderr")" "hook-stderr"
+}
+
+test_pr_hook_missing_command_has_distinct_failure() {
+  local repo="$TMP_ROOT/repo" command="quill-test-missing-command"
+  make_hook_repo "$repo" --hook pre-pr "$command"
+  "$ROOT/quill" approve "$repo" </dev/null
+  assert_hook_blocked "$repo" "Pull request blocked: pre-pr command not found (exit 127): $command" --base main --no-preview
+}
+
+test_pr_hook_stops_at_first_failure() {
+  local repo="$TMP_ROOT/repo"
+  make_hook_repo "$repo" --hook pre-pr "exit 2" --hook pre-pr "touch $TMP_ROOT/second"
+  "$ROOT/quill" approve "$repo" </dev/null
+  assert_hook_blocked "$repo" "pre-pr failed (exit 2): exit 2" --base main --no-preview
+  [[ ! -e "$TMP_ROOT/second" ]] || fail "second hook ran after first failed"
+}
+
+test_pr_hook_untracked_file_blocks_before_fetch() {
+  local repo="$TMP_ROOT/repo"
+  make_hook_repo "$repo" --hook pre-pr "touch $TMP_ROOT/ran"
+  "$ROOT/quill" approve "$repo" </dev/null
+  git -C "$repo" config status.showUntrackedFiles no
+  touch "$repo/untracked file"
+  assert_hook_blocked "$repo" "Pull request blocked: pre-pr needs a clean working tree. Commit or remove:" --base main --no-preview
+  assert_contains "$(<"$TMP_ROOT/stderr")" "untracked file"
+  assert_not_contains "$(<"$TMP_ROOT/stdout")" "Fetching"
+  [[ ! -e "$TMP_ROOT/ran" ]] || fail "hook ran on dirty tree"
+}
+
+test_pr_hook_ignores_ignored_files() {
+  local repo="$TMP_ROOT/repo"
+  make_hook_repo "$repo" --hook pre-pr "touch ignored"
+  print -r -- ignored >> "$repo/.git/info/exclude"
+  touch "$repo/ignored"
+  "$ROOT/quill" approve "$repo" </dev/null
+  hook_pr "$repo" --base main --no-preview
+  [[ -e "$TMP_ROOT/pr-created" ]] || fail "ignored file blocked PR"
+}
+
+test_pr_hook_reads_stdin() {
+  local repo="$TMP_ROOT/repo"
+  make_hook_repo "$repo" --hook pre-pr "cat > $TMP_ROOT/input"
+  "$ROOT/quill" approve "$repo" </dev/null
+  print -r -- "input to hook" | hook_pr "$repo" --base main --no-preview
+  assert_equals "$(<"$TMP_ROOT/input")" "input to hook"
+  [[ -e "$TMP_ROOT/pr-created" ]] || fail "hook stdin blocked PR"
+}
+
+test_pr_empty_or_missing_hook_allows_dirty_tree() {
+  local repo="$TMP_ROOT/repo" data
+  make_pr_repo "$repo" "$repo.git"
+  for data in '{"hooks":{"pre-pr":[]}}' '{"hooks":{}}' '{}'; do
+    print -r -- "$data" > "$repo/quill.json"
+    hook_pr "$repo" --base main --no-preview
+    [[ -e "$TMP_ROOT/pr-created" ]] || fail "empty or missing hook blocked PR"
+    rm "$TMP_ROOT/pr-created"
+  done
+}
+
+test_pr_hook_tree_change_blocks_pr() {
+  local repo="$TMP_ROOT/repo"
+  make_hook_repo "$repo" --hook pre-pr "echo changed > feature.txt"
+  "$ROOT/quill" approve "$repo" </dev/null
+  assert_hook_blocked "$repo" "Pull request blocked: pre-pr changed the working tree. Commit or discard:" --base main --no-preview
+  assert_contains "$(<"$TMP_ROOT/stderr")" "feature.txt"
+}
+
+test_pr_hook_approval_is_shared_across_worktrees() {
+  local repo="$TMP_ROOT/repo" linked="$TMP_ROOT/linked"
+  make_hook_repo "$repo" --hook pre-pr "touch $TMP_ROOT/ran"
+  git -C "$repo" worktree add -qb linked "$linked"
+  "$ROOT/quill" approve "$repo" </dev/null
+  hook_pr "$linked" --base main --no-preview
+  [[ -e "$TMP_ROOT/ran" && -e "$TMP_ROOT/pr-created" ]] || fail "linked worktree could not use approval"
+}
+
+test_pr_hook_approval_does_not_travel_to_clone() {
+  local repo="$TMP_ROOT/repo" clone="$TMP_ROOT/clone"
+  make_hook_repo "$repo" --hook pre-pr "touch $TMP_ROOT/ran"
+  "$ROOT/quill" approve "$repo" </dev/null
+  git clone -q "$repo" "$clone"
+  assert_hook_blocked "$clone" "pre-pr is not approved" --base main --no-preview
+  [[ ! -e "$TMP_ROOT/ran" ]] || fail "source clone's approval authorized hook"
+}
+
+test_pr_hook_approvals_accumulate_across_worktrees() {
+  local repo="$TMP_ROOT/repo" linked="$TMP_ROOT/linked" first="touch $TMP_ROOT/first" second="touch $TMP_ROOT/second"
+  make_hook_repo "$repo" --hook pre-pr "$first"
+  git -C "$repo" worktree add -qb linked "$linked"
+  print -r -- "{\"hooks\":{\"pre-pr\":[\"$second\"]}}" > "$linked/quill.json"
+  git -C "$linked" commit -qam "Change hook"
+  "$ROOT/quill" approve "$repo" </dev/null
+  "$ROOT/quill" approve "$linked" </dev/null
+  hook_pr "$repo" --base main --no-preview
+  [[ -e "$TMP_ROOT/first" && -e "$TMP_ROOT/pr-created" ]] || fail "first approval lost"
+  rm "$TMP_ROOT/pr-created"
+  hook_pr "$linked" --base main --no-preview
+  [[ -e "$TMP_ROOT/second" && -e "$TMP_ROOT/pr-created" ]] || fail "second approval lost"
+}
+
+test_pr_prepare_runs_hook_and_keeps_path_last() {
+  local repo="$TMP_ROOT/repo" output
+  make_hook_repo "$repo" --hook pre-pr "echo hook-output; touch $TMP_ROOT/ran"
+  "$ROOT/quill" approve "$repo" </dev/null
+  output=$(hook_pr "$repo" --base main --prepare)
+  assert_contains "$output" "hook-output"
+  assert_equals "${output##*$'\n'}" "$(git -C "$repo" rev-parse --path-format=absolute --git-path QUILL_PR_EDITMSG)"
+  [[ -e "$TMP_ROOT/ran" && -e "$TMP_ROOT/provider" && ! -e "$TMP_ROOT/pr-created" ]] || fail "prepare hook contract failed"
+}
+
+test_pr_create_from_runs_hook_again_and_blocks_failure() {
+  local repo="$TMP_ROOT/repo" draft
+  make_hook_repo "$repo" --hook pre-pr "echo hook >> $TMP_ROOT/runs; test ! -f fail"
+  "$ROOT/quill" approve "$repo" </dev/null
+  hook_pr "$repo" --base main --prepare
+  draft="$(git -C "$repo" rev-parse --path-format=absolute --git-path QUILL_PR_EDITMSG)"
+  rm "$TMP_ROOT/provider"
+  touch "$repo/fail"
+  git -C "$repo" add fail
+  git -C "$repo" commit -qm "Break check"
+  assert_hook_blocked "$repo" "pre-pr failed (exit 1)" --create-from "$draft"
+  assert_equals "$(<"$TMP_ROOT/runs")" $'hook\nhook'
+}
+
+test_pr_no_hooks_skips_invalid_setup_for_every_form() {
+  local repo="$TMP_ROOT/repo" output draft
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- 'invalid' > "$repo/quill.json"
+  output=$(hook_pr "$repo" --base main --no-preview --no-hooks)
+  assert_contains "$output" "Skipping hooks: quill.json was not read."
+  [[ -e "$TMP_ROOT/pr-created" ]] || fail "no-hooks blocked PR"
+  rm "$TMP_ROOT/pr-created"
+  output=$(hook_pr "$repo" --base main --prepare --no-hooks)
+  assert_contains "$output" "Skipping hooks: quill.json was not read."
+  draft="${output##*$'\n'}"
+  output=$(hook_pr "$repo" --create-from "$draft" --no-hooks)
+  assert_contains "$output" "Skipping hooks: quill.json was not read."
+  [[ -e "$TMP_ROOT/pr-created" ]] || fail "no-hooks blocked reviewed PR"
+}
+
+test_pr_invalid_setup_fails_before_fetch() {
+  local repo="$TMP_ROOT/repo"
+  make_pr_repo "$repo" "$repo.git"
+  print -r -- '{"hooks":{"pre-pr":["echo \u202e"]}}' > "$repo/quill.json"
+  assert_hook_blocked "$repo" "control or invisible" --base main --no-preview
+  assert_not_contains "$(<"$TMP_ROOT/stdout")" "Fetching"
+}
+
 test_pr_flow_uses_selected_base_and_generated_content() {
   local repo="$TMP_ROOT/pr-flow"
   local remote="$TMP_ROOT/pr-flow.git"
@@ -1748,7 +2076,7 @@ make_install_source() {
   mkdir -p "$source/scripts" "$source/third-party" "$source/fake-bin" "$source/archive"
   cp "$ROOT/quill" "$ROOT/quill.config" "$ROOT/QUILLMIT.md" "$ROOT/VERSION" "$ROOT/install" "$source/"
   cp -R "$ROOT/scripts/worktree" "$source/scripts/"
-  cp "$ROOT/scripts/setup-deps" "$ROOT"/scripts/{filter-diff,run-provider,provider-reset,parse-pr-draft,issue}.ts "$source/scripts/"
+  cp "$ROOT/scripts/setup-deps" "$ROOT"/scripts/{filter-diff,run-provider,provider-reset,parse-pr-draft,issue,setup-file}.ts "$source/scripts/"
   cp "$ROOT/third-party/fzf.LICENSE" "$source/third-party/"
   print -rl -- '#!/bin/sh' 'echo fixture-fzf' > "$source/archive/fzf"
   chmod +x "$source/archive/fzf"
@@ -2289,13 +2617,14 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
 - Commit: `quill -c` (staged), `quill -a -c` (all). `-p` pushes. `quill -f` stages, commits, pushes.
 - `cd` to the worktree in one call, then `quill -c` alone. The shell keeps its directory.
 - `quill -c <path>` works. Claude prompts because `Bash(quill -c)` is exact.
-- Message only via `quill --prepare`.
-- `--gemini` needs Antigravity CLI (`agy`).
+- Message only: `quill --prepare`.
+- `--gemini` needs `agy`.
 - After `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
-- **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`. `list`, `remove`, `land` (local). `sweep --pull` fast-forwards main checkout first. Failed pull sweeps nothing. `--discard-ignored` (remove/land/sweep) deletes ignored files, repos, `.env`. Dirty/unpushed clones block. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
-- **Issues:** `quill issue tree <n>` shows blockers. `--ready` omits claims. `--bodies` adds text. `status <n>[,<n>...] <name>` sets Status. `start <n>` claims, moves parents. `close <n> --cascade` closes finished parents. `quill issue --help`.
+- `quill init --hook pre-pr "<cmd>"`. Ask user before `quill approve`.
+- **Worktrees:** `quill worktree create --kind <kind> --topic <topic> --from <branch> --no-preview`. `list`, `remove`, `land` (local). `sweep --pull` fast-forwards main checkout first. Failed pull sweeps nothing. `--discard-ignored` deletes ignored files, repos, `.env`. Dirty/unpushed clones block. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
+- **Issues:** `quill issue tree <n>` shows blockers. `--ready` omits claims. `status <n,...> <name>` sets Status. `start <n>` claims, moves parents. `close <n> --cascade` closes finished parents. `quill issue --help`.
 
-Bare `quill` needs a TTY.
+Bare `quill` needs TTY.
 GUIDE
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" >/dev/null 2>&1
   print -- stale > "$CODEX_HOME/QUILLMIT.md"
@@ -2506,6 +2835,7 @@ test_install_copies_versioned_quill_package() {
   cmp -s "$ROOT/quill.config" "$version_dir/quill.config" || fail "installed config differs from release source"
   cmp -s "$ROOT/VERSION" "$version_dir/VERSION" || fail "installed version differs from release source"
   cmp -s "$ROOT/scripts/parse-pr-draft.ts" "$version_dir/scripts/parse-pr-draft.ts" || fail "installed draft parser differs from release source"
+  cmp -s "$ROOT/scripts/setup-file.ts" "$version_dir/scripts/setup-file.ts" || fail "installed setup-file parser differs from release source"
   cmp -s "$ROOT/scripts/issue.ts" "$version_dir/scripts/issue.ts" || fail "installed issue helper differs from release source"
   [[ -d "$version_dir/scripts/worktree" ]] || fail "installed worktree modules are missing"
   diff -rq "$ROOT/scripts/worktree" "$version_dir/scripts/worktree" || fail "installed worktree modules differ from release source"
@@ -2730,6 +3060,12 @@ CASES=(
   test_provider_failure_contracts
   test_dependency_failures_preserve_installation
   test_git_paths_and_change_types
+  test_init_creates_setup_at_worktree_root
+  test_init_preserves_commands_and_is_idempotent
+  test_init_adds_repeated_hooks_in_order
+  test_init_refuses_unknown_hook_without_creating_setup
+  test_init_refuses_invalid_setup_without_writing
+  test_init_reads_shell_syntax_as_data
   test_clean_repo_reports_no_changes
   test_codex_is_default_and_receives_git_context
   test_interactive_commit_refuses_without_terminal_before_side_effects
@@ -2780,6 +3116,27 @@ CASES=(
   test_full_stages_commits_and_pushes_all_changes
   test_short_flags_match_long_workflows
   test_pr_flow_uses_selected_base_and_generated_content
+  test_pr_unapproved_hook_blocks_before_fetch
+  test_pr_changed_hook_needs_new_approval
+  test_pr_added_hook_blocks_all_commands
+  test_pr_ignores_nonlocal_approval
+  test_approve_refuses_invalid_setup_before_recording_any_commands
+  test_pr_approved_hook_runs_in_order_at_root
+  test_pr_hook_failure_shows_output_without_ai_or_pr
+  test_pr_hook_missing_command_has_distinct_failure
+  test_pr_hook_stops_at_first_failure
+  test_pr_hook_untracked_file_blocks_before_fetch
+  test_pr_hook_ignores_ignored_files
+  test_pr_hook_reads_stdin
+  test_pr_empty_or_missing_hook_allows_dirty_tree
+  test_pr_hook_tree_change_blocks_pr
+  test_pr_hook_approval_is_shared_across_worktrees
+  test_pr_hook_approval_does_not_travel_to_clone
+  test_pr_hook_approvals_accumulate_across_worktrees
+  test_pr_prepare_runs_hook_and_keeps_path_last
+  test_pr_create_from_runs_hook_again_and_blocks_failure
+  test_pr_no_hooks_skips_invalid_setup_for_every_form
+  test_pr_invalid_setup_fails_before_fetch
   test_pr_rejects_commit_workflow_flags
   test_pr_scripted_validation
   test_pr_prompt_without_guidance

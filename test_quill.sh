@@ -2211,6 +2211,67 @@ test_install_detects_agent_guide_links_with_trailing_whitespace() {
   cmp -s "$target/expected-codex" "$CODEX_HOME/AGENTS.md" || { diff -u "$target/expected-codex" "$CODEX_HOME/AGENTS.md"; fail 'duplicated CRLF link'; }
 }
 
+test_install_preserves_user_agent_guide_pointers() {
+  local source="$TMP_ROOT/pointer-source" target="$TMP_ROOT/pointer-target" output
+  make_install_source "$source"
+  local -x HOME="$target/home" CODEX_HOME="$target/codex" PATH="$source/fake-bin:$PATH"
+  mkdir -p "$HOME/.claude" "$CODEX_HOME"
+  printf 'Before\r\nBefore committing: `~/.claude/QUILLMIT.md` \t\r\nAfter without a newline' > "$HOME/.claude/CLAUDE.md"
+  printf 'Before\nRead `%s/QUILLMIT.md` before opening pull requests' "$CODEX_HOME" > "$CODEX_HOME/AGENTS.md"
+  cp "$HOME/.claude/CLAUDE.md" "$target/expected-claude"
+  cp "$CODEX_HOME/AGENTS.md" "$target/expected-codex"
+  output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" 2>&1)" || fail "$output"
+  assert_contains "$output" "refreshed: $HOME/.claude/CLAUDE.md"
+  assert_contains "$output" "refreshed: $CODEX_HOME/AGENTS.md"
+  cmp -s "$target/expected-claude" "$HOME/.claude/CLAUDE.md" || fail 'installer changed Claude user pointer'
+  cmp -s "$target/expected-codex" "$CODEX_HOME/AGENTS.md" || fail 'installer changed Codex user pointer'
+}
+
+test_install_refreshes_agent_guide_with_user_pointers() {
+  local source="$TMP_ROOT/pointer-refresh-source" target="$TMP_ROOT/pointer-refresh-target" output
+  make_install_source "$source"
+  local -x HOME="$target/home" CODEX_HOME="$target/codex" PATH="$source/fake-bin:$PATH"
+  mkdir -p "$HOME/.claude" "$CODEX_HOME"
+  print -- 'Read QUILLMIT.md before committing.' > "$HOME/.claude/CLAUDE.md"
+  print -- 'Read QUILLMIT.md before committing.' > "$CODEX_HOME/AGENTS.md"
+  print -- stale > "$HOME/.claude/QUILLMIT.md"
+  print -- stale > "$CODEX_HOME/QUILLMIT.md"
+  output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" 2>&1)" || fail "$output"
+  cmp -s "$source/QUILLMIT.md" "$HOME/.claude/QUILLMIT.md" || fail 'Claude guide was not refreshed'
+  cmp -s "$source/QUILLMIT.md" "$CODEX_HOME/QUILLMIT.md" || fail 'Codex guide was not refreshed'
+}
+
+test_install_refreshes_owned_links_beside_user_pointers() {
+  local source="$TMP_ROOT/mixed-pointer-source" target="$TMP_ROOT/mixed-pointer-target" output
+  make_install_source "$source"
+  local -x HOME="$target/home" CODEX_HOME="$target/codex" PATH="$source/fake-bin:$PATH"
+  mkdir -p "$HOME/.claude" "$CODEX_HOME"
+  printf 'Read QUILLMIT.md before committing.\n@QUILLMIT.md\n' > "$HOME/.claude/CLAUDE.md"
+  cp "$HOME/.claude/CLAUDE.md" "$target/expected-claude"
+  printf 'Read QUILLMIT.md before committing.\nQuillmit Agent Guide: read stale\nRead QUILLMIT.md before opening PRs.\n@QUILLMIT.md\n' > "$CODEX_HOME/AGENTS.md"
+  printf 'Read QUILLMIT.md before committing.\nQuillmit Agent Guide: read %s/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees.\nRead QUILLMIT.md before opening PRs.\n' "$CODEX_HOME" > "$target/expected-codex"
+  output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" 2>&1)" || fail "$output"
+  cmp -s "$target/expected-claude" "$HOME/.claude/CLAUDE.md" || fail 'installer changed mixed Claude links'
+  cmp -s "$target/expected-codex" "$CODEX_HOME/AGENTS.md" || fail 'installer did not refresh the first owned Codex link beside user pointers'
+}
+
+test_install_removes_owned_links_beside_user_pointers() {
+  local source="$TMP_ROOT/remove-pointer-source" target="$TMP_ROOT/remove-pointer-target" output
+  make_install_source "$source"
+  local -x HOME="$target/home" CODEX_HOME="$target/codex" PATH="$source/fake-bin:$PATH"
+  mkdir -p "$HOME/.claude" "$CODEX_HOME"
+  printf 'Read QUILLMIT.md before committing.\r\n@QUILLMIT.md\n' > "$HOME/.claude/CLAUDE.md"
+  printf 'Quillmit Agent Guide: read stale\nRead QUILLMIT.md before committing.' > "$CODEX_HOME/AGENTS.md"
+  printf 'Read QUILLMIT.md before committing.\r\n' > "$target/expected-claude"
+  printf 'Read QUILLMIT.md before committing.' > "$target/expected-codex"
+  print -- stale > "$HOME/.claude/QUILLMIT.md"
+  print -- stale > "$CODEX_HOME/QUILLMIT.md"
+  output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --no-agent-guide 2>&1)" || fail "$output"
+  cmp -s "$target/expected-claude" "$HOME/.claude/CLAUDE.md" || fail 'opt-out changed Claude user pointer'
+  cmp -s "$target/expected-codex" "$CODEX_HOME/AGENTS.md" || fail 'opt-out changed Codex user pointer'
+  [[ ! -e "$HOME/.claude/QUILLMIT.md" && ! -e "$CODEX_HOME/QUILLMIT.md" ]] || fail 'opt-out left an Agent Guide'
+}
+
 test_install_refreshes_agent_guide_without_rewriting_existing_links() {
   local source="$TMP_ROOT/refresh-source" target="$TMP_ROOT/refresh-target" output
   make_install_source "$source"
@@ -2337,14 +2398,14 @@ test_install_remembers_agent_guide_opt_out_across_versions() {
   cmp -s "$target/expected-guide" "$CODEX_HOME/QUILLMIT.md" || fail 'upgrade touched an opted-out guide'
   [[ ! -e "$HOME/.claude/QUILLMIT.md" ]] || fail 'upgrade re-linked an opted-out guide'
   output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --agent-guide 2>&1)" || fail "$output"
-  assert_contains "$output" "linked: $CODEX_HOME/AGENTS.md"
+  assert_contains "$output" "refreshed: $CODEX_HOME/AGENTS.md"
+  assert_contains "$output" "linked: $HOME/.claude/CLAUDE.md"
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" >/dev/null 2>&1
   for instructions in "$HOME/.claude/CLAUDE.md" "$CODEX_HOME/AGENTS.md"; do
     cmp -s "$source/QUILLMIT.md" "${instructions:h}/QUILLMIT.md" || fail 'opt-in failed to restore guide'
-    local expected_link='@QUILLMIT.md'
-    [[ "$instructions" != "$CODEX_HOME/AGENTS.md" ]] || expected_link="Quillmit Agent Guide: read $CODEX_HOME/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees."
-    assert_equals "$(grep -Fxc "$expected_link" "$instructions")" 1
   done
+  assert_equals "$(grep -Fxc '@QUILLMIT.md' "$HOME/.claude/CLAUDE.md")" 1
+  cmp -s "$target/expected" "$CODEX_HOME/AGENTS.md" || fail 'opt-in changed user pointers'
 }
 
 test_install_rejects_conflicting_agent_guide_flags() {
@@ -2747,6 +2808,10 @@ CASES=(
   test_install_auto_mode_cleanup_allowance
   test_install_links_agent_guide_to_existing_global_instructions
   test_install_detects_agent_guide_links_with_trailing_whitespace
+  test_install_preserves_user_agent_guide_pointers
+  test_install_refreshes_agent_guide_with_user_pointers
+  test_install_refreshes_owned_links_beside_user_pointers
+  test_install_removes_owned_links_beside_user_pointers
   test_install_refreshes_agent_guide_without_rewriting_existing_links
   test_install_migrates_and_deduplicates_codex_read_lines
   test_install_warns_about_codex_override_without_writing_it

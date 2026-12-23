@@ -87,7 +87,7 @@ leaves the existing launcher in place; fix the reported cause and run it again.
 Install runs one pipeline per provider and prints each one's output under
 `Claude Code:` or `Codex:`. It writes a Quillmit-owned `QUILLMIT.md` next to each
 existing `~/.claude/CLAUDE.md` and `${CODEX_HOME:-~/.codex}/AGENTS.md`, and adds
-one line to that file:
+one line to that file if it does not already name the guide:
 
 - **Claude Code** gets the import `@QUILLMIT.md`.
 - **Codex** does not expand `@` lines, so it gets a sentence naming the absolute
@@ -102,16 +102,20 @@ one line to that file:
   are preserved. Install owns every line that starts with
   `Quillmit Agent Guide: read `.
 
+Any other line containing the literal `QUILLMIT.md` counts as your own pointer
+to the guide. Install preserves it verbatim and adds no link. If the file also
+contains an installer-owned link, that link is refreshed as usual.
+
 It refreshes the guide on every install, preserves the rest of your instructions,
 and reports which files it linked, refreshed, or skipped. It does not create
 instructions files for tools you do not use. Link detection ignores trailing
 whitespace, including CRLF line endings.
 
-`./install --no-agent-guide` removes those lines and the guide files, leaving all
-other content, including separating blank lines, in place. The opt-out is stored
-in the install root. Later plain installs leave agent instructions alone;
-`./install --agent-guide` clears the opt-out and links the guide again. The two
-flags cannot be combined.
+`./install --no-agent-guide` removes installer-owned links and the guide files,
+leaving your own pointers, separating blank lines and all other content in place.
+The opt-out is stored in the install root. Later plain installs leave agent
+instructions alone. `./install --agent-guide` clears the opt-out and links the
+guide again. The two flags cannot be combined.
 
 When linking or refreshing the Codex guide, install warns if a non-blank
 `AGENTS.override.md` exists, since Codex ignores `AGENTS.md` and the guide.

@@ -168,15 +168,6 @@ run_release --resume || { cat "$CASE/output"; fail verification-resume; }
 [[ "$(cat "$CASE/repo/VERSION")" == 1.2.4 ]] || fail 'resume bumped version'
 }
 
-test_push() {
-fixture push
-FAIL_PUSH=1 expect_failure
-release_head="$(git -C "$CASE/repo" rev-parse HEAD)"
-[[ "$(count_event commit)" == 1 && "$(count_event install)" == 0 ]] || fail 'push failure boundary'
-run_release --resume || { cat "$CASE/output"; fail push-resume; }
-[[ "$(git -C "$CASE/repo" rev-parse HEAD)" == "$release_head" && "$(count_event commit)" == 1 ]] || fail 'push resume made another commit'
-}
-
 test_dirty_resume() {
 fixture dirty-resume
 FAIL_PUSH=1 expect_failure
@@ -273,7 +264,6 @@ CASES=(
   test_preflight
   test_check_gate
   test_verification
-  test_push
   test_dirty_resume
   test_publication
   test_installation

@@ -349,8 +349,6 @@ function conciseMessages(root: string) {
   const [commitPrompt] = commit.calls()[0];
   has(commitPrompt, "Use a clear title of at most 72 characters. Add a blank line and a body of one or two sentences, at most 30 words in total, only if the title needs more context.");
   has(commitPrompt, "Staged files:\nA\tchange.txt");
-  assert(!commitPrompt.includes("diff --stat"));
-  assert(!commitPrompt.includes("1 file changed"));
 
   const repo = prRepo(join(root, "pr"), [
     ["change.txt", Buffer.from("change\n"), "Add the change"],

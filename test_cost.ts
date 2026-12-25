@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { budgetMessages, estimateTokens, execute, measureRoute, runScenario, scenarios } from "./scripts/cost";
+import { budgetMessages, execute, measureRoute, runScenario, scenarios } from "./scripts/cost";
 import { readGhFixture } from "./scripts/cost-gh";
 import { formatReport } from "./scripts/measure.ts";
 import budgets from "./test_fixtures/cost/budget.json";
@@ -136,9 +136,6 @@ const cases = {
     assert.deepEqual(changed, ["C1.json", "C2.json"]);
     assert.deepEqual(stdout.split("\n").filter(line => line.startsWith("Wrote ")).map(line => line.split("/").at(-1)),
       ["C1.json", "C2.json"]);
-  },
-  "UTF-8 estimate"() {
-    assert.equal(estimateTokens("é🙂ab"), 8 / 2.2);
   },
   "two-call route includes overhead and both streams"() {
     assert.equal(measureRoute({

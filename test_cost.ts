@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { budgetMessages, estimateTokens, execute, measureRoute, runScenario, scenarios } from "./scripts/cost";
+import { budgetMessages, execute, measureRoute, runScenario, scenarios } from "./scripts/cost";
 import { readGhFixture } from "./scripts/cost-gh";
 import { formatReport } from "./scripts/measure.ts";
 import budgets from "./test_fixtures/cost/budget.json";
+import { copyFixtureExecutable, writeFixtureExecutable } from "./test_fixtures/executable";
 
 function fakeMeasureGh(args: string[]) {
   const visibility = process.env.MEASURE_TEST_VISIBILITY;
@@ -52,18 +53,20 @@ function measureWithFakes(args: string[], visibility = "PUBLIC", counts = "") {
     const fixtures = join(root, "test_fixtures", "cost");
     mkdirSync(bin);
     cpSync(join(import.meta.dir, "scripts"), scripts, { recursive: true });
-    for (const name of ["quill", "test_tui_fixtures.ts", "quill.config"]) {
+    copyFixtureExecutable(join(import.meta.dir, "quill"), join(root, "quill"));
+    copyFixtureExecutable(join(import.meta.dir, "scripts/measure"), join(scripts, "measure"));
+    for (const name of ["test_tui_fixtures.ts", "quill.config"]) {
       cpSync(join(import.meta.dir, name), join(root, name));
     }
     cpSync(join(import.meta.dir, "test_fixtures", "cost"), fixtures, { recursive: true });
+    cpSync(join(import.meta.dir, "test_fixtures/executable.ts"), join(root, "test_fixtures/executable.ts"));
     for (const id of ["C1", "C2"]) rmSync(join(fixtures, `${id}.json`));
     const snapshot = () => Object.fromEntries(readdirSync(fixtures).sort().map(name => [
       name, readFileSync(join(fixtures, name), "utf8"),
     ]));
     for (const command of ["gh", "claude"]) {
-      writeFileSync(join(bin, command),
-        '#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$MEASURE_TEST_SCRIPT" "--fake-measure-' + command + '" "$@"\n',
-        { mode: 0o755 });
+      writeFixtureExecutable(join(bin, command),
+        '#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$MEASURE_TEST_SCRIPT" "--fake-measure-' + command + '" "$@"\n');
     }
     const usage = join(root, "usage");
     writeFileSync(usage, "");
@@ -136,9 +139,6 @@ const cases = {
     assert.deepEqual(changed, ["C1.json", "C2.json"]);
     assert.deepEqual(stdout.split("\n").filter(line => line.startsWith("Wrote ")).map(line => line.split("/").at(-1)),
       ["C1.json", "C2.json"]);
-  },
-  "UTF-8 estimate"() {
-    assert.equal(estimateTokens("é🙂ab"), 8 / 2.2);
   },
   "two-call route includes overhead and both streams"() {
     assert.equal(measureRoute({

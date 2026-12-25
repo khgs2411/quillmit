@@ -113,6 +113,10 @@ async function main() {
     for (const cases of lists) if (cases[index]) queue.push(cases[index]);
   }
 
+  // Start the measured long installer case before the round-robin queue.
+  const longest = queue.findIndex(test => test.name === "test_install_auto_mode_cleanup_allowance");
+  if (longest !== -1) queue.unshift(queue.splice(longest, 1)[0]);
+
   const results = new Map(queue.map(test => [test, Promise.withResolvers<TimedOutcome>()]));
   let resolveSetup!: (result: TimedOutcome) => void;
   const setup = new Promise<TimedOutcome>(resolve => { resolveSetup = resolve; });
@@ -185,5 +189,13 @@ if (import.meta.main) {
     process.env[`GIT_CONFIG_VALUE_${count + index}`] = value;
   }
   process.env.GIT_CONFIG_COUNT = String(count + gitConfig.length);
-  process.exitCode = await main();
+  const executables = mkdtempSync(join(os.tmpdir(), "quill-check-executables-"));
+  process.env.QUILL_TEST_EXECUTABLES = executables;
+  const cleanup = () => rmSync(executables, { recursive: true, force: true });
+  process.on("exit", cleanup);
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => { cleanup(); process.kill(process.pid, signal); });
+  }
+  try { process.exitCode = await main(); }
+  finally { cleanup(); }
 }

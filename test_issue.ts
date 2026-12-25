@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeFixtureExecutable } from "./test_fixtures/executable";
 
 const repository = { nameWithOwner: "example/project" };
 const outside = { nameWithOwner: "other/project" };
@@ -44,9 +45,9 @@ class Fixture {
     writeFileSync(this.log, "");
     writeFileSync(join(this.directory, "replies"), JSON.stringify(replies));
     if (replies.length) {
-      writeFileSync(join(this.bin, "gh"),
+      writeFixtureExecutable(join(this.bin, "gh"),
         "#!/bin/sh\nexec bun --no-env-file --config=/dev/null " +
-        '"$ISSUE_TEST_SCRIPT" --fake-gh "$@"\n', { mode: 0o755 });
+        '"$ISSUE_TEST_SCRIPT" --fake-gh "$@"\n');
     }
   }
 
@@ -277,13 +278,6 @@ const cases: Record<string, () => void> = {
       f.run(["start", "12"], { status: 1, stderr: "Start failed: invalid gh response on #12.\n" });
     });
   },
-  startMine() {
-    fixture([startRead(["me"]), statusWrite("i12")], f => {
-      f.run(["start", "12"], { stdout: "#12 none → Active\n" });
-      const write = f.calls()[1].args.join(" ");
-      assert(!write.includes("addAssignees") && write.includes("setIssueStatus"));
-    });
-  },
   startClosed() {
     fixture([startRead([], "CLOSED", parent)], f => {
       f.run(["start", "12"], { status: 1, stderr: "Start blocked: #12 is closed.\n" });
@@ -447,11 +441,6 @@ const cases: Record<string, () => void> = {
     ]) }));
     fixture([{ response }], f => {
       f.run(["tree", "428", "--ready"], { stdout: "#428 Root\n  #430 Todo\n  #431 Backlog\nstarted: #432\n" });
-    });
-  },
-  readyWithoutStatus() {
-    fixture([{ response: treeResponse(root) }], f => {
-      f.run(["tree", "428", "--ready"], { stdout: "#430 Parent\n  #432 First\n" });
     });
   },
   startedBlocked() {

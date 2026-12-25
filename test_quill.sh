@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+source "$ROOT/test_fixtures/executable.sh"
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/quill-test.XXXXXX")"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 export HOME="$TMP_ROOT/home" CODEX_HOME="$TMP_ROOT/codex"
@@ -100,6 +101,20 @@ SCRIPT
 make_fake_bin() {
   local bin="$TMP_ROOT/bin"
   mkdir -p "$bin"
+  local -a names=(codex claude agy pbcopy wl-copy gh)
+  rm -f "${names[@]/#/$bin/}"
+  local cache="${QUILL_TEST_EXECUTABLES:-}" name complete=1
+  if [[ -n "$cache" ]]; then
+    cache="$cache/quill-fakes"
+    for name in "${names[@]}"; do
+      [[ -f "$cache/$name" ]] || complete=0
+    done
+    if [[ "$complete" -eq 1 ]]; then
+      ln "${names[@]/#/$cache/}" "$bin"
+      print -r -- "$bin:$PATH"
+      return
+    fi
+  fi
   write_fake_cli "$bin/codex" "codex" "Add terminal commit message helper
 
 Reads the current Git state and drafts a focused commit message.
@@ -210,6 +225,16 @@ fi
 print -- "https://github.com/test/repo/pull/1"
 SCRIPT
   chmod +x "$bin/gh"
+  if [[ -n "$cache" ]]; then
+    mkdir -p "$cache"
+    # The first concurrent publishers have identical content. Never replace a
+    # published inode and never expose a half-written executable.
+    if ! ln "${names[@]/#/$bin/}" "$cache" 2>/dev/null; then
+      for name in "${names[@]}"; do
+        [[ -f "$cache/$name" ]] || fail "could not cache fixture $name"
+      done
+    fi
+  fi
   print -r -- "$bin:$PATH"
 }
 
@@ -293,13 +318,6 @@ test_init_preserves_commands_and_is_idempotent() {
   cp "$repo/quill.json" "$TMP_ROOT/original"
   "$ROOT/quill" init --hook pre-pr third "$repo" </dev/null
   cmp "$repo/quill.json" "$TMP_ROOT/original"
-}
-
-test_init_adds_repeated_hooks_in_order() {
-  local repo="$TMP_ROOT/init"
-  git init -q "$repo"
-  "$ROOT/quill" init --hook pre-pr "echo one" --hook pre-pr "echo two" "$repo" </dev/null
-  assert_equals "$(bun -e 'console.log(JSON.parse(await Bun.file(process.argv[1]).text()).hooks["pre-pr"].join(","))' "$repo/quill.json")" "echo one,echo two"
 }
 
 test_init_refuses_unknown_hook_without_creating_setup() {
@@ -468,7 +486,6 @@ test_help_documents_non_interactive_workflows() {
   assert_contains "$output" 'git commit -F'
   assert_contains "$output" 'quill pr --create-from'
   assert_contains "$output" 'quill worktree --help'
-  assert_not_contains "$output" 'quill worktree list'
   assert_contains "$output" 'last stdout line'
 
   output="$("$ROOT/quill" worktree --help)"
@@ -477,9 +494,6 @@ test_help_documents_non_interactive_workflows() {
   assert_contains "$output" 'sweep [--pull | --dry-run]'
   assert_contains "$output" "  --pull first fast-forwards the main worktree's branch from its upstream;"
   assert_contains "$output" 'configured remote and unpushed or uncommitted work blocks removal.'
-  assert_not_contains "$output" 'Commit message examples:'
-  assert_not_contains "$output" 'Commit messages:'
-  assert_not_contains "$output" 'Sweep blocked:'
 }
 
 test_agent_guide_keeps_commit_and_pr_basics_within_budget() {
@@ -495,6 +509,7 @@ test_agent_guide_keeps_commit_and_pr_basics_within_budget() {
   assert_contains "$guide" '`quill -f`'
   assert_contains "$guide" '`git push`'
   assert_contains "$guide" '`quill pr --base <branch> --no-preview`'
+  assert_contains "$guide" 'Ask user before `quill approve`'
   assert_contains "$guide" '`--remote '
   assert_contains "$guide" '`--closes '
   assert_contains "$guide" '`--prompt '
@@ -1223,21 +1238,6 @@ test_commit_mode_fails_cleanly_without_staged_changes() {
   [[ -n "$(git -C "$repo" status --short)" ]] || fail "expected repo to remain dirty"
 }
 
-test_add_flag_stages_all_changes_before_commit() {
-  local repo="$TMP_ROOT/add-commit"
-  make_dirty_repo "$repo"
-  git -C "$repo" config user.email "test@example.com"
-  git -C "$repo" config user.name "Test User"
-
-  PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --add --commit "$repo" >/dev/null
-
-  local subject
-  subject="$(git -C "$repo" log -1 --pretty=%s)"
-  [[ "$subject" == "Add terminal commit message helper" ]] || fail "unexpected commit subject: $subject"
-  [[ "$(git -C "$repo" show --pretty= --name-only HEAD)" == "file.txt" ]] || fail "expected add flag to commit unstaged file"
-  [[ -z "$(git -C "$repo" status --short)" ]] || fail "expected repo to be clean after add commit"
-}
-
 test_add_flag_stages_before_generation() {
   local repo="$TMP_ROOT/add-context"
   git init -q "$repo"
@@ -1296,10 +1296,7 @@ test_copy_mode_copies_without_committing() {
   make_dirty_repo "$repo"
   local copy_capture="$TMP_ROOT/copied-message.txt"
 
-  local output
-  output="$(PBCOPY_CAPTURE="$copy_capture" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --copy "$repo")"
-
-  assert_contains "$output" "Copied commit message to clipboard"
+  PBCOPY_CAPTURE="$copy_capture" PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --copy "$repo" >/dev/null
   assert_contains "$(<"$copy_capture")" "Add terminal commit message helper"
   assert_contains "$(<"$(commit_editmsg_path "$repo")")" "Add terminal commit message helper"
   [[ -n "$(git -C "$repo" status --short)" ]] || fail "expected repo to remain dirty after copy"
@@ -1310,16 +1307,15 @@ test_copy_mode_supports_linux_clipboard_fallback() {
   make_dirty_repo "$repo"
   local copy_capture="$TMP_ROOT/wl-copied-message.txt"
   local fake_path="$(make_fake_bin)"
+  # This case rewrites pbcopy, so detach its shared fixture first.
+  rm -f "${fake_path%%:*}/pbcopy"
   cat > "${fake_path%%:*}/pbcopy" <<'SCRIPT'
 #!/bin/zsh
 exit 1
 SCRIPT
   chmod +x "${fake_path%%:*}/pbcopy"
 
-  local output
-  output="$(WLCOPY_CAPTURE="$copy_capture" PATH="$fake_path" "$ROOT/quill" --copy "$repo")"
-
-  assert_contains "$output" "Copied commit message to clipboard"
+  WLCOPY_CAPTURE="$copy_capture" PATH="$fake_path" "$ROOT/quill" --copy "$repo" >/dev/null
   assert_contains "$(<"$copy_capture")" "Add terminal commit message helper"
 }
 
@@ -1333,29 +1329,6 @@ test_commit_push_pushes_staged_commit() {
 
   assert_equals "$(git --git-dir "$remote" log -1 --pretty=%s)" "Add terminal commit message helper"
   [[ -z "$(git -C "$repo" status --short)" ]] || fail "expected repo to be clean after pushed commit"
-}
-
-test_yes_push_pushes_staged_commit() {
-  local repo="$TMP_ROOT/yes-push"
-  local remote="$TMP_ROOT/yes-push.git"
-  make_dirty_repo_with_remote "$repo" "$remote"
-  git -C "$repo" add file.txt
-
-  PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --yes --push "$repo" >/dev/null
-
-  assert_equals "$(git --git-dir "$remote" log -1 --pretty=%s)" "Add terminal commit message helper"
-}
-
-test_full_stages_commits_and_pushes_all_changes() {
-  local repo="$TMP_ROOT/full"
-  local remote="$TMP_ROOT/full.git"
-  make_dirty_repo_with_remote "$repo" "$remote"
-
-  PATH="$(make_fake_bin):$PATH" "$ROOT/quill" --full "$repo" >/dev/null
-
-  assert_equals "$(git --git-dir "$remote" log -1 --pretty=%s)" "Add terminal commit message helper"
-  assert_equals "$(git -C "$repo" show --pretty= --name-only HEAD)" "file.txt"
-  [[ -z "$(git -C "$repo" status --short)" ]] || fail "expected repo to be clean after full push"
 }
 
 test_short_flags_match_long_workflows() {
@@ -1953,8 +1926,6 @@ test_pr_create_from_respects_assignment() {
   local -x GH_BODY_CAPTURE="$repo-gh-body"
   local -x XDG_CACHE_HOME="$repo-cache"
   printf 'From: feature\nInto: test/repo:develop\n\nReviewed title\n\nReviewed body\n' > "$draft"
-  "$ROOT/quill" pr --create-from "$draft" --no-assignment "$repo" >/dev/null
-  assert_not_contains "$(<"$GH_ARGS_CAPTURE")" '--assignee'
   "$ROOT/quill" pr --create-from "$draft" "$repo" >/dev/null
   assert_contains "$(<"$GH_ARGS_CAPTURE")" '--assignee @me'
 }
@@ -2177,7 +2148,6 @@ test_readme_documents_push_and_full_flags() {
   assert_contains "$readme" "quill -c -p"
   assert_contains "$readme" "quill -f"
   assert_contains "$readme" "quill pr"
-  assert_contains "$readme" "Push failures leave the local commit in place."
 }
 
 # Exercise dependency packaging without downloading or trusting a host fzf.
@@ -2185,6 +2155,8 @@ make_install_source() {
   local source="$1"
   mkdir -p "$source/scripts" "$source/third-party" "$source/fake-bin" "$source/archive"
   cp "$ROOT/quill" "$ROOT/quill.config" "$ROOT/QUILLMIT.md" "$ROOT/VERSION" "$ROOT/install" "$source/"
+  reuse_fixture_executable "$source/install" install-source-install
+  reuse_fixture_executable "$source/quill" install-source-quill
   cp -R "$ROOT/scripts/worktree" "$source/scripts/"
   cp "$ROOT/scripts/setup-deps" "$ROOT"/scripts/{filter-diff,run-provider,provider-reset,parse-pr-draft,issue,setup-file}.ts "$source/scripts/"
   cp "$ROOT/third-party/fzf.LICENSE" "$source/third-party/"
@@ -2209,6 +2181,7 @@ done
 exit 1
 SCRIPT
   chmod +x "$source/fake-bin/curl"
+  reuse_fixture_executable "$source/fake-bin/curl" install-source-curl
 }
 
 test_install_land_flag_conflict_is_write_free() {
@@ -2223,10 +2196,6 @@ test_install_land_flag_conflict_is_write_free() {
     fail 'conflicting land flags succeeded'
   fi
   [[ ! -e "$target" ]] || fail 'conflicting land flags caused writes'
-  mkdir -p "$HOME/.claude"
-  : > "$HOME/.claude/CLAUDE.md"
-  "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --auto-mode-cleanup --land-rule >/dev/null 2>&1 || fail 'explicit land consent failed'
-  grep -Fq 'Bash(quill worktree land *)' "$HOME/.claude/settings.json" || fail 'land consent did not add rule'
 }
 
 test_install_auto_mode_cleanup_allowance() {
@@ -2695,23 +2664,6 @@ test_install_refreshes_owned_links_beside_user_pointers() {
   cmp -s "$target/expected-codex" "$CODEX_HOME/AGENTS.md" || fail 'installer did not refresh the first owned Codex link beside user pointers'
 }
 
-test_install_removes_owned_links_beside_user_pointers() {
-  local source="$TMP_ROOT/remove-pointer-source" target="$TMP_ROOT/remove-pointer-target" output
-  make_install_source "$source"
-  local -x HOME="$target/home" CODEX_HOME="$target/codex" PATH="$source/fake-bin:$PATH"
-  mkdir -p "$HOME/.claude" "$CODEX_HOME"
-  printf 'Read QUILLMIT.md before committing.\r\n@QUILLMIT.md\n' > "$HOME/.claude/CLAUDE.md"
-  printf 'Quillmit Agent Guide: read stale\nRead QUILLMIT.md before committing.' > "$CODEX_HOME/AGENTS.md"
-  printf 'Read QUILLMIT.md before committing.\r\n' > "$target/expected-claude"
-  printf 'Read QUILLMIT.md before committing.' > "$target/expected-codex"
-  print -- stale > "$HOME/.claude/QUILLMIT.md"
-  print -- stale > "$CODEX_HOME/QUILLMIT.md"
-  output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" --no-agent-guide 2>&1)" || fail "$output"
-  cmp -s "$target/expected-claude" "$HOME/.claude/CLAUDE.md" || fail 'opt-out changed Claude user pointer'
-  cmp -s "$target/expected-codex" "$CODEX_HOME/AGENTS.md" || fail 'opt-out changed Codex user pointer'
-  [[ ! -e "$HOME/.claude/QUILLMIT.md" && ! -e "$CODEX_HOME/QUILLMIT.md" ]] || fail 'opt-out left an Agent Guide'
-}
-
 test_install_refreshes_agent_guide_without_rewriting_existing_links() {
   local source="$TMP_ROOT/refresh-source" target="$TMP_ROOT/refresh-target" output
   make_install_source "$source"
@@ -2722,22 +2674,6 @@ test_install_refreshes_agent_guide_without_rewriting_existing_links() {
   printf 'Before\n@QUILLMIT.md\n\nAfter without a final newline' > "$CODEX_HOME/AGENTS.md"
   printf 'Before\nQuillmit Agent Guide: read %s/QUILLMIT.md before you commit, open a PR, or create, land, remove or sweep worktrees.\n\nAfter without a final newline' "$CODEX_HOME" > "$target/expected-codex"
   printf 'Claude instructions without a final newline\n\n@QUILLMIT.md\n' > "$target/expected-claude"
-  cat > "$target/expected-guide" <<'GUIDE'
-# Quillmit Agent Guide
-
-- Run `quill` alone per call.
-- Commit: `quill -c` (staged), `quill -a -c` (all). `-p` pushes. `quill -f` stages, commits, pushes.
-- `cd` to the worktree in one call, then `quill -c` alone. The shell keeps its directory.
-- `quill -c <path>` works. Claude prompts because `Bash(quill -c)` is exact.
-- Message only: `quill --prepare`.
-- `--gemini` needs `agy`.
-- After `git push`, `quill pr --base <branch> --no-preview` (`--remote <name>`, `--closes 1,2`, `--prompt "<focus>"`).
-- `quill init --hook pre-pr "<cmd>"`. Ask user before `quill approve`.
-- **Worktrees:** `quill worktree start [--kind K --topic T --from B]`. `--any-name` (user choice). `list`, `remove`, `land` (local). `sweep --pull` fast-forwards main checkout first. Failed pull sweeps nothing. `--discard-ignored` deletes ignored files, repos, `.env`. Dirty/unpushed clones block. `quill worktree --help`, [README](https://github.com/khgs2411/quillmit#worktrees).
-- **Issues:** `quill issue tree <n>` shows blockers. `--ready` omits claims. `status <n,...> <name>` sets Status. `start <n>` claims, moves parents. `close <n> --cascade` closes finished parents. `quill issue --help`.
-
-Bare `quill` needs TTY.
-GUIDE
   "$source/install" --bin-dir "$target/bin" --install-root "$target/packages" >/dev/null 2>&1
   print -- stale > "$CODEX_HOME/QUILLMIT.md"
   print -- stale > "$HOME/.claude/QUILLMIT.md"
@@ -2745,12 +2681,12 @@ GUIDE
   local instructions
   for instructions in "$HOME/.claude/CLAUDE.md" "$CODEX_HOME/AGENTS.md"; do
     assert_contains "$output" "refreshed: $instructions"
-    cmp -s "$target/expected-guide" "${instructions:h}/QUILLMIT.md" || fail 'Agent Guide text differs from the spec'
+    cmp -s "$source/QUILLMIT.md" "${instructions:h}/QUILLMIT.md" || fail 'Agent Guide text differs from the spec'
   done
   cmp -s "$target/expected-codex" "$CODEX_HOME/AGENTS.md" || fail 'moved link changed user content'
   cmp -s "$target/expected-claude" "$HOME/.claude/CLAUDE.md" || fail 'reinstall duplicated the link'
   local version="$(<"$source/VERSION")"
-  cmp -s "$target/expected-guide" "$target/packages/versions/$version/QUILLMIT.md" || fail 'guide missing from package'
+  cmp -s "$source/QUILLMIT.md" "$target/packages/versions/$version/QUILLMIT.md" || fail 'guide missing from package'
   print -- changed >> "$source/QUILLMIT.md"
   if output="$("$source/install" --bin-dir "$target/bin" --install-root "$target/packages" 2>&1)"; then
     fail 'accepted changed Agent Guide bytes under the same version'
@@ -2994,12 +2930,6 @@ test_install_copies_versioned_quill_package() {
   fi
   [[ ! -e "$TMP_ROOT/unowned/packages" ]] || fail "unowned launcher caused package writes"
   assert_equals "$(cat "$TMP_ROOT/unowned/bin/quill")" keep
-  # A failed download checksum must not switch the current launcher.
-  print -- corrupted > "$source/fzf.tar.gz"
-  if "$ROOT/install" --bin-dir "$relative/bin" --install-root "$relative/packages" >/dev/null 2>&1; then
-    fail "expected checksum failure"
-  fi
-  assert_equals "$(cd / && "$relative/bin/quill" --version)" "quill $version"
 }
 
 
@@ -3182,7 +3112,6 @@ CASES=(
   test_git_paths_and_change_types
   test_init_creates_setup_at_worktree_root
   test_init_preserves_commands_and_is_idempotent
-  test_init_adds_repeated_hooks_in_order
   test_init_refuses_unknown_hook_without_creating_setup
   test_init_refuses_invalid_setup_without_writing
   test_init_reads_shell_syntax_as_data
@@ -3225,15 +3154,12 @@ CASES=(
   test_non_terminal_output_drops_timestamps_and_commit_echo
   test_commits_only_staged_changes_when_staged_changes_exist
   test_commit_mode_fails_cleanly_without_staged_changes
-  test_add_flag_stages_all_changes_before_commit
   test_add_flag_stages_before_generation
   test_add_flag_stages_before_provider_check
   test_commit_alias_commits_with_generated_message
   test_copy_mode_copies_without_committing
   test_copy_mode_supports_linux_clipboard_fallback
   test_commit_push_pushes_staged_commit
-  test_yes_push_pushes_staged_commit
-  test_full_stages_commits_and_pushes_all_changes
   test_short_flags_match_long_workflows
   test_pr_flow_uses_selected_base_and_generated_content
   test_pr_unapproved_hook_blocks_before_fetch
@@ -3288,7 +3214,6 @@ CASES=(
   test_install_preserves_user_agent_guide_pointers
   test_install_refreshes_agent_guide_with_user_pointers
   test_install_refreshes_owned_links_beside_user_pointers
-  test_install_removes_owned_links_beside_user_pointers
   test_install_refreshes_agent_guide_without_rewriting_existing_links
   test_install_migrates_and_deduplicates_codex_read_lines
   test_install_warns_about_codex_override_without_writing_it

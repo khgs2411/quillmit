@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+source "$ROOT/test_fixtures/executable.sh"
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/quill-test.XXXXXX")"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 export HOME="$TMP_ROOT/home" CODEX_HOME="$TMP_ROOT/codex"
@@ -100,6 +101,20 @@ SCRIPT
 make_fake_bin() {
   local bin="$TMP_ROOT/bin"
   mkdir -p "$bin"
+  local -a names=(codex claude agy pbcopy wl-copy gh)
+  rm -f "${names[@]/#/$bin/}"
+  local cache="${QUILL_TEST_EXECUTABLES:-}" name complete=1
+  if [[ -n "$cache" ]]; then
+    cache="$cache/quill-fakes"
+    for name in "${names[@]}"; do
+      [[ -f "$cache/$name" ]] || complete=0
+    done
+    if [[ "$complete" -eq 1 ]]; then
+      ln "${names[@]/#/$cache/}" "$bin"
+      print -r -- "$bin:$PATH"
+      return
+    fi
+  fi
   write_fake_cli "$bin/codex" "codex" "Add terminal commit message helper
 
 Reads the current Git state and drafts a focused commit message.
@@ -210,6 +225,16 @@ fi
 print -- "https://github.com/test/repo/pull/1"
 SCRIPT
   chmod +x "$bin/gh"
+  if [[ -n "$cache" ]]; then
+    mkdir -p "$cache"
+    # The first concurrent publishers have identical content. Never replace a
+    # published inode and never expose a half-written executable.
+    if ! ln "${names[@]/#/$bin/}" "$cache" 2>/dev/null; then
+      for name in "${names[@]}"; do
+        [[ -f "$cache/$name" ]] || fail "could not cache fixture $name"
+      done
+    fi
+  fi
   print -r -- "$bin:$PATH"
 }
 
@@ -1282,6 +1307,8 @@ test_copy_mode_supports_linux_clipboard_fallback() {
   make_dirty_repo "$repo"
   local copy_capture="$TMP_ROOT/wl-copied-message.txt"
   local fake_path="$(make_fake_bin)"
+  # This case rewrites pbcopy, so detach its shared fixture first.
+  rm -f "${fake_path%%:*}/pbcopy"
   cat > "${fake_path%%:*}/pbcopy" <<'SCRIPT'
 #!/bin/zsh
 exit 1
@@ -2128,6 +2155,8 @@ make_install_source() {
   local source="$1"
   mkdir -p "$source/scripts" "$source/third-party" "$source/fake-bin" "$source/archive"
   cp "$ROOT/quill" "$ROOT/quill.config" "$ROOT/QUILLMIT.md" "$ROOT/VERSION" "$ROOT/install" "$source/"
+  reuse_fixture_executable "$source/install" install-source-install
+  reuse_fixture_executable "$source/quill" install-source-quill
   cp -R "$ROOT/scripts/worktree" "$source/scripts/"
   cp "$ROOT/scripts/setup-deps" "$ROOT"/scripts/{filter-diff,run-provider,provider-reset,parse-pr-draft,issue,setup-file}.ts "$source/scripts/"
   cp "$ROOT/third-party/fzf.LICENSE" "$source/third-party/"
@@ -2152,6 +2181,7 @@ done
 exit 1
 SCRIPT
   chmod +x "$source/fake-bin/curl"
+  reuse_fixture_executable "$source/fake-bin/curl" install-source-curl
 }
 
 test_install_land_flag_conflict_is_write_free() {

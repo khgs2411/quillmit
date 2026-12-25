@@ -6,6 +6,7 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -22,6 +23,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { Fixture } from "./test_tui_fixtures";
+import { writeFixtureExecutable, writeFixtureShellScript } from "./test_fixtures/executable";
 
 const read = (path: string) => readFileSync(path, "utf8");
 function splitLines(value: string) {
@@ -33,8 +35,7 @@ function splitLines(value: string) {
 const shellQuote = (value: string) =>
   "'" + value.replaceAll("'", "'\\''") + "'";
 function shellScript(path: string, body: string) {
-  writeFileSync(path, `#!/bin/sh\n${body}`);
-  chmodSync(path, 0o755);
+  writeFixtureShellScript(path, body);
 }
 function realGitPath() {
   const path = Bun.which("git", { PATH: process.env.PATH });
@@ -61,14 +62,19 @@ class WorktreeFixture {
     if (!seed) {
       seed = new Fixture("worktree");
       const fzf = join(seed.package, ".deps/fzf/fzf");
-      writeFileSync(
+      writeFixtureExecutable(
         fzf,
         '#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$WT_FAKE_SCRIPT" --fake-fzf "$@"\n',
       );
-      chmodSync(fzf, 0o755);
     }
     try {
-      cpSync(seed.root, this.root, { recursive: true });
+      const executables = ["package/quill", "package/.deps/fzf/fzf", "bin/codex"];
+      cpSync(seed.root, this.root, {
+        recursive: true,
+        filter: path => !executables.includes(relative(seed!.root, path)),
+      });
+      // The seed is private to this worker. Fixture writers unlink before replacing these files.
+      for (const name of executables) linkSync(join(seed.root, name), join(this.root, name));
     } catch (error) {
       this.cleanup();
       throw error;
@@ -203,11 +209,10 @@ class WorktreeFixture {
     this.launcher(join(this.bin, "gh"), "gh");
   }
   launcher(path: string, mode: string) {
-    writeFileSync(
+    writeFixtureExecutable(
       path,
       `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$WT_FAKE_SCRIPT" --fake-${mode} "$@"\n`,
     );
-    chmodSync(path, 0o755);
   }
   runLand(args: string[], status = 0) {
     if (!existsSync(join(this.bin, "gh"))) this.fakeMergedPrs();

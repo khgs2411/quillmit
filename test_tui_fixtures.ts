@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { copyFixtureExecutable, writeFixtureExecutable } from "./test_fixtures/executable";
 
 const SOURCE = import.meta.dir;
 export function installTuiFake(bin: string, name: "codex" | "gh") {
   const path = join(bin, name);
-  writeFileSync(path, `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$TUI_FIXTURE_SCRIPT" --fake-${name} "$@"\n`);
-  chmodSync(path, 0o755);
+  writeFixtureExecutable(path, `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "$TUI_FIXTURE_SCRIPT" --fake-${name} "$@"\n`);
 }
 
 export class Fixture {
@@ -27,7 +28,7 @@ export class Fixture {
       mkdirSync(this.bin);
       mkdirSync(join(this.package, ".deps/fzf"), { recursive: true });
       mkdirSync(join(this.package, "scripts"));
-      cpSync(join(SOURCE, "quill"), join(this.package, "quill"));
+      copyFixtureExecutable(join(SOURCE, "quill"), join(this.package, "quill"));
       cpSync(join(SOURCE, "scripts/worktree"), join(this.package, "scripts/worktree"), { recursive: true });
       for (const name of ["filter-diff.ts", "run-provider.ts", "provider-reset.ts", "setup-file.ts", ...(kind === "pr" ? ["parse-pr-draft.ts"] : [])])
         cpSync(join(SOURCE, "scripts", name), join(this.package, "scripts", name));

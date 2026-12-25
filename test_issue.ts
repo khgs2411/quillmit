@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeFixtureExecutable } from "./test_fixtures/executable";
 
 const repository = { nameWithOwner: "example/project" };
 const outside = { nameWithOwner: "other/project" };
@@ -44,9 +45,9 @@ class Fixture {
     writeFileSync(this.log, "");
     writeFileSync(join(this.directory, "replies"), JSON.stringify(replies));
     if (replies.length) {
-      writeFileSync(join(this.bin, "gh"),
+      writeFixtureExecutable(join(this.bin, "gh"),
         "#!/bin/sh\nexec bun --no-env-file --config=/dev/null " +
-        '"$ISSUE_TEST_SCRIPT" --fake-gh "$@"\n', { mode: 0o755 });
+        '"$ISSUE_TEST_SCRIPT" --fake-gh "$@"\n');
     }
   }
 

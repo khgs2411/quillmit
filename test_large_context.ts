@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn, spawnSync, type SpawnSyncOptionsWithBufferEncoding } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
+import { writeFixtureExecutable } from "./test_fixtures/executable";
 
 const ROOT = import.meta.dir;
 const hash = (data: Uint8Array) =>
@@ -71,10 +71,7 @@ function snapshot(repo: string) {
     hash(git(repo, "diff", "--no-ext-diff")),
   ];
 }
-const executable = (path: string, body: string) => {
-  write(path, body);
-  chmodSync(path, 0o755);
-};
+const executable = writeFixtureExecutable;
 class Harness {
   bin: string;
   config: string;

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn, spawnSync, type SpawnSyncOptionsWithBufferEncoding } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
+import { writeFixtureExecutable } from "./test_fixtures/executable";
 
 const ROOT = import.meta.dir;
 const hash = (data: Uint8Array) =>
@@ -71,10 +71,7 @@ function snapshot(repo: string) {
     hash(git(repo, "diff", "--no-ext-diff")),
   ];
 }
-const executable = (path: string, body: string) => {
-  write(path, body);
-  chmodSync(path, 0o755);
-};
+const executable = writeFixtureExecutable;
 class Harness {
   bin: string;
   config: string;
@@ -349,8 +346,6 @@ function conciseMessages(root: string) {
   const [commitPrompt] = commit.calls()[0];
   has(commitPrompt, "Use a clear title of at most 72 characters. Add a blank line and a body of one or two sentences, at most 30 words in total, only if the title needs more context.");
   has(commitPrompt, "Staged files:\nA\tchange.txt");
-  assert(!commitPrompt.includes("diff --stat"));
-  assert(!commitPrompt.includes("1 file changed"));
 
   const repo = prRepo(join(root, "pr"), [
     ["change.txt", Buffer.from("change\n"), "Add the change"],

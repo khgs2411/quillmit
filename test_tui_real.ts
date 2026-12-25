@@ -1,8 +1,9 @@
 /** Real terminal smoke tests. Run scripts/setup-deps before this suite. */
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Fixture } from "./test_tui_fixtures";
+import { copyFixtureExecutable } from "./test_fixtures/executable";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 class TerminalSession {
@@ -14,7 +15,7 @@ class TerminalSession {
     try {
       const dependency = join(import.meta.dir, ".deps/fzf/fzf");
       assert(existsSync(dependency), "Run ./scripts/setup-deps first");
-      copyFileSync(dependency, join(this.fixture.package, ".deps/fzf/fzf"));
+      copyFixtureExecutable(dependency, join(this.fixture.package, ".deps/fzf/fzf"));
       configure?.(this.fixture);
       const args = kind === "pr" ? ["pr", this.fixture.repo] :
         ["worktree", "create", "fix retry behavior", "--from", "HEAD", "--repo", this.fixture.repo];

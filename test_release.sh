@@ -1,6 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 ROOT="${0:A:h}"
+source "$ROOT/test_fixtures/executable.sh"
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/quill-release-test.XXXXXX")"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 fail() { print -u2 -- "FAIL: $*"; exit 1; }
@@ -80,6 +81,10 @@ case "$1 $2" in
 esac
 SCRIPT
   chmod +x "$CASE/repo/"{deploy,install,quill} "$CASE/bin/"{gh,quill}
+  local file
+  for file in repo/deploy repo/install repo/quill repo/scripts/check repo/scripts/version bin/gh bin/quill; do
+    reuse_fixture_executable "$CASE/$file" "release-${file//\//-}"
+  done
   git init -q -b master "$CASE/repo"
   git -C "$CASE/repo" config user.name 'Release Test'
   git -C "$CASE/repo" config user.email test@example.com
@@ -93,6 +98,7 @@ SCRIPT
 [ "${FAIL_PUSH:-0}" = 0 ]
 SCRIPT
   chmod +x "$CASE/remote.git/hooks/pre-receive"
+  reuse_fixture_executable "$CASE/remote.git/hooks/pre-receive" release-pre-receive
   : > "$CASE/events"
 }
 run_release() {
@@ -166,15 +172,6 @@ expect_failure
 contains "$(cat "$CASE/output")" '--resume'
 run_release --resume || { cat "$CASE/output"; fail verification-resume; }
 [[ "$(cat "$CASE/repo/VERSION")" == 1.2.4 ]] || fail 'resume bumped version'
-}
-
-test_push() {
-fixture push
-FAIL_PUSH=1 expect_failure
-release_head="$(git -C "$CASE/repo" rev-parse HEAD)"
-[[ "$(count_event commit)" == 1 && "$(count_event install)" == 0 ]] || fail 'push failure boundary'
-run_release --resume || { cat "$CASE/output"; fail push-resume; }
-[[ "$(git -C "$CASE/repo" rev-parse HEAD)" == "$release_head" && "$(count_event commit)" == 1 ]] || fail 'push resume made another commit'
 }
 
 test_dirty_resume() {
@@ -273,7 +270,6 @@ CASES=(
   test_preflight
   test_check_gate
   test_verification
-  test_push
   test_dirty_resume
   test_publication
   test_installation

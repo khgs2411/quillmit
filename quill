@@ -137,8 +137,11 @@ Create:
   With --topic or --branch, creation needs no AI, fzf or terminal. For AI
   proposals, --no-preview skips approval.
   Create records the base and starting commit. The base defaults to the
-  remote default branch. Use --from with a local branch or use --from HEAD
-  for the current branch. A commit or detached HEAD leaves the base unrecorded.
+  remote default branch. Use --from with a local branch, a remote-tracking
+  branch such as origin/staging, or HEAD for the current branch. An explicit
+  --from never fetches. A remote-tracking branch records its local branch name
+  (even if absent) and exact starting commit. An exact local name takes
+  precedence. A tag, commit or detached HEAD leaves the base unrecorded.
 
 Remove:
   Keep the local branch by default. Pass --delete-branch to delete it if

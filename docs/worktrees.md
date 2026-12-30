@@ -89,6 +89,7 @@ For an explicit starting point or a repository without remotes:
 ```sh
 quill worktree create "fix local import" --from HEAD
 quill worktree create "extend parser" --from feature/parser
+quill worktree create --kind feature --topic parser --from origin/staging
 ```
 
 `--from` resolves an existing local ref or commit without fetching it. The
@@ -97,11 +98,18 @@ repository must have at least one commit. Bare repository layouts are not suppor
 Create records the base under `branch.<branch>.quill-base` and the exact
 starting commit under `branch.<branch>.quill-start` in repository Git config.
 The base is the remote default branch's local name, the local branch named by
-`--from`, or the current branch for `--from HEAD`.
+`--from`, the branch name without the remote prefix for a remote-tracking
+branch, or the current branch for `--from HEAD`. For example, `--from
+origin/staging` starts at the fetched `origin/staging` commit and records
+`staging` as the base, even if the local branch is behind or absent. An exact
+local branch name takes precedence over a remote-tracking ref of the same
+short name. Fetch the remote branch first if you need its latest commit.
+Land requires a local base checked out in a worktree. Sweep can prove a merge
+using the selected remote's base even when the local base is absent.
 
 Successful creation exits 0 and prints `Base: <base>` on stdout when it has
-recorded a base. For a commit, detached HEAD, or another ref that does not
-name a local branch, it writes neither key and prints
+recorded a base. For a commit, tag, detached HEAD, or another ref that does not
+name a local or remote-tracking branch, it writes neither key and prints
 `No base recorded: <ref> is not a branch.` Create waits up to 2 seconds for
 Git's config lock before reporting a config write failure. A config write failure
 exits 1, leaves both keys unwritten, and reports the path and branch of the kept

@@ -140,6 +140,16 @@ class WorktreeFixture {
     this.git(["push", "-qu", "origin", "main"]);
     return remote;
   }
+  remoteBase() {
+    this.remote();
+    this.git(["switch", "-qc", "staging/next"]);
+    writeFileSync(join(this.repo, ".gitignore"), "/.worktrees/\n");
+    this.git(["add", ".gitignore"]);
+    this.git(["commit", "-qm", "Remote base update"]);
+    this.git(["push", "-q", "origin", "staging/next"]);
+    this.git(["switch", "-q", "main"]);
+    this.git(["branch", "-D", "staging/next"]);
+  }
   nestedClone(target: string, relative = "deps/deep/clone with spaces") {
     const nested = join(target, relative);
     this.git(["clone", "-q", this.repo, nested]);
@@ -942,6 +952,73 @@ const unorderedCases: Record<string, () => void | Promise<void>> = {
           );
           assert.equal(f.git(["rev-parse", "refs/heads/" + branch]), start);
         }
+      }),
+  "test_worktree.WorktreeContracts.test_remote_tracking_refs_record_the_base_and_exact_start_without_fetching":
+    () =>
+      worktree((f) => {
+        f.remoteBase();
+        const start = f.git(["rev-parse", "refs/remotes/origin/staging/next"]);
+        f.git(["branch", "staging/next", "main"]);
+        f.git(["remote", "set-url", "origin", join(f.root, "unavailable.git")]);
+        for (const [ref, branch] of [
+          ["origin/staging/next", "feature/stale-local"],
+          ["refs/remotes/origin/staging/next", "feature/full-remote-ref"],
+        ]) {
+          const output = f.run(["create", "--no-preview", "--branch", branch, "--from", ref, "--repo", f.repo]);
+          assert(output.split("\n").includes("Base: staging/next"));
+          assert.equal(f.git(["config", "--get", `branch.${branch}.quill-base`]), "staging/next");
+          assert.equal(f.git(["config", "--get", `branch.${branch}.quill-start`]), start);
+          assert.equal(f.git(["rev-parse", "refs/heads/" + branch]), start);
+        }
+        f.git(["branch", "-D", "staging/next"]);
+        f.git(["remote", "rename", "origin", "team/upstream"]);
+        const output = f.run(["create", "--branch", "feature/remote-only", "--from", "team/upstream/staging/next"]);
+        assert(output.split("\n").includes("Base: staging/next"));
+        assert.equal(f.git(["config", "--get", "branch.feature/remote-only.quill-base"]), "staging/next");
+        assert.equal(f.git(["config", "--get", "branch.feature/remote-only.quill-start"]), start);
+        assert.equal(f.git(["rev-parse", "refs/heads/feature/remote-only"]), start);
+        assert.equal(f.git(["branch", "--list", "staging/next"]), "");
+      }),
+  "test_worktree.WorktreeContracts.test_exact_local_branch_wins_over_remote_tracking_ref":
+    () =>
+      worktree((f) => {
+        f.remoteBase();
+        f.git(["branch", "origin/staging/next", "main"]);
+        const output = f.run(["create", "--branch", "feature/local", "--from", "origin/staging/next"]);
+        assert(output.split("\n").includes("Base: origin/staging/next"));
+        const start = f.git(["rev-parse", "refs/heads/origin/staging/next"]);
+        assert.equal(f.git(["config", "--get", "branch.feature/local.quill-base"]), "origin/staging/next");
+        assert.equal(f.git(["config", "--get", "branch.feature/local.quill-start"]), start);
+        assert.equal(f.git(["rev-parse", "refs/heads/feature/local"]), start);
+      }),
+  "test_worktree.WorktreeContracts.test_sweep_retires_remote_based_branch_after_merge_into_remote_only_base":
+    () =>
+      worktree((f) => {
+        f.remoteBase();
+        f.run(["create", "--branch", "feature", "--from", "origin/staging/next"]);
+        const target = join(f.repo, ".worktrees/feature");
+        assert(f.runSweep().stdout.includes("kept feature: no commits yet"));
+        f.commitWorktreeChange(target);
+        assert(f.runSweep().stdout.includes("kept feature: not merged into staging/next"));
+        f.git(["push", "-q", "origin", "feature:staging/next"]);
+        assert(f.runSweep().stdout.includes("swept feature\n"));
+        f.assertBranchRemoved(target);
+      }),
+  "test_worktree.WorktreeContracts.test_land_reports_missing_local_remote_base_then_lands_into_it_when_available":
+    () =>
+      worktree((f) => {
+        f.remoteBase();
+        f.run(["create", "--branch", "feature", "--from", "origin/staging/next"]);
+        const target = join(f.repo, ".worktrees/feature");
+        const tip = f.commitWorktreeChange(target);
+        assert.equal(f.process(["land", "feature"]).stderr, "Land blocked: base staging/next not found. Pass --into <branch>.\n");
+        assert.equal(f.git(["rev-parse", "feature"]), tip);
+        unlinkSync(join(f.repo, ".gitignore"));
+        f.git(["switch", "-qc", "staging/next", "refs/remotes/origin/staging/next"]);
+        const result = f.process(["land", "feature"]);
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+        assert.equal(f.git(["rev-parse", "HEAD^2"]), tip);
+        f.assertBranchRemoved(target);
       }),
   "test_worktree.WorktreeContracts.test_commit_tag_and_detached_head_print_no_base_and_write_no_record":
     () =>

@@ -11,11 +11,24 @@ wt_base() {
     start_ref="$WT_FROM"
     if [[ "$WT_FROM" == HEAD ]]; then
       branch_ref="$(git -C "$REPO" symbolic-ref --quiet HEAD)" || branch_ref=''
+    elif git -C "$REPO" show-ref --verify --quiet "refs/heads/$WT_FROM"; then
+      branch_ref="refs/heads/$WT_FROM"
     else
       branch_ref="$(git -C "$REPO" rev-parse --symbolic-full-name --verify --end-of-options "$WT_FROM" 2>/dev/null)" || branch_ref=''
     fi
     if [[ "$branch_ref" == refs/heads/* ]]; then
       WT_BASE_NAME="${branch_ref#refs/heads/}"
+      start_ref="$branch_ref"
+    elif [[ "$branch_ref" == refs/remotes/* ]]; then
+      local tracking_ref="${branch_ref#refs/remotes/}" remote
+      local remote_name="${tracking_ref%%/*}"
+      # Remote names can themselves contain slashes. Match the longest prefix.
+      for remote in "${(@f)$(git -C "$REPO" remote)}"; do
+        if [[ "$tracking_ref" == "$remote/"* && ${#remote} -gt ${#remote_name} ]]; then
+          remote_name="$remote"
+        fi
+      done
+      WT_BASE_NAME="${tracking_ref#"$remote_name/"}"
       start_ref="$branch_ref"
     fi
   else
